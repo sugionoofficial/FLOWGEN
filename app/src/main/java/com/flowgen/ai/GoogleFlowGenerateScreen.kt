@@ -385,7 +385,7 @@ fun GoogleFlowGenerateScreen(
                         .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
                         .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
                         .put("prompt", prompt)
-                        .put("account", selectedAccount?.email?.ifBlank { "Akun #${selectedAccount.slot + 1}" }.orEmpty())
+                        .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
                         .put("accountSlot", selectedAccount?.slot ?: -1)
                         .put("references", JSONArray(references.map { it.toString() }))
                         .toString()
