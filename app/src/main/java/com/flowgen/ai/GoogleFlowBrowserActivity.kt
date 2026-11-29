@@ -42,6 +42,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var googleSignInStarted = false
     private var returningAfterSignIn = false
     private var rendererRecoveryAttempted = false
+    private var promptPendingAfterReload: String? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserRequestCode = 4101
 
@@ -345,7 +346,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "NOT_FOUND" -> Toast.makeText(this, "Editor project terbuka, tetapi kotak prompt belum ditemukan.", Toast.LENGTH_LONG).show()
                 "UNSUPPORTED" -> Toast.makeText(this, "Format kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
-                "NEW_PROJECT_NOT_FOUND" -> Toast.makeText(this, "Tombol Project Baru tidak ditemukan. Muat ulang Google Flow lalu coba lagi.", Toast.LENGTH_LONG).show()
+                "NEW_PROJECT_NOT_FOUND" -> {
+                    promptPendingAfterReload = prompt
+                    Toast.makeText(this, "Tombol belum terbaca. Memuat ulang Google Flow, lalu mencoba kembali…", Toast.LENGTH_LONG).show()
+                    webView.reload()
+                }
                 "NOT_HOME" -> Toast.makeText(this, "Buka halaman utama Google Flow atau editor project terlebih dahulu.", Toast.LENGTH_LONG).show()
                 else -> Toast.makeText(this, "Google Flow belum siap menerima prompt. Periksa halaman lalu coba lagi.", Toast.LENGTH_LONG).show()
             }
@@ -366,6 +371,80 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 } else {
                     Toast.makeText(this, "Menunggu editor terlalu lama. Buka project lalu tekan ISI PROMPT lagi.", Toast.LENGTH_LONG).show()
                 }
+            }
+        }
+    }
+
+
+    /** Wait for the reloaded Flow home page, then detect and open Project Baru. */
+    private fun retryProjectCreationAfterReload(prompt: String) {
+        val safePrompt = JSONObject.quote(prompt)
+        val script = """
+            (function() {
+              const value = $safePrompt;
+              const isEditor = () => location.hostname === 'flow.google.com'
+                && location.pathname.startsWith('/project/');
+              const insertPrompt = () => {
+                const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                  || document.querySelector('[role="textbox"][contenteditable="true"]');
+                if (!el) return 'NOT_FOUND';
+                el.focus();
+                document.execCommand('selectAll', false, null);
+                const inserted = document.execCommand('insertText', false, value);
+                if (!inserted || (el.innerText || el.textContent || '').trim() !== value.trim()) {
+                  el.textContent = value;
+                  el.dispatchEvent(new InputEvent('input', {
+                    bubbles: true, inputType: 'insertText', data: value
+                  }));
+                }
+                return ((el.innerText || el.textContent || '').trim() === value.trim())
+                  ? 'OK' : 'VERIFY';
+              };
+              if (isEditor()) return insertPrompt();
+              const normalize = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const findProjectButton = () => Array.from(document.querySelectorAll(
+                'button,[role="button"],a[role="button"]'
+              )).find(el => {
+                const labels = [el.innerText, el.textContent, el.getAttribute('aria-label'),
+                  el.getAttribute('title')].map(normalize);
+                return labels.some(label => label === 'project baru'
+                  || label === 'add project baru' || label.endsWith(' project baru')
+                  || label.includes('add project baru'));
+              });
+              let tries = 0;
+              const seekAndClick = () => {
+                if (isEditor()) {
+                  window.__flowgenPromptResult = insertPrompt();
+                  return;
+                }
+                const button = findProjectButton();
+                if (button) {
+                  button.click();
+                  let editorTries = 0;
+                  const waitEditor = () => {
+                    editorTries++;
+                    if (isEditor()) window.__flowgenPromptResult = insertPrompt();
+                    else if (editorTries < 40) window.setTimeout(waitEditor, 500);
+                    else window.__flowgenPromptResult = 'EDITOR_TIMEOUT';
+                  };
+                  window.__flowgenPromptResult = 'WAITING';
+                  window.setTimeout(waitEditor, 500);
+                  return;
+                }
+                tries++;
+                if (tries < 30) window.setTimeout(seekAndClick, 500);
+                else window.__flowgenPromptResult = 'NEW_PROJECT_NOT_FOUND';
+              };
+              window.__flowgenPromptResult = 'WAITING';
+              seekAndClick();
+              return 'RETRY_STARTED';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            if (raw?.trim('"') == "RETRY_STARTED") {
+                waitForPromptInsertion(0)
+            } else {
+                Toast.makeText(this, "Google Flow sudah dimuat ulang, tetapi kontrol Project Baru belum siap. Jalankan ANALISIS UI FLOW dan kirim hasilnya.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -474,6 +553,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = View.GONE
+                val finishedUrl = url.orEmpty()
+                if (promptPendingAfterReload != null &&
+                    finishedUrl.startsWith("https://flow.google.com/") &&
+                    !finishedUrl.contains("/project/")
+                ) {
+                    val pendingPrompt = promptPendingAfterReload
+                    promptPendingAfterReload = null
+                    if (!pendingPrompt.isNullOrBlank()) {
+                        handler.postDelayed({
+                            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                                retryProjectCreationAfterReload(pendingPrompt)
+                            }
+                        }, 1400L)
+                    }
+                }
                 val host = runCatching {
                     android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
                 }.getOrDefault("")
