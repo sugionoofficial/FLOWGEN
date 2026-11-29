@@ -61,6 +61,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowgen.ai.auth.AuthRepository
+import com.flowgen.ai.account.ProfileRepository
+import com.flowgen.ai.account.UserProfile
+import com.flowgen.ai.config.RemoteConfigRepository
+import com.flowgen.ai.config.RemoteFeatureConfig
 import com.flowgen.ai.update.AppUpdate
 import com.flowgen.ai.update.UpdateChecker
 import kotlinx.coroutines.launch
@@ -105,9 +109,19 @@ private fun FlowGenRoot(
     var signedIn by remember { mutableStateOf(false) }
     var checkingSession by remember { mutableStateOf(true) }
     var update by remember { mutableStateOf<AppUpdate?>(null) }
+    var profile by remember { mutableStateOf<UserProfile?>(null) }
+    var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
+    var accountError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
+        if (signedIn) {
+            runCatching { ProfileRepository.load() }
+                .onSuccess { profile = it }
+                .onFailure { accountError = it.message }
+        }
+        remoteConfig = RemoteConfigRepository.fetch()
         checkingSession = false
         update = runCatching { UpdateChecker.check() }.getOrNull()
     }
@@ -118,14 +132,26 @@ private fun FlowGenRoot(
         }
     } else if (signedIn) {
         FlowGenApp(
+            profile = profile,
+            remoteConfig = remoteConfig,
+            accountError = accountError,
             onOpenGoogleFlow = onOpenGoogleFlow,
             onSignOut = {
                 signedIn = false
+                profile = null
+                accountError = null
             }
         )
     } else {
         AuthScreen(
-            onAuthenticated = { signedIn = true }
+            onAuthenticated = {
+                scope.launch {
+                    runCatching { ProfileRepository.load() }
+                        .onSuccess { profile = it; accountError = null }
+                        .onFailure { accountError = it.message }
+                    signedIn = true
+                }
+            }
         )
     }
 
@@ -257,6 +283,9 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 @Composable
 private fun FlowGenApp(
+    profile: UserProfile?,
+    remoteConfig: RemoteFeatureConfig,
+    accountError: String?,
     onOpenGoogleFlow: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -286,10 +315,14 @@ private fun FlowGenApp(
         }
     ) { padding ->
         when (Tab.entries[selectedTab]) {
-            Tab.Home -> HomeScreen(padding, onOpenGoogleFlow)
-            Tab.Create -> CreateScreen(padding, onOpenGoogleFlow)
-            Tab.History -> PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
-            Tab.Profile -> ProfileScreen(padding) {
+            Tab.Home -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
+            Tab.Create -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
+            Tab.History -> if (remoteConfig.history) {
+                PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
+            } else {
+                PlaceholderScreen(padding, "History unavailable", "This feature is temporarily disabled.")
+            }
+            Tab.Profile -> ProfileScreen(padding, profile, accountError, remoteConfig) {
                 scope.launch {
                     runCatching { AuthRepository.signOut() }
                     onSignOut()
@@ -300,7 +333,7 @@ private fun FlowGenApp(
 }
 
 @Composable
-private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit) {
+private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Bg).padding(padding),
         contentPadding = PaddingValues(20.dp),
@@ -322,7 +355,7 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit) {
                 Text("One workspace for your AI image and video workflow.", color = Muted, fontSize = 14.sp)
             }
         }
-        item {
+        if (config.googleFlow) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -343,23 +376,31 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit) {
             }
         }
         item { Text("CREATE WITH AI", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp) }
-        item { FeatureCard("Image Generator", "Create images with connected AI providers.", Icons.Default.Collections, "Coming in next phase") }
-        item { FeatureCard("Video Generator", "Generate video through configured providers.", Icons.Default.VideoLibrary, "Coming in next phase") }
+        if (config.imageGenerator) item { FeatureCard("Image Generator", "Create images with connected AI providers.", Icons.Default.Collections, "Enabled") }
+        if (config.videoGenerator) item { FeatureCard("Video Generator", "Generate video through configured providers.", Icons.Default.VideoLibrary, "Enabled") }
+        if (config.announcement.isNotBlank()) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text(config.announcement, color = Color.White, modifier = Modifier.padding(16.dp), fontSize = 13.sp)
+            }
+        }
         item { Text("Workspace foundation is ready. Authentication and generation services are the next implementation stage.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp) }
     }
 }
 
 @Composable
-private fun CreateScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit) {
+private fun CreateScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Create", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text("Choose the creation workspace.", color = Muted)
-        FeatureCard("Google Flow", "Open the official Google Flow workspace.", Icons.Default.PlayArrow, "Open official site", onOpenGoogleFlow)
-        FeatureCard("AI Image", "Provider-based image generation.", Icons.Default.Collections, "Integration pending")
-        FeatureCard("AI Video", "Provider-based video generation.", Icons.Default.VideoLibrary, "Integration pending")
+        if (config.googleFlow) FeatureCard("Google Flow", "Open the official Google Flow workspace.", Icons.Default.PlayArrow, "Open official site", onOpenGoogleFlow)
+        if (config.imageGenerator) FeatureCard("AI Image", "Provider-based image generation.", Icons.Default.Collections, "Enabled")
+        if (config.videoGenerator) FeatureCard("AI Video", "Provider-based video generation.", Icons.Default.VideoLibrary, "Enabled")
+        if (!config.googleFlow && !config.imageGenerator && !config.videoGenerator) {
+            Text("Tidak ada generator yang sedang diaktifkan.", color = Muted)
+        }
     }
 }
 
@@ -385,7 +426,7 @@ private fun FeatureCard(title: String, description: String, icon: ImageVector, s
 }
 
 @Composable
-private fun ProfileScreen(padding: PaddingValues, onSignOut: () -> Unit) {
+private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, onSignOut: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(24.dp),
         verticalArrangement = Arrangement.Center
@@ -393,6 +434,32 @@ private fun ProfileScreen(padding: PaddingValues, onSignOut: () -> Unit) {
         Text("Your Profile", fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Account, credits, subscription, and settings.", color = Muted)
         Spacer(Modifier.height(22.dp))
+        Text(profile?.displayName ?: "FLOWGEN User", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Role", color = Muted)
+            Text(profile?.role?.uppercase() ?: "USER", color = Accent, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Credits", color = Muted)
+            Text(profile?.credits?.toString() ?: "0", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+        if (accountError != null) {
+            Spacer(Modifier.height(8.dp))
+            Text("Data akun belum dapat dimuat: $accountError", color = Color(0xFFFFB454), fontSize = 11.sp)
+        }
+        if (profile?.isStaff == true && config.adminCenter) {
+            Spacer(Modifier.height(18.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("ADMIN CENTER", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Akses staff terverifikasi dari tabel user_roles.", color = Color.White, fontSize = 13.sp)
+                    Text("Panel manajemen akan diaktifkan pada tahap admin tools.", color = Muted, fontSize = 11.sp)
+                }
+            }
+        }
         Button(onClick = onSignOut, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
             Text("Logout")
         }
