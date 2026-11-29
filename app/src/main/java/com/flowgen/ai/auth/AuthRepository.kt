@@ -30,6 +30,12 @@ object AuthRepository {
 
     fun isConfigured(): Boolean = configured
 
+    fun currentAccessToken(): String? = if (configured) client.auth.currentAccessTokenOrNull() else null
+
+    fun currentUserId(): String? = if (configured) client.auth.currentUserOrNull()?.id else null
+
+    fun currentEmail(): String? = if (configured) client.auth.currentUserOrNull()?.email else null
+
     suspend fun restoreSession(): Boolean {
         if (!configured) return false
         client.auth.sessionStatus.first { it !is SessionStatus.Initializing }
