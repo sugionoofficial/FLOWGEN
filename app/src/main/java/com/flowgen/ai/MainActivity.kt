@@ -880,7 +880,7 @@ private fun FlowGenDrawerItem(
             unselectedContainerColor = Color.Transparent
         ),
         shape = RoundedCornerShape(13.dp),
-        modifier = Modifier.padding(vertical = 0.dp)
+        modifier = Modifier.height(44.dp).padding(vertical = 0.dp)
     )
 }
 
