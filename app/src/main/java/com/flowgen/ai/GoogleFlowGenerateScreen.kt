@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -300,6 +301,28 @@ fun GoogleFlowGenerateScreen(
                                     references.removeAt(index)
                                     referenceNames.removeAt(index)
                                 }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
+                            }
+                        }
+                        Text("SISIPKAN PENANDA REFERENSI", color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            referenceNames.forEachIndexed { index, name ->
+                                val tag = "@image${index + 1}"
+                                FilterChip(
+                                    selected = prompt.contains(tag, ignoreCase = true),
+                                    onClick = {
+                                        prompt = if (prompt.isBlank()) tag else prompt.trimEnd() + " " + tag
+                                    },
+                                    label = { Text("$tag • ${name.take(14)}", fontSize = 9.sp) },
+                                    modifier = Modifier.height(30.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                        selectedLabelColor = Color.White,
+                                        labelColor = GenerateMuted
+                                    )
+                                )
                             }
                         }
                     }
