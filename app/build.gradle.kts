@@ -55,6 +55,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+    constraints {
+        implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0") {
+            version { strictly("2.10.0") }
+        }
+    }
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
     implementation("io.github.jan-tennert.supabase:auth-kt")
