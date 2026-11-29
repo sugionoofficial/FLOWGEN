@@ -68,7 +68,7 @@ private enum class FlowGenerateType { IMAGE, VIDEO }
 @Composable
 fun GoogleFlowGenerateScreen(
     padding: PaddingValues,
-    onOpenGoogleFlow: () -> Unit,
+    onStartGoogleFlowGeneration: (String) -> Unit,
     enabled: Boolean
 ) {
     var showFlowWorkspace by remember { mutableStateOf(false) }
@@ -390,7 +390,7 @@ fun GoogleFlowGenerateScreen(
                         .putString("account", selectedAccounts.firstOrNull().orEmpty())
                         .putString("references", JSONArray(references.map { it.toString() }).toString())
                         .apply()
-                    onOpenGoogleFlow()
+                    onStartGoogleFlowGeneration(selectedAccounts.firstOrNull().orEmpty())
                 }) { Text("LANJUT", color = GenerateAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
             },
             dismissButton = {
