@@ -72,13 +72,13 @@ object ProfileRepository {
             .mapNotNull { key -> row.optString(key).takeIf { it.isNotBlank() && it != "null" } }
             .firstOrNull() ?: email.substringBefore("@").ifBlank { "FLOWGEN User" }
 
-        val subscription = runCatching {
-            val rows = request(
-                "subscriptions",
-                "select=status,started_at,expires_at,plan:subscription_plans(name,code,billing_period)&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
-                token
-            )
-            val item = rows.optJSONObject(0) ?: return@runCatching null
+        val subscriptionRows = request(
+            "subscriptions",
+            "select=status,started_at,expires_at,plan:subscription_plans(name,code,billing_period)&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
+            token
+        )
+        val subscriptionItem = subscriptionRows.optJSONObject(0)
+        val subscription = subscriptionItem?.let { item ->
             val planValue = item.opt("plan")
             val plan = when (planValue) {
                 is JSONObject -> planValue
@@ -94,7 +94,7 @@ object ProfileRepository {
                 expiresAt = item.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
                 billingPeriod = plan.optString("billing_period").takeIf { it.isNotBlank() && it != "null" }
             )
-        }.getOrNull()
+        }
 
         UserProfile(
             userId = userId,
