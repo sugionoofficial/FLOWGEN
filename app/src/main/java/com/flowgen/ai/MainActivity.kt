@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -50,8 +51,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -618,9 +623,11 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
 }
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Default.Home),
-    Create("Create", Icons.Default.Add),
+    Dashboard("Dashboard", Icons.Default.Home),
+    Generate("Generate", Icons.Default.Add),
     History("History", Icons.Default.Collections),
+    Subscription("Langganan", Icons.Default.VideoLibrary),
+    Tools("Alat", Icons.Default.Collections),
     Profile("Profile", Icons.Default.Person)
 }
 
@@ -633,79 +640,251 @@ private fun FlowGenApp(
     onRefreshProfile: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by remember(profile?.userId) { mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Home else Tab.Profile) }
+    var selectedTab by remember(profile?.userId) {
+        mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Dashboard else Tab.Profile)
+    }
     var showAdminCenter by remember { mutableStateOf(false) }
-    val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
+
     LaunchedEffect(Unit) {
         while (true) {
             nowElapsed = System.currentTimeMillis()
             delay(1_000)
         }
     }
+
     val subscription = profile?.subscription
     val hasActiveSubscription = subscription?.isActive == true
     LaunchedEffect(hasActiveSubscription) {
-        if (!hasActiveSubscription) selectedTab = Tab.Profile
+        if (!hasActiveSubscription) {
+            selectedTab = Tab.Profile
+            showAdminCenter = false
+        }
     }
+
     val runtimeLabel = formatRemainingRuntime(
         expiresAt = subscription?.expiresAt,
         isActive = subscription?.isActive == true,
         nowMillis = nowElapsed
     )
 
-    Scaffold(
-        containerColor = Bg,
-        topBar = { RuntimeTopBar(runtimeLabel) },
-        bottomBar = {
-            NavigationBar(containerColor = Panel, contentColor = Color.White) {
-                visibleTabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = {
-                            showAdminCenter = false
-                            selectedTab = if (tab == Tab.Profile || hasActiveSubscription) tab else Tab.Profile
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                            selectedIconColor = Accent,
-                            selectedTextColor = Accent,
-                            indicatorColor = Accent.copy(alpha = 0.13f),
-                            unselectedIconColor = Muted,
-                            unselectedTextColor = Muted
+    fun openTab(tab: Tab) {
+        showAdminCenter = false
+        selectedTab = if (tab == Tab.Profile || tab == Tab.Subscription || hasActiveSubscription) {
+            tab
+        } else {
+            Tab.Profile
+        }
+        scope.launch { drawerState.close() }
+    }
+
+    fun logout() {
+        scope.launch {
+            runCatching { AuthRepository.signOut() }
+            drawerState.close()
+            onSignOut()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = true,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Panel,
+                drawerContentColor = Color.White
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_flowgen_mark),
+                            contentDescription = "Logo FLOWGEN",
+                            modifier = Modifier.size(42.dp)
                         )
+                        Spacer(Modifier.size(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                                Text(".", color = Accent, fontSize = 23.sp, fontWeight = FontWeight.Black)
+                            }
+                            Text("AI CREATION WORKSPACE", color = Accent, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF202027)),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
+                            Text(
+                                "${profile?.role?.uppercase() ?: "USER"}  •  ${runtimeLabel}",
+                                color = Accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text(
+                        "WORKSPACE",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.3.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 18.dp, bottom = 8.dp)
+                    )
+
+                    FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
+                    FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
+                    FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
+                    FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Subscription && !showAdminCenter) { openTab(Tab.Subscription) }
+                    FlowGenDrawerItem("Alat", Icons.Default.PlayArrow, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
+
+                    Spacer(Modifier.weight(1f))
+                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+
+                    FlowGenDrawerItem("Logout", Icons.Default.Person, false, accent = true, onClick = ::logout)
+
+                    if (profile?.isStaff == true && remoteConfig.adminCenter) {
+                        FlowGenDrawerItem("Admin Center", Icons.Default.Person, showAdminCenter) {
+                            showAdminCenter = true
+                            scope.launch { drawerState.close() }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                    FlowGenDrawerItem("Profile", Icons.Default.Person, selectedTab == Tab.Profile && !showAdminCenter) {
+                        openTab(Tab.Profile)
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            containerColor = Bg,
+            topBar = {
+                RuntimeTopBar(
+                    runtimeLabel = runtimeLabel,
+                    onMenuClick = { scope.launch { drawerState.open() } }
+                )
+            }
+        ) { padding ->
+            if (showAdminCenter && profile?.isStaff == true && remoteConfig.adminCenter) {
+                SubscriptionAdminScreen(
+                    padding = padding,
+                    onBack = { showAdminCenter = false },
+                    onSubscriptionChanged = onRefreshProfile
+                )
+            } else {
+                when (selectedTab) {
+                    Tab.Dashboard -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
+                    Tab.Generate -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
+                    Tab.History -> if (remoteConfig.history) {
+                        PlaceholderScreen(padding, "Generation History", "Riwayat gambar dan video yang Anda buat akan tampil di sini.")
+                    } else {
+                        PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
+                    }
+                    Tab.Subscription -> SubscriptionScreen(padding, profile, runtimeLabel)
+                    Tab.Tools -> ToolsScreen(padding)
+                    Tab.Profile -> ProfileScreen(
+                        padding, profile, accountError, remoteConfig, runtimeLabel,
+                        onOpenAdminCenter = { showAdminCenter = true },
+                        onSignOut = ::logout
                     )
                 }
             }
         }
-    ) { padding ->
-        if (showAdminCenter && profile?.isStaff == true && remoteConfig.adminCenter) {
-            SubscriptionAdminScreen(
-                padding = padding,
-                onBack = { showAdminCenter = false },
-                onSubscriptionChanged = onRefreshProfile
+    }
+}
+
+@Composable
+private fun FlowGenDrawerItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    accent: Boolean = false,
+    onClick: () -> Unit
+) {
+    NavigationDrawerItem(
+        label = {
+            Text(
+                label,
+                color = when {
+                    accent -> Color(0xFFFF777D)
+                    selected -> Color.White
+                    else -> Color(0xFFD0D0D6)
+                },
+                fontWeight = if (selected || accent) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 14.sp
             )
-        } else {
-            when (selectedTab) {
-                Tab.Home -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
-                Tab.Create -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
-                Tab.History -> if (remoteConfig.history) {
-                    PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
-                } else {
-                    PlaceholderScreen(padding, "History unavailable", "This feature is temporarily disabled.")
+        },
+        icon = {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (accent) Color(0xFFFF777D) else if (selected) Accent else Muted
+            )
+        },
+        selected = selected,
+        onClick = onClick,
+        colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = Accent.copy(alpha = 0.15f),
+            unselectedContainerColor = Color.Transparent
+        ),
+        shape = RoundedCornerShape(13.dp),
+        modifier = Modifier.padding(vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun SubscriptionScreen(padding: PaddingValues, profile: UserProfile?, runtimeLabel: String) {
+    val subscription = profile?.subscription
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(padding).verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Langganan", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("Informasi paket dan masa aktif akun FLOWGEN.", color = Muted, fontSize = 13.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("STATUS LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text(if (subscription?.isActive == true) "AKTIF" else "TIDAK AKTIF", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                ProfileInfoRow("Sisa waktu", runtimeLabel)
+                ProfileInfoRow("Paket", subscription?.planName ?: "Belum berlangganan")
+                ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
+                ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
+                if (!subscription?.billingPeriod.isNullOrBlank()) {
+                    ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
                 }
-                Tab.Profile -> ProfileScreen(
-                    padding, profile, accountError, remoteConfig, runtimeLabel,
-                    onOpenAdminCenter = { showAdminCenter = true },
-                    onSignOut = {
-                        scope.launch {
-                            runCatching { AuthRepository.signOut() }
-                            onSignOut()
-                        }
-                    }
-                )
+            }
+        }
+        Text("Pengelolaan paket dilakukan melalui Admin Center atau administrator akun.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ToolsScreen(padding: PaddingValues) {
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(padding).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Alat", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("Kumpulan alat pendukung workflow AI.", color = Muted, fontSize = 13.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("TOOLS WORKSPACE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text("Modul alat akan ditambahkan pada tahap pengembangan berikutnya.", color = Color.White, fontSize = 14.sp)
+                Text("Menu ini sudah disiapkan sebagai bagian dari navigasi utama FLOWGEN.", color = Muted, fontSize = 12.sp)
             }
         }
     }
@@ -851,21 +1030,21 @@ private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, account
                 }
             }
         }
-        Button(onClick = onSignOut, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
-            Text("Logout")
-        }
     }
 }
 
 @Composable
-private fun RuntimeTopBar(runtimeLabel: String) {
+private fun RuntimeTopBar(runtimeLabel: String, onMenuClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 18.dp, vertical = 13.dp),
+        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        IconButton(onClick = onMenuClick) {
+            Icon(Icons.Default.Menu, contentDescription = "Buka navigasi", tint = Color.White)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("RUNTIME", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-            Text(runtimeLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(runtimeLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.weight(1f))
         Text("FLOWGEN", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
