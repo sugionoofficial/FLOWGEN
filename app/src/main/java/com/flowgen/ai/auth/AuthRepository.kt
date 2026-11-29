@@ -4,6 +4,8 @@ import com.flowgen.ai.BuildConfig
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.providers.Email
+import io.github.jan.supabase.auth.status.SessionStatus
+import kotlinx.coroutines.flow.first
 
 /**
  * Supabase Auth client. Only the public/publishable key belongs in the Android app.
@@ -28,8 +30,11 @@ object AuthRepository {
 
     fun isConfigured(): Boolean = configured
 
-    fun hasSession(): Boolean =
-        configured && runCatching { client.auth.currentSessionOrNull() != null }.getOrDefault(false)
+    suspend fun restoreSession(): Boolean {
+        if (!configured) return false
+        client.auth.sessionStatus.first { it !is SessionStatus.Initializing }
+        return client.auth.currentSessionOrNull() != null
+    }
 
     suspend fun signIn(email: String, password: String) {
         requireConfigured()
