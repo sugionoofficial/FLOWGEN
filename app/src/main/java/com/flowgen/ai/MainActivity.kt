@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.ui.platform.LocalContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -517,12 +521,12 @@ private fun ProfileInfoRow(label: String, value: String) {
     }
 }
 
-private fun formatRuntime(milliseconds: Long): String {
-    val totalSeconds = milliseconds / 1_000
-    val hours = totalSeconds / 3_600
-    val minutes = (totalSeconds % 3_600) / 60
-    val seconds = totalSeconds % 60
-    return "%02d:%02d:%02d".format(hours, minutes, seconds)
+private fun formatRuntime(epochMillis: Long): String {
+    val zone = ZoneId.of("Asia/Jakarta")
+    val dateTime = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    val date = dateTime.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("id", "ID")))
+    val time = dateTime.format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale("id", "ID")))
+    return "$date • $time WIB"
 }
 
 @Composable
