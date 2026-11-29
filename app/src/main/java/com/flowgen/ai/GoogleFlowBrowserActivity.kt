@@ -241,10 +241,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 testid: e.getAttribute('data-testid') || '',
                 type: e.getAttribute('type') || ''
               }));
+              const failurePattern = /gagal|failed|failure|error|coba lagi|try again|retry|something went wrong|tidak dapat|tidak bisa|quota|limit|policy|safety|blocked|unsupported|unavailable|timeout/i;
+              const messages = Array.from(document.querySelectorAll(
+                '[role="alert"],[role="status"],[aria-live],[data-testid],div,span,p'
+              )).filter(visible).map(e => {
+                const text = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (!text || text.length < 3 || text.length > 500 || !failurePattern.test(text)) return null;
+                if (e.closest('input,textarea,[contenteditable="true"],[role="textbox"]')) return null;
+                return { tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '',
+                  aria: e.getAttribute('aria-label') || '', testid: e.getAttribute('data-testid') || '',
+                  text: text.slice(0, 350) };
+              }).filter(Boolean);
+              const uniqueMessages = Array.from(new Map(messages.map(m => [m.text, m])).values()).slice(0, 30);
               return JSON.stringify({
                 url: location.href.split('?')[0].split('#')[0],
                 title: document.title,
-                elements: nodes
+                elements: nodes,
+                messages: uniqueMessages
               });
             })();
         """.trimIndent()
