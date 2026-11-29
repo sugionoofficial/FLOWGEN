@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -61,6 +62,53 @@ fun GoogleFlowGenerateScreen(
     onOpenGoogleFlow: () -> Unit,
     enabled: Boolean
 ) {
+    var showFlowWorkspace by remember { mutableStateOf(false) }
+
+    if (!showFlowWorkspace) {
+        Column(
+            Modifier.fillMaxSize().background(GenerateBg).padding(padding)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("GENERATE", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Pilih mesin yang ingin digunakan.", color = GenerateMuted, fontSize = 11.sp)
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { showFlowWorkspace = true },
+                colors = CardDefaults.cardColors(containerColor = GeneratePanel),
+                shape = RoundedCornerShape(13.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(34.dp).background(
+                            GenerateAccent.copy(alpha = 0.14f),
+                            RoundedCornerShape(9.dp)
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GenerateAccent, modifier = Modifier.size(19.dp))
+                    }
+                    Spacer(Modifier.size(10.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("FLOW", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (enabled) "Google Flow • Video Generator" else "Google Flow sedang dinonaktifkan",
+                            color = GenerateMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Text("BUKA  ›", color = if (enabled) GenerateAccent else GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        return
+    }
+
     val context = LocalContext.current
     val savedAccounts = remember(context) {
         runCatching {
@@ -82,58 +130,63 @@ fun GoogleFlowGenerateScreen(
 
     Column(
         Modifier.fillMaxSize().background(GenerateBg).padding(padding)
-            .verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(15.dp)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("GENERATE", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black)
-            Text("GOOGLE FLOW WORKSPACE", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-            Text("Atur prompt dan akun yang akan digunakan untuk proses pembuatan.", color = GenerateMuted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = { showFlowWorkspace = false },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Icon(Icons.Default.ArrowBack, contentDescription = null, tint = GenerateAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
+                Text("KEMBALI", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("GOOGLE FLOW", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
 
         if (!enabled) {
-            GenerateInfoCard("Google Flow sedang dinonaktifkan", "Aktifkan Google Flow melalui konfigurasi fitur sebelum menggunakan halaman ini.")
+            GenerateInfoCard("Google Flow dinonaktifkan", "Aktifkan fitur Google Flow melalui konfigurasi aplikasi.")
         } else {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AccountCircle, contentDescription = null, tint = GenerateAccent)
-                        Spacer(Modifier.size(8.dp))
-                        Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Icon(Icons.Default.AccountCircle, contentDescription = null, tint = GenerateAccent, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("AKUN", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Surface(color = GenerateAccent.copy(alpha = 0.13f), shape = RoundedCornerShape(20.dp)) {
-                            Text("${selectedAccounts.size} dipilih", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                            Text("${selectedAccounts.size} dipilih", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                         }
                     }
                     if (savedAccounts.isEmpty()) {
-                        Text("Belum ada akun. Tambahkan akun melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 12.sp)
+                        Text("Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 10.sp)
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = {
-                                selectedAccounts.clear()
-                                selectedAccounts.addAll(savedAccounts)
-                            }) {
-                                Text("PILIH SEMUA", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(onClick = { selectedAccounts.clear() }) {
-                                Text("KOSONGKAN", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    selectedAccounts.clear()
+                                    selectedAccounts.addAll(savedAccounts)
+                                },
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                            ) { Text("PILIH SEMUA", color = GenerateAccent, fontSize = 9.sp) }
+                            TextButton(
+                                onClick = { selectedAccounts.clear() },
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                            ) { Text("KOSONGKAN", color = GenerateMuted, fontSize = 9.sp) }
                         }
-                        Text("Pilih akun yang akan disiapkan untuk workflow. Sesi browser terpisah dan pemrosesan paralel belum aktif.", color = GenerateMuted, fontSize = 11.sp)
+                        Text("Pilih akun untuk disiapkan. Sesi browser terpisah dan bulk generate belum aktif.", color = GenerateMuted, fontSize = 9.sp)
                         savedAccounts.forEach { email ->
                             Row(
                                 Modifier.fillMaxWidth().clickable {
                                     if (selectedAccounts.contains(email)) selectedAccounts.remove(email)
                                     else selectedAccounts.add(email)
-                                }.padding(vertical = 2.dp),
+                                }.padding(vertical = 0.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(
@@ -142,9 +195,10 @@ fun GoogleFlowGenerateScreen(
                                         if (checked && !selectedAccounts.contains(email)) selectedAccounts.add(email)
                                         if (!checked) selectedAccounts.remove(email)
                                     },
+                                    modifier = Modifier.size(30.dp),
                                     colors = CheckboxDefaults.colors(checkedColor = GenerateAccent, uncheckedColor = GenerateMuted)
                                 )
-                                Text(email, color = Color.White, fontSize = 12.sp)
+                                Text(email, color = Color.White, fontSize = 10.sp)
                             }
                         }
                     }
@@ -154,21 +208,22 @@ fun GoogleFlowGenerateScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, contentDescription = null, tint = GenerateAccent)
-                        Spacer(Modifier.size(8.dp))
-                        Text("PENGATURAN GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Icon(Icons.Default.Tune, contentDescription = null, tint = GenerateAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("PENGATURAN", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
-                    Text("MODE", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactSectionLabel("MODE")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Text to Video", "Image to Video").forEach { option ->
                             FilterChip(
                                 selected = mode == option,
                                 onClick = { mode = option },
-                                label = { Text(option, fontSize = 11.sp) },
+                                label = { Text(option, fontSize = 9.sp) },
+                                modifier = Modifier.height(30.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.18f),
                                     selectedLabelColor = Color.White,
@@ -181,25 +236,21 @@ fun GoogleFlowGenerateScreen(
                         value = prompt,
                         onValueChange = { prompt = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Prompt") },
-                        placeholder = { Text("Jelaskan video yang ingin dibuat...") },
-                        minLines = 4,
-                        maxLines = 7,
-                        shape = RoundedCornerShape(13.dp)
+                        label = { Text("Prompt", fontSize = 11.sp) },
+                        placeholder = { Text("Deskripsikan video...", fontSize = 11.sp) },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(10.dp)
                     )
-                    Text(
-                        "${prompt.length} karakter",
-                        color = GenerateMuted,
-                        fontSize = 10.sp,
-                        modifier = Modifier.align(Alignment.End)
-                    )
-                    Text("ASPECT RATIO", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+                    CompactSectionLabel("ASPECT RATIO")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("16:9", "9:16", "1:1").forEach { option ->
                             FilterChip(
                                 selected = ratio == option,
                                 onClick = { ratio = option },
-                                label = { Text(option) },
+                                label = { Text(option, fontSize = 9.sp) },
+                                modifier = Modifier.height(29.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.18f),
                                     selectedLabelColor = Color.White,
@@ -208,13 +259,14 @@ fun GoogleFlowGenerateScreen(
                             )
                         }
                     }
-                    Text("JUMLAH OUTPUT", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactSectionLabel("JUMLAH OUTPUT")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("1", "2", "3", "4").forEach { option ->
                             FilterChip(
                                 selected = outputCount == option,
                                 onClick = { outputCount = option },
-                                label = { Text(option) },
+                                label = { Text(option, fontSize = 9.sp) },
+                                modifier = Modifier.height(29.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.18f),
                                     selectedLabelColor = Color.White,
@@ -229,27 +281,28 @@ fun GoogleFlowGenerateScreen(
             Button(
                 onClick = { showLaunchConfirmation = true },
                 enabled = selectedAccounts.isNotEmpty() && prompt.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+                contentPadding = PaddingValues(8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GenerateAccent,
                     disabledContainerColor = Color(0xFF633035)
                 ),
-                shape = RoundedCornerShape(13.dp)
+                shape = RoundedCornerShape(10.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text("LANJUT KE GOOGLE FLOW", fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("LANJUT KE GOOGLE FLOW", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
             Text(
-                "Tahap ini menyiapkan tampilan kontrol dan pilihan akun. Tombol di atas hanya membuka situs resmi Google Flow; prompt, pilihan akun, dan jumlah output belum dikirim otomatis dan belum menjalankan bulk generate.",
+                "Pengaturan belum dikirim otomatis. Tombol hanya membuka situs resmi Google Flow; bulk generate belum aktif.",
                 color = GenerateMuted,
-                fontSize = 10.sp,
-                lineHeight = 15.sp
+                fontSize = 9.sp,
+                lineHeight = 12.sp
             )
             Text(
-                "Konfigurasi saat ini: $mode • $ratio • $outputCount output • ${selectedAccounts.size} akun dipilih",
+                "$mode • $ratio • $outputCount output • ${selectedAccounts.size} akun",
                 color = GenerateAccent,
-                fontSize = 11.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -259,37 +312,27 @@ fun GoogleFlowGenerateScreen(
         AlertDialog(
             onDismissRequest = { showLaunchConfirmation = false },
             containerColor = GeneratePanel,
-            title = {
-                Text("Periksa konfigurasi", color = Color.White, fontWeight = FontWeight.Bold)
-            },
+            title = { Text("Periksa konfigurasi", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Akun dipilih: ${selectedAccounts.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    selectedAccounts.forEach { email ->
-                        Text("• $email", color = GenerateMuted, fontSize = 12.sp)
-                    }
-                    Text("Mode: $mode", color = Color.White, fontSize = 12.sp)
-                    Text("Rasio: $ratio", color = Color.White, fontSize = 12.sp)
-                    Text("Jumlah output: $outputCount", color = Color.White, fontSize = 12.sp)
-                    Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 12.sp)
-                    Text(
-                        "Konfirmasi ini hanya membuka situs Google Flow. Pengaturan belum dikirim otomatis.",
-                        color = GenerateMuted,
-                        fontSize = 11.sp
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Akun dipilih: ${selectedAccounts.size}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                    selectedAccounts.forEach { email -> Text("• $email", color = GenerateMuted, fontSize = 10.sp) }
+                    Text("Mode: $mode", color = Color.White, fontSize = 10.sp)
+                    Text("Rasio: $ratio", color = Color.White, fontSize = 10.sp)
+                    Text("Jumlah output: $outputCount", color = Color.White, fontSize = 10.sp)
+                    Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 10.sp)
+                    Text("Konfirmasi hanya membuka situs Google Flow. Pengaturan belum dikirim otomatis.", color = GenerateMuted, fontSize = 10.sp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     showLaunchConfirmation = false
                     onOpenGoogleFlow()
-                }) {
-                    Text("BUKA GOOGLE FLOW", color = GenerateAccent, fontWeight = FontWeight.Bold)
-                }
+                }) { Text("BUKA GOOGLE FLOW", color = GenerateAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
             },
             dismissButton = {
                 TextButton(onClick = { showLaunchConfirmation = false }) {
-                    Text("KEMBALI", color = GenerateMuted)
+                    Text("KEMBALI", color = GenerateMuted, fontSize = 11.sp)
                 }
             }
         )
@@ -297,11 +340,16 @@ fun GoogleFlowGenerateScreen(
 }
 
 @Composable
+private fun CompactSectionLabel(label: String) {
+    Text(label, color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+}
+
+@Composable
 private fun GenerateInfoCard(title: String, description: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold)
-            Text(description, color = GenerateMuted, fontSize = 12.sp)
+    Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(description, color = GenerateMuted, fontSize = 10.sp)
         }
     }
 }
