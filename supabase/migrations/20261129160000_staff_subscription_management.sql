@@ -1,20 +1,19 @@
 -- FLOWGEN subscription administration
 -- All roles require an active subscription. Only Admin/Owner may manage subscriptions.
 
+-- Mutations are intentionally available only through the SECURITY DEFINER RPCs below.
+-- Do not grant direct table INSERT/UPDATE to staff through RLS.
 drop policy if exists subscriptions_staff_insert on public.subscriptions;
-create policy subscriptions_staff_insert
-on public.subscriptions
-for insert
-to authenticated
-with check ((select private.has_staff_role()));
-
 drop policy if exists subscriptions_staff_update on public.subscriptions;
-create policy subscriptions_staff_update
-on public.subscriptions
-for update
-to authenticated
-using ((select private.has_staff_role()))
-with check ((select private.has_staff_role()));
+
+alter table public.subscriptions
+  drop constraint if exists subscriptions_active_requires_dates_check;
+alter table public.subscriptions
+  add constraint subscriptions_active_requires_dates_check
+  check (
+    status <> 'active'
+    or (started_at is not null and expires_at is not null)
+  );
 
 create or replace function public.admin_list_subscription_accounts()
 returns table (
@@ -87,7 +86,7 @@ begin
   if p_user_id is null then
     raise exception 'User ID wajib diisi.';
   end if;
-  if p_status not in ('active', 'inactive', 'cancelled', 'expired', 'pending') then
+  if p_status is null or p_status not in ('active', 'inactive', 'cancelled', 'expired', 'pending') then
     raise exception 'Status langganan tidak valid.';
   end if;
   if p_extend_days is null or p_extend_days < 0 or p_extend_days > 3650 then
