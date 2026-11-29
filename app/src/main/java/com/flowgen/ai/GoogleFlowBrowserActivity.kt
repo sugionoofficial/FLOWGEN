@@ -35,6 +35,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val accent = Color.rgb(255, 48, 56)
     private val browserBgColor = Color.rgb(9, 9, 11)
     private val muted = Color.rgb(170, 170, 180)
+    // True only when this navigation sequence actually entered Google's sign-in page.
+    private var googleSignInStarted = false
+    private var returningAfterSignIn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -263,10 +266,33 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 progress.visibility = View.VISIBLE
+                val host = runCatching {
+                    android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
+                }.getOrDefault("")
+                if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
+                    googleSignInStarted = true
                 }
+            }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = View.GONE
+                val host = runCatching {
+                    android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
+                }.getOrDefault("")
+                val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
+
+                // Close only after a real Google sign-in navigation returns to Flow.
+                // A normal Generate session never enters this branch.
+                if (googleSignInStarted && returnedToFlow && !returningAfterSignIn) {
+                    returningAfterSignIn = true
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            CookieManager.getInstance().flush()
+                            setResult(RESULT_OK)
+                            finish()
+                        }
+                    }, 700L)
+                }
             }
         }
     }
