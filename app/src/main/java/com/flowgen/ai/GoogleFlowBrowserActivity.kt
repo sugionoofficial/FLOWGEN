@@ -48,6 +48,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var retryCount = 0
     private var retryLogKey = ""
     private var taskPrompt = ""
+    private var taskId = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +67,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val taskJson = intent.getStringExtra(EXTRA_TASK_JSON).orEmpty()
         val task = runCatching { JSONObject(taskJson) }.getOrNull()
         taskPrompt = task?.optString("prompt").orEmpty()
-        val taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
+        taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         retryLogKey = "retry_${accountSlot}_${taskId}"
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         // Keep the attempt count when Android recreates this Activity or the WebView.
@@ -422,65 +423,64 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
 
-    /**
-     * Detect Flow's explicit "Coba lagi" state only after Generate was submitted.
-     * Persist the failure before navigating away from the failed project.
-     */
+    /** Persist Generate submission state across page reloads and app backgrounding. */
     private fun monitorGenerationFailure() {
         if (failureMonitorRunning || taskPrompt.isBlank()) return
         failureMonitorRunning = true
+        val prefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
+        val submittedKey = "${retryLogKey}_submitted"
+        val baselineKey = "${retryLogKey}_retry_baseline"
         fun poll() {
             if (!failureMonitorRunning || isFinishing || isDestroyed || !::webView.isInitialized) return
+            val submitted = prefs.getBoolean(submittedKey, false)
+            val baseline = prefs.getInt(baselineKey, -1)
+            val safeTaskId = JSONObject.quote(taskId)
             val script = """
                 (function() {
+                  const taskKey = $safeTaskId;
+                  const submittedKey = 'flowgen:' + taskKey + ':submitted';
+                  const baselineKey = 'flowgen:' + taskKey + ':baseline';
+                  const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
+                  const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
+                    const label=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();
+                    return label==='coba lagi'||(e.getAttribute('aria-label')||'').trim().toLowerCase()==='coba lagi';
+                  });
                   if (!window.__flowgenFailureListener) {
-                    window.__flowgenFailureListener = true;
-                    window.__flowgenGenerateClicked = false;
-                    window.__flowgenFailureHandled = false;
-                    document.addEventListener('click', function(event) {
-                      const target = event.target && event.target.closest
-                        ? event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]') : null;
-                      if (target) {
-                        window.__flowgenGenerateClicked = true;
-                        window.__flowgenFailureHandled = false;
-                      }
-                    }, true);
+                    window.__flowgenFailureListener=true;
+                    window.__flowgenGenerateClicked=localStorage.getItem(submittedKey)==="1"||$submitted;
+                    const saved=parseInt(localStorage.getItem(baselineKey)||'',10);
+                    window.__flowgenRetryBaseline=Number.isFinite(saved)?saved:($baseline>=0?$baseline:retries().length);
+                    document.addEventListener("click",function(event){
+                      const target=event.target&&event.target.closest?event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]'):null;
+                      if(target){window.__flowgenGenerateClicked=true;window.__flowgenFailureHandled=false;window.__flowgenRetryBaseline=retries().length;localStorage.setItem(submittedKey,"1");localStorage.setItem(baselineKey,String(window.__flowgenRetryBaseline));}
+                    },true);
                   }
-                  const visible = e => {
-                    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
-                    return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
-                  };
-                  if (!window.__flowgenGenerateClicked || window.__flowgenFailureHandled) return '';
-                  const retry = Array.from(document.querySelectorAll('button,[role="button"]'))
-                    .filter(visible)
-                    .find(e => {
-                      const label = (e.innerText || e.textContent || e.getAttribute('aria-label') || '').replace(/\\s+/g,' ').trim().toLowerCase();
-                      return label === 'coba lagi' || (e.getAttribute('aria-label') || '').trim().toLowerCase() === 'coba lagi';
-                    });
-                  if (!retry) return '';
-                  window.__flowgenFailureHandled = true;
-                  const card = retry.closest('[data-testid],article,[role="listitem"],section,div') || retry.parentElement;
-                  const text = (card && (card.innerText || card.textContent) || retry.innerText || 'Tombol Coba lagi muncul')
-                    .replace(/\\s+/g,' ').trim().slice(0,350);
-                  return JSON.stringify({failed:true,message:text});
+                  if(!window.__flowgenGenerateClicked||window.__flowgenFailureHandled)return JSON.stringify({submitted:!!window.__flowgenGenerateClicked});
+                  const current=retries();
+                  if(current.length<=window.__flowgenRetryBaseline)return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline});
+                  const retry=current[current.length-1];window.__flowgenFailureHandled=true;window.__flowgenGenerateClicked=false;localStorage.removeItem(submittedKey);
+                  const card=retry.closest("[data-testid],article,[role=\"listitem\"],section,div")||retry.parentElement;
+                  const message=(card&&(card.innerText||card.textContent)||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim().slice(0,350);
+                  return JSON.stringify({failed:true,submitted:false,message:message});
                 })();
             """.trimIndent()
             webView.evaluateJavascript(script) { raw ->
-                val decoded = runCatching {
-                    org.json.JSONTokener(raw.orEmpty()).nextValue().toString()
-                }.getOrDefault("")
-                if (decoded.startsWith("{")) {
-                    val result = runCatching { JSONObject(decoded) }.getOrNull()
-                    if (result?.optBoolean("failed") == true) handleDetectedGenerationFailure(result.optString("message"))
+                val decoded=runCatching { org.json.JSONTokener(raw.orEmpty()).nextValue().toString() }.getOrDefault("")
+                if(decoded.startsWith("{")) {
+                    val result=runCatching { JSONObject(decoded) }.getOrNull()
+                    if(result!=null) {
+                        if(result.optBoolean("submitted")) prefs.edit().putBoolean(submittedKey,true).putInt(baselineKey,result.optInt("baseline",baseline)).apply()
+                        if(result.optBoolean("failed")) {
+                            prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).apply()
+                            handleDetectedGenerationFailure(result.optString("message"))
+                        }
+                    }
                 }
-                if (failureMonitorRunning && !isFinishing && !isDestroyed) {
-                    handler.postDelayed({ poll() }, 1000L)
-                }
+                if(failureMonitorRunning&&!isFinishing&&!isDestroyed)handler.postDelayed({poll()},1000L)
             }
         }
         poll()
     }
-
     private fun handleDetectedGenerationFailure(message: String) {
         if (isFinishing || isDestroyed) return
         retryCount = (retryCount + 1).coerceAtMost(3)
