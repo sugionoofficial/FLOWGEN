@@ -160,7 +160,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setPadding(0, 5, 0, 3)
         })
         panel.addView(TextView(this).apply {
-            text = "Referensi: $refs file • otomatisasi belum aktif"
+            text = "Referensi: $refs file • upload dilakukan di Google Flow"
             setTextColor(Color.rgb(255, 196, 198))
             textSize = 9f
         })
@@ -175,6 +175,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
             setPadding(8, 9, 12, 5)
             setOnClickListener { inspectFlowDom() }
+        })
+        actions.addView(TextView(this).apply {
+            text = "ISI PROMPT"
+            setTextColor(accent)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(8, 9, 12, 5)
+            setOnClickListener { fillFlowPrompt(prompt) }
         })
         actions.addView(TextView(this).apply {
             text = "SALIN PROMPT"
@@ -241,6 +249,61 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN UI inspection", result))
             Toast.makeText(this, "Struktur UI disalin. Tempel hasilnya di chat untuk pemetaan otomatisasi.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Insert the prepared prompt into the observed Google Flow prompt textbox.
+     * This deliberately does not click Generate; the user reviews the prompt and settings first.
+     */
+    private fun fillFlowPrompt(prompt: String) {
+        if (!::webView.isInitialized || webView.url.isNullOrBlank()) {
+            Toast.makeText(this, "Google Flow belum siap.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (prompt.isBlank()) {
+            Toast.makeText(this, "Prompt masih kosong.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val safePrompt = JSONObject.quote(prompt)
+        val script = """
+            (function() {
+              const value = $safePrompt;
+              const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                || document.querySelector('[role="textbox"][contenteditable="true"]');
+              if (!el) return 'NOT_FOUND';
+              el.focus();
+              if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+                document.execCommand('selectAll', false, null);
+                const inserted = document.execCommand('insertText', false, value);
+                if (!inserted || (el.innerText || el.textContent || '').trim() !== value.trim()) {
+                  el.textContent = value;
+                  el.dispatchEvent(new InputEvent('input', {
+                    bubbles: true, inputType: 'insertText', data: value
+                  }));
+                }
+              } else if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+                const setter = Object.getOwnPropertyDescriptor(
+                  Object.getPrototypeOf(el), 'value'
+                )?.set;
+                if (setter) setter.call(el, value); else el.value = value;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+              } else {
+                return 'UNSUPPORTED';
+              }
+              return ((el.innerText || el.value || el.textContent || '').trim() === value.trim())
+                ? 'OK' : 'VERIFY';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val result = raw?.trim('"')
+            when (result) {
+                "OK" -> Toast.makeText(this, "Prompt berhasil dimasukkan. Periksa sebelum menekan Generate.", Toast.LENGTH_LONG).show()
+                "NOT_FOUND" -> Toast.makeText(this, "Kotak prompt Google Flow tidak ditemukan. Buka editor Generate lalu coba lagi.", Toast.LENGTH_LONG).show()
+                "UNSUPPORTED" -> Toast.makeText(this, "Format kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(this, "Prompt dikirim, tetapi perlu diperiksa manual sebelum Generate.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
