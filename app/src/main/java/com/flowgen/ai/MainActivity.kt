@@ -699,70 +699,73 @@ private fun FlowGenApp(
                 Column(
                     modifier = Modifier.fillMaxSize().padding(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_flowgen_mark),
-                            contentDescription = "Logo FLOWGEN",
-                            modifier = Modifier.size(42.dp)
-                        )
-                        Spacer(Modifier.size(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                                Text(".", color = Accent, fontSize = 23.sp, fontWeight = FontWeight.Black)
-                            }
-                            Text("AI CREATION WORKSPACE", color = Accent, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        }
-                    }
-
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF202027)),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
-                            Text(
-                                "${profile?.role?.uppercase() ?: "USER"}  •  ${runtimeLabel}",
-                                color = Accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_flowgen_mark),
+                                contentDescription = "Logo FLOWGEN",
+                                modifier = Modifier.size(42.dp)
                             )
+                            Spacer(Modifier.size(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                                    Text(".", color = Accent, fontSize = 23.sp, fontWeight = FontWeight.Black)
+                                }
+                                Text("AI CREATION WORKSPACE", color = Accent, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            }
                         }
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF202027)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
+                                Text(
+                                    "${profile?.role?.uppercase() ?: "USER"}  •  ${runtimeLabel}",
+                                    color = Accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Text(
+                            "WORKSPACE",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.3.sp,
+                            modifier = Modifier.padding(start = 14.dp, top = 18.dp, bottom = 8.dp)
+                        )
+
+                        FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
+                        FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
+                        FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
+                        FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Subscription && !showAdminCenter) { openTab(Tab.Subscription) }
+                        FlowGenDrawerItem("Alat", Icons.Default.PlayArrow, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
+
+                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                        FlowGenDrawerItem("Logout", Icons.Default.Person, false, accent = true, onClick = ::logout)
+
+                        if (profile?.isStaff == true && remoteConfig.adminCenter) {
+                            FlowGenDrawerItem("Admin Center", Icons.Default.Person, showAdminCenter) {
+                                showAdminCenter = true
+                                scope.launch { drawerState.close() }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                     }
 
-                    Text(
-                        "WORKSPACE",
-                        color = Muted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.3.sp,
-                        modifier = Modifier.padding(start = 14.dp, top = 18.dp, bottom = 8.dp)
-                    )
-
-                    FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
-                    FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
-                    FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
-                    FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Subscription && !showAdminCenter) { openTab(Tab.Subscription) }
-                    FlowGenDrawerItem("Alat", Icons.Default.PlayArrow, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
-
-                    Spacer(Modifier.weight(1f))
-                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
-
-                    FlowGenDrawerItem("Logout", Icons.Default.Person, false, accent = true, onClick = ::logout)
-
-                    if (profile?.isStaff == true && remoteConfig.adminCenter) {
-                        FlowGenDrawerItem("Admin Center", Icons.Default.Person, showAdminCenter) {
-                            showAdminCenter = true
-                            scope.launch { drawerState.close() }
-                        }
-                    }
-
-                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
                     FlowGenDrawerItem("Profile", Icons.Default.Person, selectedTab == Tab.Profile && !showAdminCenter) {
                         openTab(Tab.Profile)
                     }
