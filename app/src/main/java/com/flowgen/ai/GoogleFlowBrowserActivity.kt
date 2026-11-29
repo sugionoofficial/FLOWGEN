@@ -276,9 +276,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return false
                 }
                 return try {
-                    val chooserIntent = fileChooserParams.createIntent().apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                    }
+                    // Keep Chromium's picker intent and MIME filters unchanged for OEM compatibility.
+                    val chooserIntent = fileChooserParams.createIntent()
                     startActivityForResult(chooserIntent, fileChooserRequestCode)
                     true
                 } catch (_: Exception) {
@@ -350,12 +349,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (requestCode == fileChooserRequestCode) {
             val callback = fileChooserCallback
             fileChooserCallback = null
-            val results = if (resultCode == Activity.RESULT_OK) {
-                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-            } else {
-                null
-            }
+            val results: Array<Uri>? = if (resultCode == Activity.RESULT_OK && data != null) {
+                // Android photo/document pickers may return selected items in ClipData.
+                val selected = LinkedHashSet<Uri>()
+                data.data?.let { selected.add(it) }
+                data.clipData?.let { clip ->
+                    for (index in 0 until clip.itemCount) {
+                        clip.getItemAt(index).uri?.let { selected.add(it) }
+                    }
+                }
+                runCatching {
+                    WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                }.getOrNull().orEmpty().forEach { selected.add(it) }
+
+                selected.filter { uri ->
+                    runCatching {
+                        contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                }.toTypedArray().takeIf { it.isNotEmpty() }
+            } else null
+
             callback?.onReceiveValue(results)
+            if (resultCode == Activity.RESULT_OK && results.isNullOrEmpty()) {
+                Toast.makeText(this, "File dipilih, tetapi akses file tidak diterima Android. Coba pilih dari Galeri atau File.", Toast.LENGTH_LONG).show()
+            } else if (!results.isNullOrEmpty()) {
+                Toast.makeText(this, results.size.toString() + " file diteruskan ke Google Flow.", Toast.LENGTH_SHORT).show()
+            }
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
