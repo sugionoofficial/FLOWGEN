@@ -35,6 +35,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -113,6 +115,8 @@ fun GoogleFlowGenerateScreen(
     var videoModel by remember { mutableStateOf("Omni 1.1 flash") }
     var imageRatio by remember { mutableStateOf("9:16") }
     var videoRatio by remember { mutableStateOf("9:16") }
+    var imageOutput by remember { mutableStateOf(1) }
+    var videoOutput by remember { mutableStateOf(1) }
     var prompt by remember { mutableStateOf("") }
     val references = remember { mutableStateListOf<Uri>() }
     val referenceNames = remember { mutableStateListOf<String>() }
@@ -220,27 +224,13 @@ fun GoogleFlowGenerateScreen(
                         }
                     }
                     CompactSectionLabel("MODEL")
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        models.chunked(2).forEach { group ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                group.forEach { model ->
-                                    FilterChip(
-                                        selected = selectedModel == model,
-                                        onClick = {
-                                            if (type == FlowGenerateType.IMAGE) imageModel = model else videoModel = model
-                                        },
-                                        label = { Text(model, fontSize = 9.sp) },
-                                        modifier = Modifier.height(31.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                            selectedLabelColor = Color.White,
-                                            labelColor = GenerateMuted
-                                        )
-                                    )
-                                }
-                            }
+                    ModelDropdown(
+                        selectedModel = selectedModel,
+                        models = models,
+                        onModelSelected = { model ->
+                            if (type == FlowGenerateType.IMAGE) imageModel = model else videoModel = model
                         }
-                    }
+                    )
                     CompactSectionLabel("RASIO")
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         ratios.forEach { ratio ->
@@ -249,6 +239,25 @@ fun GoogleFlowGenerateScreen(
                                 onClick = { if (type == FlowGenerateType.IMAGE) imageRatio = ratio else videoRatio = ratio },
                                 label = { Text(ratio, fontSize = 9.sp) },
                                 modifier = Modifier.height(29.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White,
+                                    labelColor = GenerateMuted
+                                )
+                            )
+                        }
+                    }
+                    CompactSectionLabel("OUTPUT")
+                    val selectedOutput = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        (1..4).forEach { output ->
+                            FilterChip(
+                                selected = selectedOutput == output,
+                                onClick = {
+                                    if (type == FlowGenerateType.IMAGE) imageOutput = output else videoOutput = output
+                                },
+                                label = { Text(output.toString(), fontSize = 10.sp) },
+                                modifier = Modifier.height(30.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
                                     selectedLabelColor = Color.White,
@@ -337,6 +346,7 @@ fun GoogleFlowGenerateScreen(
                     Text("Jenis: ${if (type == FlowGenerateType.IMAGE) "Generate Image" else "Generate Video"}", color = Color.White, fontSize = 10.sp)
                     Text("Model: $selectedModel", color = Color.White, fontSize = 10.sp)
                     Text("Rasio: $selectedRatio", color = Color.White, fontSize = 10.sp)
+                    Text("Output: ${if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}", color = Color.White, fontSize = 10.sp)
                     if (type == FlowGenerateType.VIDEO) Text(durationInfo, color = Color.White, fontSize = 10.sp)
                     Text("Referensi: ${references.size} file", color = Color.White, fontSize = 10.sp)
                     Text("Akun: ${selectedAccounts.firstOrNull().orEmpty()}", color = Color.White, fontSize = 10.sp)
@@ -351,6 +361,7 @@ fun GoogleFlowGenerateScreen(
                         .putString("type", type.name)
                         .putString("model", selectedModel)
                         .putString("ratio", selectedRatio)
+                        .putInt("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
                         .putString("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
                         .putString("prompt", prompt)
                         .putString("account", selectedAccounts.firstOrNull().orEmpty())
@@ -363,6 +374,46 @@ fun GoogleFlowGenerateScreen(
                 TextButton(onClick = { showLaunchConfirmation = false }) { Text("KEMBALI", color = GenerateMuted, fontSize = 11.sp) }
             }
         )
+    }
+}
+
+@Composable
+private fun ModelDropdown(
+    selectedModel: String,
+    models: List<String>,
+    onModelSelected: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().clickable { expanded = true },
+            color = Color(0xFF222229),
+            shape = RoundedCornerShape(9.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF44444D))
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(selectedModel, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Text("⌄", color = GenerateAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(Color(0xFF222229))
+        ) {
+            models.forEach { model ->
+                DropdownMenuItem(
+                    text = { Text(model, color = if (model == selectedModel) GenerateAccent else Color.White, fontSize = 11.sp) },
+                    onClick = {
+                        onModelSelected(model)
+                        expanded = false
+                    }
+                )
+            }
+        }
     }
 }
 
