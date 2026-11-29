@@ -301,6 +301,10 @@ private fun FlowGenApp(
         }
     }
     val subscription = profile?.subscription
+    val hasActiveSubscription = subscription?.isActive == true
+    LaunchedEffect(hasActiveSubscription) {
+        if (!hasActiveSubscription) selectedTab = Tab.Profile
+    }
     val runtimeLabel = formatRemainingRuntime(
         expiresAt = subscription?.expiresAt,
         isActive = subscription?.isActive == true,
@@ -315,7 +319,9 @@ private fun FlowGenApp(
                 visibleTabs.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            selectedTab = if (tab == Tab.Profile || hasActiveSubscription) tab else Tab.Profile
+                        },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) },
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
@@ -453,7 +459,7 @@ private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, account
         Text(profile?.displayName ?: "FLOWGEN User", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(10.dp))
-        ProfileInfoRow("Runtime sesi", runtimeLabel)
+        ProfileInfoRow("Sisa langganan", runtimeLabel)
         ProfileInfoRow("Role", profile?.role?.uppercase() ?: "USER")
         Spacer(Modifier.height(16.dp))
         Text("SUBSCRIPTION", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
