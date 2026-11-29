@@ -379,6 +379,7 @@ fun GoogleFlowGenerateScreen(
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
                     val accountEmail = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val taskJson = JSONObject()
+                        .put("taskId", java.util.UUID.randomUUID().toString())
                         .put("type", type.name)
                         .put("model", selectedModel)
                         .put("ratio", selectedRatio)
