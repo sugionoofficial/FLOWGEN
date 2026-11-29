@@ -664,7 +664,7 @@ private fun FlowGenApp(
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
     onOpenGoogleFlow: () -> Unit,
-    onStartGoogleFlowGeneration: (String) -> Unit,
+    onStartGoogleFlowGeneration: (String, String) -> Unit,
     onRefreshProfile: () -> Unit,
     onSignOut: () -> Unit
 ) {
