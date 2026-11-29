@@ -9,6 +9,17 @@ import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -195,91 +206,281 @@ private fun FlowGenRoot(
 @Composable
 private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
     var isRegister by remember { mutableStateOf(false) }
+    var isForgotPassword by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var confirmPasswordVisible by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var messageIsError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        disabledTextColor = Muted,
+        focusedContainerColor = Color(0xFF101014),
+        unfocusedContainerColor = Color(0xFF101014),
+        disabledContainerColor = Color(0xFF101014),
+        cursorColor = Accent,
+        focusedBorderColor = Accent,
+        unfocusedBorderColor = Color(0xFF41414A),
+        focusedLabelColor = Accent,
+        unfocusedLabelColor = Color(0xFFB8B8C2),
+        focusedPlaceholderColor = Color(0xFF85858F),
+        unfocusedPlaceholderColor = Color(0xFF85858F),
+        focusedTrailingIconColor = Color(0xFFB8B8C2),
+        unfocusedTrailingIconColor = Color(0xFFB8B8C2)
+    )
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Bg).padding(24.dp),
-        verticalArrangement = Arrangement.Center
+        modifier = Modifier.fillMaxSize()
+            .background(Bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 30.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("FLOWGEN", fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-        Text("AI CREATION WORKSPACE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-        Spacer(Modifier.height(28.dp))
-        Text(if (isRegister) "Create your account" else "Welcome back", fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Gunakan akun FLOWGEN untuk masuk ke workspace.", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_flowgen_mark),
+                contentDescription = "Logo FLOWGEN",
+                modifier = Modifier.size(54.dp)
+            )
+            Spacer(Modifier.size(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("FLOWGEN", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                    Text(".", color = Accent, fontSize = 31.sp, fontWeight = FontWeight.Black)
+                }
+                Text("AI CREATION WORKSPACE", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            }
+        }
+        Spacer(Modifier.height(30.dp))
 
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
+        Card(
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Email") },
-            singleLine = true
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation()
-        )
-        Spacer(Modifier.height(16.dp))
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(24.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    when {
+                        isForgotPassword -> "Reset password"
+                        isRegister -> "Create account"
+                        else -> "Welcome back"
+                    },
+                    color = Color.White,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    when {
+                        isForgotPassword -> "Masukkan email akun Anda. Kami akan mengirim tautan pemulihan."
+                        isRegister -> "Daftar untuk mulai menggunakan workspace FLOWGEN."
+                        else -> "Login untuk melanjutkan ke workspace FLOWGEN."
+                    },
+                    color = Color(0xFFB8B8C2),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
 
-        Button(
-            onClick = {
-                message = ""
-                if (email.isBlank() || password.length < 6) {
-                    message = "Masukkan email valid dan password minimal 6 karakter."
-                } else {
-                    scope.launch {
-                        busy = true
-                        try {
-                            if (isRegister) {
-                                AuthRepository.signUp(email, password)
-                                message = "Registrasi dikirim. Periksa email untuk verifikasi jika diminta."
-                            } else {
-                                AuthRepository.signIn(email, password)
-                                onAuthenticated()
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it; message = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Alamat email") },
+                    placeholder = { Text("nama@email.com") },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(13.dp)
+                )
+
+                if (!isForgotPassword) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; message = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Password") },
+                        placeholder = { Text("Minimal 6 karakter") },
+                        singleLine = true,
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Sembunyikan password" else "Tampilkan password",
+                                    tint = Color(0xFFB8B8C2)
+                                )
                             }
-                        } catch (error: Throwable) {
-                            message = error.message ?: "Autentikasi gagal."
-                        } finally {
-                            busy = false
-                        }
+                        },
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(13.dp)
+                    )
+                }
+
+                if (isRegister) {
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; message = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Ulangi password") },
+                        singleLine = true,
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
+                                Icon(
+                                    imageVector = if (confirmPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (confirmPasswordVisible) "Sembunyikan password" else "Tampilkan password",
+                                    tint = Color(0xFFB8B8C2)
+                                )
+                            }
+                        },
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(13.dp)
+                    )
+                }
+
+                if (!isRegister && !isForgotPassword) {
+                    TextButton(
+                        onClick = { isForgotPassword = true; message = "" },
+                        enabled = !busy,
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Lupa password?", color = Accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            if (busy) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text(if (isRegister) "Daftar" else "Login", fontWeight = FontWeight.Bold)
-        }
 
-        TextButton(onClick = {
-            isRegister = !isRegister
-            message = ""
-        }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(if (isRegister) "Sudah punya akun? Login" else "Belum punya akun? Daftar", color = Accent)
-        }
+                Button(
+                    onClick = {
+                        message = ""
+                        messageIsError = false
+                        val cleanEmail = email.trim()
+                        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+                            message = "Masukkan alamat email yang valid."
+                            messageIsError = true
+                        } else if (isForgotPassword) {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    AuthRepository.sendRecoveryEmail(cleanEmail)
+                                    message = "Permintaan reset password dikirim. Periksa inbox atau folder spam email Anda."
+                                } catch (error: Throwable) {
+                                    message = error.message ?: "Tidak dapat mengirim email pemulihan."
+                                    messageIsError = true
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        } else if (password.length < 6) {
+                            message = "Password minimal 6 karakter."
+                            messageIsError = true
+                        } else if (isRegister && password != confirmPassword) {
+                            message = "Konfirmasi password tidak sama."
+                            messageIsError = true
+                        } else {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    if (isRegister) {
+                                        AuthRepository.signUp(cleanEmail, password)
+                                        message = "Registrasi berhasil dikirim. Periksa email untuk verifikasi akun sebelum login."
+                                        messageIsError = false
+                                        isRegister = false
+                                        password = ""
+                                        confirmPassword = ""
+                                    } else {
+                                        AuthRepository.signIn(cleanEmail, password)
+                                        onAuthenticated()
+                                    }
+                                } catch (error: Throwable) {
+                                    message = error.message ?: "Autentikasi gagal. Periksa email dan password."
+                                    messageIsError = true
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !busy && AuthRepository.isConfigured(),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Accent,
+                        disabledContainerColor = Color(0xFF633035)
+                    ),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(19.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(
+                            when {
+                                isForgotPassword -> "Kirim tautan pemulihan"
+                                isRegister -> "Buat akun"
+                                else -> "Login"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
-        if (!AuthRepository.isConfigured()) {
-            Text(
-                "Konfigurasi Supabase belum tersedia. Tambahkan URL project dan publishable key di local.properties sebelum build.",
-                color = Color(0xFFFFB454),
-                fontSize = 12.sp
-            )
+                if (message.isNotBlank()) {
+                    Text(
+                        message,
+                        color = if (messageIsError) Color(0xFFFF777D) else Color(0xFF8FE0A8),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+
+                if (!AuthRepository.isConfigured()) {
+                    Text(
+                        "Konfigurasi Supabase belum tersedia. Periksa URL project dan publishable key pada konfigurasi build.",
+                        color = Color(0xFFFFC46B),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        when {
+                            isForgotPassword -> isForgotPassword = false
+                            isRegister -> isRegister = false
+                            else -> isRegister = true
+                        }
+                        message = ""
+                        password = ""
+                        confirmPassword = ""
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        when {
+                            isForgotPassword -> "Kembali ke login"
+                            isRegister -> "Sudah punya akun? Login"
+                            else -> "Belum punya akun? Daftar"
+                        },
+                        color = Color(0xFFFF646B),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
-        if (message.isNotBlank()) {
-            Text(message, color = if (message.contains("gagal", true)) Accent else Muted, fontSize = 12.sp)
-        }
+        Spacer(Modifier.height(20.dp))
+        Text("SECURE AUTHENTICATION • FLOWGEN", color = Color(0xFF777780), fontSize = 9.sp, letterSpacing = 1.1.sp)
     }
 }
 
