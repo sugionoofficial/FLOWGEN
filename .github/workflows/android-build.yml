@@ -42,7 +42,7 @@ jobs:
 
       - name: Configure non-secret Supabase build values
         run: |
-          cat > local.properties <<'EOF'
+          cat > local.properties <<EOF
           sdk.dir=$ANDROID_HOME
           FLOWGEN_SUPABASE_URL=https://oipycbtmsvundgkxqmuk.supabase.co
           FLOWGEN_SUPABASE_PUBLISHABLE_KEY=
