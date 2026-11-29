@@ -56,7 +56,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(32, 32, 32, 32)
-            setBackgroundColor(background)
+            setBackgroundColor(this@GoogleFlowBrowserActivity.background)
         }
         root.addView(TextView(this).apply {
             text = "Isolasi sesi browser membutuhkan Android 9 atau lebih baru. Perangkat ini belum mendukung pemisahan data WebView per akun."
@@ -246,7 +246,7 @@ object GoogleFlowAccountStore {
             buildList {
                 for (i in 0 until json.length()) {
                     val email = json.optString(i).trim()
-                    if (email.isNotBlank() && none { it.email.equals(email, true) } && size < MAX_ACCOUNTS) {
+                    if (email.isNotBlank() && this.none { existing -> existing.email.equals(email, true) } && size < MAX_ACCOUNTS) {
                         add(GoogleFlowAccount(email, size))
                     }
                 }
