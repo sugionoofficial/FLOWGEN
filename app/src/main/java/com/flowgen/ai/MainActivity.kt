@@ -854,7 +854,7 @@ private fun FlowGenDrawerItem(
                     else -> Color(0xFFD0D0D6)
                 },
                 fontWeight = if (selected || accent) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 14.sp
+                fontSize = 12.sp
             )
         },
         icon = {
@@ -871,7 +871,7 @@ private fun FlowGenDrawerItem(
             unselectedContainerColor = Color.Transparent
         ),
         shape = RoundedCornerShape(13.dp),
-        modifier = Modifier.padding(vertical = 2.dp)
+        modifier = Modifier.padding(vertical = 0.dp)
     )
 }
 
