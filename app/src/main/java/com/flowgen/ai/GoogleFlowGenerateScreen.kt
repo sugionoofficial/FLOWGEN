@@ -102,15 +102,9 @@ fun GoogleFlowGenerateScreen(
     }
 
     val context = LocalContext.current
-    val savedAccounts = remember(context) {
-        runCatching {
-            val json = JSONArray(context.getSharedPreferences("flowgen_machine_accounts", Context.MODE_PRIVATE)
-                .getString("google_flow_accounts", "[]"))
-            List(json.length()) { index -> json.optString(index) }.filter { it.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
+    val savedAccounts = remember(context) { GoogleFlowAccountStore.load(context) }
     val selectedAccounts = remember(savedAccounts) {
-        mutableStateListOf<String>().apply { if (savedAccounts.isNotEmpty()) add(savedAccounts.first()) }
+        mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
     }
     var type by remember { mutableStateOf(FlowGenerateType.IMAGE) }
     var imageModel by remember { mutableStateOf("Nano banana 2.1") }
@@ -184,17 +178,18 @@ fun GoogleFlowGenerateScreen(
                     if (savedAccounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 10.sp)
                     } else {
-                        savedAccounts.forEach { email ->
+                        savedAccounts.forEach { account ->
+                            val accountLabel = account.email.ifBlank { "Akun #${account.slot + 1} • belum login" }
                             Row(Modifier.fillMaxWidth().clickable {
                                 selectedAccounts.clear()
-                                selectedAccounts.add(email)
-                            }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                selectedAccounts.add(account.slot)
+                            }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
-                                    color = if (selectedAccounts.contains(email)) GenerateAccent else Color(0xFF33333A),
+                                    color = if (selectedAccounts.contains(account.slot)) GenerateAccent else Color(0xFF33333A),
                                     shape = RoundedCornerShape(50)
                                 ) { Box(Modifier.size(8.dp)) }
                                 Spacer(Modifier.size(8.dp))
-                                Text(email, color = Color.White, fontSize = 10.sp)
+                                Text(accountLabel, color = Color.White, fontSize = 10.sp)
                             }
                         }
                         Text("Pilih satu akun untuk sesi generate ini.", color = GenerateMuted, fontSize = 9.sp)
@@ -373,14 +368,16 @@ fun GoogleFlowGenerateScreen(
                     Text("Output: ${if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}", color = Color.White, fontSize = 10.sp)
                     if (type == FlowGenerateType.VIDEO) Text(durationInfo, color = Color.White, fontSize = 10.sp)
                     Text("Referensi: ${references.size} file", color = Color.White, fontSize = 10.sp)
-                    Text("Akun: ${selectedAccounts.firstOrNull().orEmpty()}", color = Color.White, fontSize = 10.sp)
+                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
+                    Text("Akun: ${selectedAccount?.email?.ifBlank { "Akun #${selectedAccount.slot + 1}" } ?: "—"}", color = Color.White, fontSize = 10.sp)
                     Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 10.sp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     showLaunchConfirmation = false
-                    val accountEmail = selectedAccounts.firstOrNull().orEmpty()
+                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
+                    val accountEmail = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val taskJson = JSONObject()
                         .put("type", type.name)
                         .put("model", selectedModel)
@@ -388,7 +385,8 @@ fun GoogleFlowGenerateScreen(
                         .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
                         .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
                         .put("prompt", prompt)
-                        .put("account", accountEmail)
+                        .put("account", selectedAccount?.email?.ifBlank { "Akun #${selectedAccount.slot + 1}" }.orEmpty())
+                        .put("accountSlot", selectedAccount?.slot ?: -1)
                         .put("references", JSONArray(references.map { it.toString() }))
                         .toString()
                     onStartGoogleFlowGeneration(accountEmail, taskJson)
