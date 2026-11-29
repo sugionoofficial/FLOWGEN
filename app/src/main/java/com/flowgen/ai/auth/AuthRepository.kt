@@ -59,6 +59,12 @@ object AuthRepository {
         }
     }
 
+    suspend fun sendRecoveryEmail(email: String) {
+        requireConfigured()
+        require(email.isNotBlank()) { "Alamat email wajib diisi." }
+        client.auth.sendRecoveryEmail(email = email.trim())
+    }
+
     suspend fun signOut() {
         requireConfigured()
         client.auth.signOut()
