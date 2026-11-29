@@ -3,6 +3,7 @@ package com.flowgen.ai
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -66,6 +67,7 @@ import com.flowgen.ai.config.RemoteConfigRepository
 import com.flowgen.ai.config.RemoteFeatureConfig
 import com.flowgen.ai.update.AppUpdate
 import com.flowgen.ai.update.UpdateChecker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Bg = Color(0xFF09090B)
@@ -111,10 +113,12 @@ private fun FlowGenRoot(
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
     var accountError by remember { mutableStateOf<String?>(null) }
+    var sessionStartedAt by remember { mutableStateOf(0L) }
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
         if (signedIn) {
+            sessionStartedAt = SystemClock.elapsedRealtime()
             runCatching { ProfileRepository.load() }
                 .onSuccess { profile = it }
                 .onFailure { accountError = it.message }
@@ -133,6 +137,7 @@ private fun FlowGenRoot(
             profile = profile,
             remoteConfig = remoteConfig,
             accountError = accountError,
+            sessionStartedAt = sessionStartedAt,
             onOpenGoogleFlow = onOpenGoogleFlow,
             onSignOut = {
                 signedIn = false
@@ -147,6 +152,7 @@ private fun FlowGenRoot(
                     .onSuccess { profile = it; accountError = null }
                     .onFailure { accountError = it.message }
                 remoteConfig = RemoteConfigRepository.fetch()
+                sessionStartedAt = SystemClock.elapsedRealtime()
                 signedIn = true
             }
         )
@@ -283,15 +289,25 @@ private fun FlowGenApp(
     profile: UserProfile?,
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
+    sessionStartedAt: Long,
     onOpenGoogleFlow: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(Tab.Home) }
     val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
+    var nowElapsed by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(sessionStartedAt) {
+        while (true) {
+            nowElapsed = SystemClock.elapsedRealtime()
+            delay(1_000)
+        }
+    }
+    val runtimeLabel = formatRuntime((nowElapsed - sessionStartedAt).coerceAtLeast(0L))
 
     Scaffold(
         containerColor = Bg,
+        topBar = { RuntimeTopBar(runtimeLabel) },
         bottomBar = {
             NavigationBar(containerColor = Panel, contentColor = Color.White) {
                 visibleTabs.forEach { tab ->
@@ -320,7 +336,7 @@ private fun FlowGenApp(
             } else {
                 PlaceholderScreen(padding, "History unavailable", "This feature is temporarily disabled.")
             }
-            Tab.Profile -> ProfileScreen(padding, profile, accountError, remoteConfig) {
+            Tab.Profile -> ProfileScreen(padding, profile, accountError, remoteConfig, runtimeLabel) {
                 scope.launch {
                     runCatching { AuthRepository.signOut() }
                     onSignOut()
@@ -424,24 +440,28 @@ private fun FeatureCard(title: String, description: String, icon: ImageVector, s
 }
 
 @Composable
-private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, onSignOut: () -> Unit) {
+private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, runtimeLabel: String, onSignOut: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("Your Profile", fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Account, credits, subscription, and settings.", color = Muted)
+        Text("Account, subscription, runtime, and settings.", color = Muted)
         Spacer(Modifier.height(22.dp))
         Text(profile?.displayName ?: "FLOWGEN User", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Role", color = Muted)
-            Text(profile?.role?.uppercase() ?: "USER", color = Accent, fontWeight = FontWeight.Bold)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Credits", color = Muted)
-            Text(profile?.credits?.toString() ?: "0", color = Color.White, fontWeight = FontWeight.Bold)
+        ProfileInfoRow("Runtime sesi", runtimeLabel)
+        ProfileInfoRow("Role", profile?.role?.uppercase() ?: "USER")
+        Spacer(Modifier.height(16.dp))
+        Text("SUBSCRIPTION", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        val subscription = profile?.subscription
+        ProfileInfoRow("Paket", subscription?.planName ?: "Belum berlangganan")
+        ProfileInfoRow("Status", subscription?.let { if (it.isActive) "AKTIF" else it.status.uppercase() } ?: "TIDAK AKTIF")
+        ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
+        ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
+        if (!subscription?.billingPeriod.isNullOrBlank()) {
+            ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
         }
         if (accountError != null) {
             Spacer(Modifier.height(8.dp))
@@ -462,6 +482,42 @@ private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, account
             Text("Logout")
         }
     }
+}
+
+@Composable
+private fun RuntimeTopBar(runtimeLabel: String) {
+    Row(
+        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("RUNTIME", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Text(runtimeLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("FLOWGEN", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+        Text(".", color = Accent, fontSize = 19.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun ProfileInfoRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = Muted, fontSize = 13.sp)
+        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun formatRuntime(milliseconds: Long): String {
+    val totalSeconds = milliseconds / 1_000
+    val hours = totalSeconds / 3_600
+    val minutes = (totalSeconds % 3_600) / 60
+    val seconds = totalSeconds % 60
+    return "%02d:%02d:%02d".format(hours, minutes, seconds)
 }
 
 @Composable
