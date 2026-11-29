@@ -3,6 +3,9 @@ package com.flowgen.ai
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.content.Intent
+import android.webkit.ValueCallback
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -38,6 +41,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     // True only when this navigation sequence actually entered Google's sign-in page.
     private var googleSignInStarted = false
     private var returningAfterSignIn = false
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserRequestCode = 4101
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -257,6 +262,36 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
+
+            // Bridge HTML file inputs in Google Flow to Android's system document/photo picker.
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@GoogleFlowBrowserActivity.fileChooserCallback?.onReceiveValue(null)
+                this@GoogleFlowBrowserActivity.fileChooserCallback = filePathCallback
+                if (filePathCallback == null || fileChooserParams == null) {
+                    this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                    return false
+                }
+                return try {
+                    val chooserIntent = fileChooserParams.createIntent().apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                    startActivityForResult(chooserIntent, fileChooserRequestCode)
+                    true
+                } catch (_: Exception) {
+                    this@GoogleFlowBrowserActivity.fileChooserCallback?.onReceiveValue(null)
+                    this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                    Toast.makeText(
+                        this@GoogleFlowBrowserActivity,
+                        "Tidak dapat membuka pemilih file Android.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    false
+                }
+            }
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -310,6 +345,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Android, retained for WebView file chooser compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == fileChooserRequestCode) {
+            val callback = fileChooserCallback
+            fileChooserCallback = null
+            val results = if (resultCode == Activity.RESULT_OK) {
+                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else {
+                null
+            }
+            callback?.onReceiveValue(results)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else finish()
@@ -317,6 +368,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
         if (::webView.isInitialized) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
