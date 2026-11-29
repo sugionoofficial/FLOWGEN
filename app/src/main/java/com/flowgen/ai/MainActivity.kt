@@ -47,7 +47,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -289,17 +288,18 @@ private fun FlowGenApp(
     onOpenGoogleFlow: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableStateOf(Tab.Home) }
+    val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
 
     Scaffold(
         containerColor = Bg,
         bottomBar = {
             NavigationBar(containerColor = Panel, contentColor = Color.White) {
-                Tab.entries.forEachIndexed { index, tab ->
+                visibleTabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) },
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
@@ -314,7 +314,7 @@ private fun FlowGenApp(
             }
         }
     ) { padding ->
-        when (Tab.entries[selectedTab]) {
+        when (selectedTab) {
             Tab.Home -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
             Tab.Create -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
             Tab.History -> if (remoteConfig.history) {
