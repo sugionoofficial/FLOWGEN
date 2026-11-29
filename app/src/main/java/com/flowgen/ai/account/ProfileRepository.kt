@@ -18,7 +18,7 @@ data class UserProfile(
     val credits: Double
 ) {
     val isStaff: Boolean
-        get() = role.lowercase() in setOf("owner", "admin", "staff", "support")
+        get() = role.lowercase() in setOf("owner", "admin")
 }
 
 object ProfileRepository {
