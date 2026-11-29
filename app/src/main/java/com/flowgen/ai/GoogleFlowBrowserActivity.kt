@@ -66,12 +66,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val taskJson = intent.getStringExtra(EXTRA_TASK_JSON).orEmpty()
         val task = runCatching { JSONObject(taskJson) }.getOrNull()
         taskPrompt = task?.optString("prompt").orEmpty()
-        retryLogKey = "retry_${accountSlot}_${taskJson.hashCode()}"
+        val taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
+        retryLogKey = "retry_${accountSlot}_${taskId}"
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
-        retryCount = if (savedInstanceState == null) {
-            retryPrefs.edit().putInt(retryLogKey, 0).apply()
-            0
-        } else retryPrefs.getInt(retryLogKey, 0)
+        // Keep the attempt count when Android recreates this Activity or the WebView.
+        // A fresh task receives a new taskId from the Generate screen.
+        retryCount = retryPrefs.getInt(retryLogKey, 0)
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
         webView.loadUrl(FLOW_URL)
@@ -390,7 +390,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             when (raw?.trim('"')) {
                 "INSERTED" -> {
                     if (retryCount > 0) {
-                        Toast.makeText(this, "Project baru siap untuk percobaan ${retryCount + 1}/3. Periksa model, rasio, dan jumlah output, lalu tekan Generate.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Prompt dipulihkan di project yang sama. Periksa pengaturan, lalu tekan Generate untuk percobaan ${retryCount + 1}/3.", Toast.LENGTH_LONG).show()
                     } else {
                         Toast.makeText(this, "Project baru dibuat dan prompt berhasil dimasukkan.", Toast.LENGTH_LONG).show()
                     }
@@ -497,15 +497,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             return
         }
 
-        Toast.makeText(this, "Generate gagal ($retryCount/3). Membuat Project Baru untuk percobaan ${retryCount + 1}/3…", Toast.LENGTH_LONG).show()
-        // Settings can reset in a new Flow project, so ask the user to review them before resubmitting.
-        webView.loadUrl(FLOW_URL)
+        Toast.makeText(this, "Generate gagal ($retryCount/3). Memulihkan prompt di project yang sama untuk percobaan ${retryCount + 1}/3…", Toast.LENGTH_LONG).show()
+        // Do not leave the failed project: Flow may still retain its references and settings.
+        // Restore the prompt in the same editor, but never auto-submit another generation.
         handler.postDelayed({
-            if (!isFinishing && !isDestroyed) {
-                promptReloadAttempted = false
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 runPromptAutomation(taskPrompt, 0)
             }
-        }, 2500L)
+        }, 700L)
     }
 
     private fun configureWebView() {
