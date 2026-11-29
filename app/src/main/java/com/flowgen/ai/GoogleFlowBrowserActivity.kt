@@ -42,7 +42,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var googleSignInStarted = false
     private var returningAfterSignIn = false
     private var rendererRecoveryAttempted = false
-    private var promptPendingAfterReload: String? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserRequestCode = 4101
 
@@ -267,184 +266,96 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             Toast.makeText(this, "Prompt masih kosong.", Toast.LENGTH_SHORT).show()
             return
         }
+        promptReloadAttempted = false
+        Toast.makeText(this, "Mencari tombol Project Baru…", Toast.LENGTH_SHORT).show()
+        runPromptAutomation(prompt, 0)
+    }
 
+    private var promptReloadAttempted = false
+
+    /** Poll from Android because Flow navigation may replace the JavaScript context. */
+    private fun runPromptAutomation(prompt: String, attempt: Int) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
         val safePrompt = JSONObject.quote(prompt)
         val script = """
             (function() {
               const value = $safePrompt;
-              const isEditor = () => location.hostname === 'flow.google.com'
-                && location.pathname.startsWith('/project/');
-              const insertPrompt = () => {
+              const normalize = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const path = location.pathname || '/';
+              if (location.hostname !== 'flow.google.com') return 'NOT_FLOW';
+              if (path.startsWith('/project/')) {
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][contenteditable="true"]');
-                if (!el) return 'NOT_FOUND';
+                if (!el) return 'EDITOR_TEXTBOX_WAIT';
                 el.focus();
                 if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
                   document.execCommand('selectAll', false, null);
                   const inserted = document.execCommand('insertText', false, value);
                   if (!inserted || (el.innerText || el.textContent || '').trim() !== value.trim()) {
                     el.textContent = value;
-                    el.dispatchEvent(new InputEvent('input', {
-                      bubbles: true, inputType: 'insertText', data: value
-                    }));
+                    el.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:value}));
                   }
                 } else if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-                  const setter = Object.getOwnPropertyDescriptor(
-                    Object.getPrototypeOf(el), 'value'
-                  )?.set;
+                  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
                   if (setter) setter.call(el, value); else el.value = value;
-                  el.dispatchEvent(new Event('input', { bubbles: true }));
-                  el.dispatchEvent(new Event('change', { bubbles: true }));
-                } else {
-                  return 'UNSUPPORTED';
-                }
-                return ((el.innerText || el.value || el.textContent || '').trim() === value.trim())
-                  ? 'OK' : 'VERIFY';
-              };
-
-              if (isEditor()) return insertPrompt();
-              if (location.hostname !== 'flow.google.com' || location.pathname !== '/') {
-                return 'NOT_HOME';
+                  el.dispatchEvent(new Event('input', {bubbles:true}));
+                  el.dispatchEvent(new Event('change', {bubbles:true}));
+                } else return 'UNSUPPORTED';
+                return ((el.innerText || el.value || el.textContent || '').trim() === value.trim()) ? 'INSERTED' : 'VERIFY';
               }
-
-              const projectButton = Array.from(document.querySelectorAll('button,[role="button"]'))
-                .find(el => {
-                  const label = (el.innerText || el.getAttribute('aria-label') || '')
-                    .replace(/\\s+/g, ' ').trim().toLowerCase();
-                  return label === 'add project baru' || label === 'project baru';
-                });
-              if (!projectButton) return 'NEW_PROJECT_NOT_FOUND';
-              projectButton.click();
-
-              let attempts = 0;
-              const waitForEditor = () => {
-                attempts++;
-                if (isEditor()) {
-                  const result = insertPrompt();
-                  window.__flowgenPromptResult = result;
-                  return;
-                }
-                if (attempts < 40) {
-                  window.setTimeout(waitForEditor, 500);
-                } else {
-                  window.__flowgenPromptResult = 'EDITOR_TIMEOUT';
-                }
+              if (path !== '/' && path !== '') return 'NOT_HOME';
+              const visible = el => {
+                const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
               };
-              window.__flowgenPromptResult = 'WAITING';
-              window.setTimeout(waitForEditor, 500);
-              return 'PROJECT_CLICKED';
-            })();
-        """.trimIndent()
-
-        webView.evaluateJavascript(script) { raw ->
-            val result = raw?.trim('"')
-            when (result) {
-                "OK" -> Toast.makeText(this, "Project siap dan prompt berhasil dimasukkan. Periksa pengaturan sebelum Generate.", Toast.LENGTH_LONG).show()
-                "PROJECT_CLICKED" -> {
-                    Toast.makeText(this, "Project baru dibuka. Menunggu editor lalu memasukkan prompt…", Toast.LENGTH_LONG).show()
-                    waitForPromptInsertion(0)
-                }
-                "NOT_FOUND" -> Toast.makeText(this, "Editor project terbuka, tetapi kotak prompt belum ditemukan.", Toast.LENGTH_LONG).show()
-                "UNSUPPORTED" -> Toast.makeText(this, "Format kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
-                "NEW_PROJECT_NOT_FOUND" -> {
-                    promptPendingAfterReload = prompt
-                    Toast.makeText(this, "Tombol belum terbaca. Memuat ulang Google Flow, lalu mencoba kembali…", Toast.LENGTH_LONG).show()
-                    webView.reload()
-                }
-                "NOT_HOME" -> Toast.makeText(this, "Buka halaman utama Google Flow atau editor project terlebih dahulu.", Toast.LENGTH_LONG).show()
-                else -> Toast.makeText(this, "Google Flow belum siap menerima prompt. Periksa halaman lalu coba lagi.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun waitForPromptInsertion(attempt: Int) {
-        if (isFinishing || isDestroyed || !::webView.isInitialized) return
-        webView.evaluateJavascript("window.__flowgenPromptResult || 'WAITING'") { raw ->
-            when (raw?.trim('"')) {
-                "OK" -> Toast.makeText(this, "Prompt berhasil dimasukkan ke project baru. Periksa pengaturan sebelum Generate.", Toast.LENGTH_LONG).show()
-                "NOT_FOUND" -> Toast.makeText(this, "Project terbuka, tetapi kotak prompt tidak ditemukan.", Toast.LENGTH_LONG).show()
-                "UNSUPPORTED" -> Toast.makeText(this, "Format kotak prompt belum didukung.", Toast.LENGTH_LONG).show()
-                "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Pastikan teks terlihat benar sebelum Generate.", Toast.LENGTH_LONG).show()
-                "EDITOR_TIMEOUT" -> Toast.makeText(this, "Project belum selesai dibuka. Tunggu sebentar lalu tekan ISI PROMPT lagi.", Toast.LENGTH_LONG).show()
-                else -> if (attempt < 42) {
-                    handler.postDelayed({ waitForPromptInsertion(attempt + 1) }, 500L)
-                } else {
-                    Toast.makeText(this, "Menunggu editor terlalu lama. Buka project lalu tekan ISI PROMPT lagi.", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-
-    /** Wait for the reloaded Flow home page, then detect and open Project Baru. */
-    private fun retryProjectCreationAfterReload(prompt: String) {
-        val safePrompt = JSONObject.quote(prompt)
-        val script = """
-            (function() {
-              const value = $safePrompt;
-              const isEditor = () => location.hostname === 'flow.google.com'
-                && location.pathname.startsWith('/project/');
-              const insertPrompt = () => {
-                const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
-                  || document.querySelector('[role="textbox"][contenteditable="true"]');
-                if (!el) return 'NOT_FOUND';
-                el.focus();
-                document.execCommand('selectAll', false, null);
-                const inserted = document.execCommand('insertText', false, value);
-                if (!inserted || (el.innerText || el.textContent || '').trim() !== value.trim()) {
-                  el.textContent = value;
-                  el.dispatchEvent(new InputEvent('input', {
-                    bubbles: true, inputType: 'insertText', data: value
-                  }));
-                }
-                return ((el.innerText || el.textContent || '').trim() === value.trim())
-                  ? 'OK' : 'VERIFY';
-              };
-              if (isEditor()) return insertPrompt();
-              const normalize = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-              const findProjectButton = () => Array.from(document.querySelectorAll(
-                'button,[role="button"],a[role="button"]'
-              )).find(el => {
-                const labels = [el.innerText, el.textContent, el.getAttribute('aria-label'),
-                  el.getAttribute('title')].map(normalize);
-                return labels.some(label => label === 'project baru'
-                  || label === 'add project baru' || label.endsWith(' project baru')
-                  || label.includes('add project baru'));
+              const nodes = Array.from(document.querySelectorAll('button,[role="button"],a[role="button"],[tabindex="0"]'));
+              let target = nodes.find(el => {
+                if (!visible(el)) return false;
+                return [el.innerText, el.textContent, el.getAttribute('aria-label'), el.getAttribute('title')]
+                  .some(label => {
+                    const n = normalize(label);
+                    return n === 'project baru' || n === 'add project baru' || n.includes('project baru');
+                  });
               });
-              let tries = 0;
-              const seekAndClick = () => {
-                if (isEditor()) {
-                  window.__flowgenPromptResult = insertPrompt();
-                  return;
+              if (!target) {
+                const textNodes = Array.from(document.querySelectorAll('body *')).filter(el =>
+                  visible(el) && el.children.length <= 3 && normalize(el.textContent) === 'project baru'
+                );
+                for (const el of textNodes) {
+                  target = el.closest('button,[role="button"],a,[tabindex="0"]');
+                  if (target && visible(target)) break;
                 }
-                const button = findProjectButton();
-                if (button) {
-                  button.click();
-                  let editorTries = 0;
-                  const waitEditor = () => {
-                    editorTries++;
-                    if (isEditor()) window.__flowgenPromptResult = insertPrompt();
-                    else if (editorTries < 40) window.setTimeout(waitEditor, 500);
-                    else window.__flowgenPromptResult = 'EDITOR_TIMEOUT';
-                  };
-                  window.__flowgenPromptResult = 'WAITING';
-                  window.setTimeout(waitEditor, 500);
-                  return;
-                }
-                tries++;
-                if (tries < 30) window.setTimeout(seekAndClick, 500);
-                else window.__flowgenPromptResult = 'NEW_PROJECT_NOT_FOUND';
-              };
-              window.__flowgenPromptResult = 'WAITING';
-              seekAndClick();
-              return 'RETRY_STARTED';
+              }
+              if (!target) return 'BUTTON_WAIT';
+              target.click();
+              return 'CLICKED';
             })();
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
-            if (raw?.trim('"') == "RETRY_STARTED") {
-                waitForPromptInsertion(0)
-            } else {
-                Toast.makeText(this, "Google Flow sudah dimuat ulang, tetapi kontrol Project Baru belum siap. Jalankan ANALISIS UI FLOW dan kirim hasilnya.", Toast.LENGTH_LONG).show()
+            when (raw?.trim('"')) {
+                "INSERTED" -> Toast.makeText(this, "Project baru dibuat dan prompt berhasil dimasukkan.", Toast.LENGTH_LONG).show()
+                "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
+                "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
+                }
+                "BUTTON_WAIT" -> {
+                    if (attempt == 12 && !promptReloadAttempted) {
+                        promptReloadAttempted = true
+                        Toast.makeText(this, "Memuat ulang Google Flow satu kali…", Toast.LENGTH_SHORT).show()
+                        webView.reload()
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 2200L)
+                    } else if (attempt < 30) {
+                        handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    } else {
+                        Toast.makeText(this, "Tombol Project Baru tidak ditemukan. Tekan ANALISIS UI FLOW dan kirim hasilnya.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                "NOT_FLOW" -> Toast.makeText(this, "Halaman bukan Google Flow. Buka kembali flow.google.com.", Toast.LENGTH_LONG).show()
+                "NOT_HOME" -> Toast.makeText(this, "Buka halaman utama Google Flow atau project editor.", Toast.LENGTH_LONG).show()
+                "UNSUPPORTED" -> Toast.makeText(this, "Jenis kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
+                else -> if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Google Flow belum siap. Jalankan ANALISIS UI FLOW.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -554,20 +465,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = View.GONE
                 val finishedUrl = url.orEmpty()
-                if (promptPendingAfterReload != null &&
-                    finishedUrl.startsWith("https://flow.google.com/") &&
-                    !finishedUrl.contains("/project/")
-                ) {
-                    val pendingPrompt = promptPendingAfterReload
-                    promptPendingAfterReload = null
-                    if (!pendingPrompt.isNullOrBlank()) {
-                        handler.postDelayed({
-                            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
-                                retryProjectCreationAfterReload(pendingPrompt)
-                            }
-                        }, 1400L)
-                    }
-                }
                 val host = runCatching {
                     android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
                 }.getOrDefault("")
