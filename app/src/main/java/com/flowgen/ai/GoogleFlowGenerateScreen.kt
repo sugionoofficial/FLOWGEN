@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -76,6 +78,7 @@ fun GoogleFlowGenerateScreen(
     var mode by remember { mutableStateOf("Text to Video") }
     var ratio by remember { mutableStateOf("16:9") }
     var outputCount by remember { mutableStateOf("1") }
+    var showLaunchConfirmation by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().background(GenerateBg).padding(padding)
@@ -109,7 +112,22 @@ fun GoogleFlowGenerateScreen(
                     if (savedAccounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan akun melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 12.sp)
                     } else {
-                        Text("Pilih akun untuk dimasukkan ke antrean kerja. Pemrosesan paralel belum diaktifkan.", color = GenerateMuted, fontSize = 11.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = {
+                                selectedAccounts.clear()
+                                selectedAccounts.addAll(savedAccounts)
+                            }) {
+                                Text("PILIH SEMUA", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = { selectedAccounts.clear() }) {
+                                Text("KOSONGKAN", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Text("Pilih akun yang akan disiapkan untuk workflow. Sesi browser terpisah dan pemrosesan paralel belum aktif.", color = GenerateMuted, fontSize = 11.sp)
                         savedAccounts.forEach { email ->
                             Row(
                                 Modifier.fillMaxWidth().clickable {
@@ -169,6 +187,12 @@ fun GoogleFlowGenerateScreen(
                         maxLines = 7,
                         shape = RoundedCornerShape(13.dp)
                     )
+                    Text(
+                        "${prompt.length} karakter",
+                        color = GenerateMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.End)
+                    )
                     Text("ASPECT RATIO", color = GenerateMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("16:9", "9:16", "1:1").forEach { option ->
@@ -203,7 +227,7 @@ fun GoogleFlowGenerateScreen(
             }
 
             Button(
-                onClick = onOpenGoogleFlow,
+                onClick = { showLaunchConfirmation = true },
                 enabled = selectedAccounts.isNotEmpty() && prompt.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -229,6 +253,46 @@ fun GoogleFlowGenerateScreen(
                 fontWeight = FontWeight.SemiBold
             )
         }
+    }
+
+    if (showLaunchConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showLaunchConfirmation = false },
+            containerColor = GeneratePanel,
+            title = {
+                Text("Periksa konfigurasi", color = Color.White, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Akun dipilih: ${selectedAccounts.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    selectedAccounts.forEach { email ->
+                        Text("• $email", color = GenerateMuted, fontSize = 12.sp)
+                    }
+                    Text("Mode: $mode", color = Color.White, fontSize = 12.sp)
+                    Text("Rasio: $ratio", color = Color.White, fontSize = 12.sp)
+                    Text("Jumlah output: $outputCount", color = Color.White, fontSize = 12.sp)
+                    Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 12.sp)
+                    Text(
+                        "Konfirmasi ini hanya membuka situs Google Flow. Pengaturan belum dikirim otomatis.",
+                        color = GenerateMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLaunchConfirmation = false
+                    onOpenGoogleFlow()
+                }) {
+                    Text("BUKA GOOGLE FLOW", color = GenerateAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLaunchConfirmation = false }) {
+                    Text("KEMBALI", color = GenerateMuted)
+                }
+            }
+        )
     }
 }
 
