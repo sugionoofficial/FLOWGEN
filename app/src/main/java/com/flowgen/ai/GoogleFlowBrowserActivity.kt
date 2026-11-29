@@ -1,0 +1,286 @@
+package com.flowgen.ai
+
+import android.app.Activity
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.View
+import android.os.Handler
+import android.os.Looper
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One Android process and one WebView data directory per account slot. */
+abstract class GoogleFlowBrowserActivity : Activity() {
+    protected abstract val accountSlot: Int
+    private lateinit var webView: WebView
+    private lateinit var progress: ProgressBar
+    private var hasVisitedGoogleAuth = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val accent = Color.rgb(255, 48, 56)
+    private val background = Color.rgb(9, 9, 11)
+    private val muted = Color.rgb(170, 170, 180)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            showUnsupportedVersion()
+            return
+        }
+        // Must run before creating any WebView in this process.
+        WebView.setDataDirectorySuffix("flow_account_" + accountSlot)
+        if (intent.getBooleanExtra(EXTRA_CLEAR_SESSION, false)) {
+            clearAccountSession()
+            return
+        }
+        buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
+        configureWebView()
+        webView.loadUrl(FLOW_URL)
+    }
+
+    private fun showUnsupportedVersion() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(32, 32, 32, 32)
+            setBackgroundColor(background)
+        }
+        root.addView(TextView(this).apply {
+            text = "Isolasi sesi browser membutuhkan Android 9 atau lebih baru. Perangkat ini belum mendukung pemisahan data WebView per akun."
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "KEMBALI"
+            setTextColor(accent)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(24, 28, 24, 16)
+            setOnClickListener { finish() }
+        })
+        setContentView(root)
+    }
+
+    private fun buildBrowserUi(email: String) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(background)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(14, 10, 12, 10)
+            setBackgroundColor(Color.rgb(23, 23, 28))
+        }
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@GoogleFlowBrowserActivity).apply {
+                text = "GOOGLE FLOW"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+            })
+            addView(TextView(this@GoogleFlowBrowserActivity).apply {
+                text = if (email.isBlank()) "Akun " + (accountSlot + 1) else email
+                setTextColor(muted)
+                textSize = 10f
+            })
+        }
+        header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(TextView(this).apply {
+            text = "SELESAI"
+            setTextColor(accent)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(12, 10, 4, 10)
+            setOnClickListener { finish() }
+        })
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        webView = WebView(this)
+        root.addView(header)
+        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 3))
+        root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun configureWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            loadsImagesAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = WebSettings.getDefaultUserAgent(this@GoogleFlowBrowserActivity)
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progress.progress = newProgress
+                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val scheme = request?.url?.scheme?.lowercase()
+                return scheme != "https" && scheme != "http"
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                progress.visibility = View.VISIBLE
+                val host = runCatching { android.net.Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+                if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
+                    hasVisitedGoogleAuth = true
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                progress.visibility = View.GONE
+                val host = runCatching { android.net.Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+                if (hasVisitedGoogleAuth && (host == "flow.google.com" || host.endsWith(".flow.google.com"))) {
+                    handler.removeCallbacksAndMessages(null)
+                    handler.postDelayed({ if (!isFinishing) finish() }, 900L)
+                }
+            }
+        }
+    }
+
+    private fun clearAccountSession() {
+        val cleaner = WebView(this)
+        cleaner.clearCache(true)
+        cleaner.clearHistory()
+        cleaner.clearFormData()
+        CookieManager.getInstance().removeAllCookies {
+            WebStorageCompat.clearAll()
+            cleaner.destroy()
+            setResult(RESULT_OK)
+            finish()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else finish()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
+            webView.destroy()
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_EMAIL = "flowgen.google.email"
+        const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
+        const val FLOW_URL = "https://flow.google.com/"
+    }
+}
+
+private object WebStorageCompat {
+    fun clearAll() {
+        android.webkit.WebStorage.getInstance().deleteAllData()
+    }
+}
+
+class GoogleFlowBrowserSlot0Activity : GoogleFlowBrowserActivity() { override val accountSlot = 0 }
+class GoogleFlowBrowserSlot1Activity : GoogleFlowBrowserActivity() { override val accountSlot = 1 }
+class GoogleFlowBrowserSlot2Activity : GoogleFlowBrowserActivity() { override val accountSlot = 2 }
+class GoogleFlowBrowserSlot3Activity : GoogleFlowBrowserActivity() { override val accountSlot = 3 }
+class GoogleFlowBrowserSlot4Activity : GoogleFlowBrowserActivity() { override val accountSlot = 4 }
+class GoogleFlowBrowserSlot5Activity : GoogleFlowBrowserActivity() { override val accountSlot = 5 }
+class GoogleFlowBrowserSlot6Activity : GoogleFlowBrowserActivity() { override val accountSlot = 6 }
+class GoogleFlowBrowserSlot7Activity : GoogleFlowBrowserActivity() { override val accountSlot = 7 }
+
+data class GoogleFlowAccount(val email: String, val slot: Int)
+
+object GoogleFlowAccountStore {
+    private const val PREFS = "flowgen_machine_accounts"
+    private const val KEY_V2 = "google_flow_accounts_v2"
+    private const val LEGACY_KEY = "google_flow_accounts"
+    const val MAX_ACCOUNTS = 8
+
+    fun load(context: Context): List<GoogleFlowAccount> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stored = prefs.getString(KEY_V2, null)
+        if (!stored.isNullOrBlank()) {
+            return runCatching {
+                val json = JSONArray(stored)
+                buildList {
+                    for (i in 0 until json.length()) {
+                        val item = json.optJSONObject(i) ?: continue
+                        val email = item.optString("email").trim()
+                        val slot = item.optInt("slot", -1)
+                        if (email.isNotBlank() && slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot))
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+        val legacy = runCatching {
+            val json = JSONArray(prefs.getString(LEGACY_KEY, "[]"))
+            buildList {
+                for (i in 0 until json.length()) {
+                    val email = json.optString(i).trim()
+                    if (email.isNotBlank() && none { it.email.equals(email, true) } && size < MAX_ACCOUNTS) {
+                        add(GoogleFlowAccount(email, size))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+        persist(context, legacy)
+        return legacy
+    }
+
+    fun add(context: Context, email: String): Pair<Boolean, String?> {
+        val accounts = load(context).toMutableList()
+        if (accounts.any { it.email.equals(email, true) }) return false to "Email ini sudah terdaftar."
+        val used = accounts.map { it.slot }.toSet()
+        val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
+            ?: return false to "Maksimal " + MAX_ACCOUNTS + " akun Google Flow untuk tahap ini."
+        accounts.add(GoogleFlowAccount(email, slot))
+        persist(context, accounts)
+        return true to null
+    }
+
+    fun remove(context: Context, email: String) {
+        persist(context, load(context).filterNot { it.email.equals(email, true) })
+    }
+
+    private fun persist(context: Context, accounts: List<GoogleFlowAccount>) {
+        val objects = JSONArray()
+        val legacy = JSONArray()
+        accounts.forEach { account ->
+            objects.put(JSONObject().put("email", account.email).put("slot", account.slot))
+            legacy.put(account.email)
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_V2, objects.toString())
+            .putString(LEGACY_KEY, legacy.toString())
+            .apply()
+    }
+}
