@@ -954,19 +954,11 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
 
 @Composable
 private fun CreateScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
-    Column(
-        Modifier.fillMaxSize().background(Bg).padding(padding).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text("Create", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Choose the creation workspace.", color = Muted)
-        if (config.googleFlow) FeatureCard("Google Flow", "Open the official Google Flow workspace.", Icons.Default.PlayArrow, "Open official site", onOpenGoogleFlow)
-        if (config.imageGenerator) FeatureCard("AI Image", "Provider-based image generation.", Icons.Default.Collections, "Enabled")
-        if (config.videoGenerator) FeatureCard("AI Video", "Provider-based video generation.", Icons.Default.VideoLibrary, "Enabled")
-        if (!config.googleFlow && !config.imageGenerator && !config.videoGenerator) {
-            Text("Tidak ada generator yang sedang diaktifkan.", color = Muted)
-        }
-    }
+    GoogleFlowGenerateScreen(
+        padding = padding,
+        onOpenGoogleFlow = onOpenGoogleFlow,
+        enabled = config.googleFlow
+    )
 }
 
 @Composable
