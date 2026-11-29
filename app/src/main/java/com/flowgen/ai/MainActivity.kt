@@ -3,7 +3,7 @@ package com.flowgen.ai
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -114,11 +114,14 @@ private fun FlowGenRoot(
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var sessionStartedAt by remember { mutableStateOf(0L) }
+    val context = LocalContext.current
+    val sessionPrefs = remember(context) { context.getSharedPreferences("flowgen_session", android.content.Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
         if (signedIn) {
-            sessionStartedAt = SystemClock.elapsedRealtime()
+            sessionStartedAt = sessionPrefs.getLong("started_at", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
+            sessionPrefs.edit().putLong("started_at", sessionStartedAt).apply()
             runCatching { ProfileRepository.load() }
                 .onSuccess { profile = it }
                 .onFailure { accountError = it.message }
@@ -141,6 +144,7 @@ private fun FlowGenRoot(
             onOpenGoogleFlow = onOpenGoogleFlow,
             onSignOut = {
                 signedIn = false
+                sessionPrefs.edit().remove("started_at").apply()
                 profile = null
                 accountError = null
             }
@@ -152,7 +156,8 @@ private fun FlowGenRoot(
                     .onSuccess { profile = it; accountError = null }
                     .onFailure { accountError = it.message }
                 remoteConfig = RemoteConfigRepository.fetch()
-                sessionStartedAt = SystemClock.elapsedRealtime()
+                sessionStartedAt = System.currentTimeMillis()
+                sessionPrefs.edit().putLong("started_at", sessionStartedAt).apply()
                 signedIn = true
             }
         )
@@ -296,10 +301,10 @@ private fun FlowGenApp(
     var selectedTab by remember { mutableStateOf(Tab.Home) }
     val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
-    var nowElapsed by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(sessionStartedAt) {
         while (true) {
-            nowElapsed = SystemClock.elapsedRealtime()
+            nowElapsed = System.currentTimeMillis()
             delay(1_000)
         }
     }
