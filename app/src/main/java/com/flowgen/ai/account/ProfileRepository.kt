@@ -42,12 +42,21 @@ object ProfileRepository {
             .mapNotNull { key -> row.optString(key).takeIf { it.isNotBlank() && it != "null" } }
             .firstOrNull() ?: email.substringBefore("@").ifBlank { "FLOWGEN User" }
 
+        val ledgerRows = runCatching {
+            request(
+                "credit_ledger",
+                "select=balance_after&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
+                token
+            )
+        }.getOrNull()
+        val credits = ledgerRows?.optJSONObject(0)?.optDouble("balance_after", 0.0) ?: 0.0
+
         UserProfile(
             userId = userId,
             email = email,
             displayName = displayName,
             role = role,
-            credits = row.optDouble("credits", 0.0)
+            credits = credits
         )
     }
 
