@@ -49,33 +49,25 @@ A native Android binary update still needs the platform installer / Google Play 
 
 After login, the app reads the current user's row from `profiles` (using `id = auth.users.id`) and role from `user_roles` (using `user_id = auth.users.id`). The expected role values include `user`, `support`, `admin`, and `owner`. Missing profile values fall back to a basic display name and zero credits.
 
-The Android UI only uses the role to decide what staff-only UI to display. **This is not an authorization boundary.** Every privileged operation must still be enforced by Supabase RLS or a trusted server/Edge Function. Keep client-side table permissions read-only and never grant clients permission to assign roles or change credits.
+The database allows only `user`, `admin`, and `owner` roles. The Android UI only uses the role to decide what staff-only UI to display. **This is not an authorization boundary.** Every privileged operation must still be enforced by Supabase RLS or a trusted server/Edge Function. Credits are read from the latest `credit_ledger.balance_after` entry; they are not stored on `profiles`. Never grant clients permission to assign roles or change credits.
 
 If profile loading fails, check that the `profiles` and `user_roles` tables are exposed through the Supabase Data API, that the authenticated role has SELECT grants, and that RLS allows a user to read only their own rows.
 
 ## Remote feature management
 
-The app reads the public JSON file:
-
-`config/remote-config.json`
-
-Example:
+The app reads the `feature_flags` row from `public.app_settings` through the authenticated Supabase Data API. The row is provisioned in the FlowGen Supabase project. Its JSON value contains:
 
 ```json
 {
-  "configVersion": 1,
-  "announcement": "",
-  "features": {
-    "google_flow": true,
-    "image_generator": false,
-    "video_generator": false,
-    "history": true,
-    "admin_center": true
-  }
+  "google_flow": true,
+  "image_generator": false,
+  "video_generator": false,
+  "history": true,
+  "admin_center": true
 }
 ```
 
-Edit and commit this file to change visibility of features that are already implemented in the installed app. The app fetches it on launch. If the request fails, built-in safe defaults are used. This file is public and must never contain credentials, API keys, private user data, or privileged commands. Feature flags do not install new code and do not replace server-side authorization.
+A Supabase admin/owner can update this row through a trusted admin interface or SQL. The existing `settings_staff_manage` RLS policy restricts writes to database-verified admin/owner roles; authenticated users can read settings. The Android app fetches the flags after session restore/login. If the request fails, built-in safe defaults are used. Never put credentials, API keys, private user data, or privileged commands in app settings. Feature flags do not install new code and do not replace server-side authorization.
 
 ## Build
 Open the repository in a compatible Android Studio version and allow Gradle sync. The Gradle wrapper has not yet been added, and no build has been run from this repository. Resolve SDK / plugin compatibility in Android Studio before distributing an APK.
