@@ -11,6 +11,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -75,8 +76,9 @@ object AuthRepository {
         requireConfigured()
         require(email.isNotBlank()) { "Alamat email wajib diisi." }
 
+        val redirectTo = "flowgen://auth"
         val response = recoveryHttpClient.post(
-            "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/recover"
+            "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/recover?redirect_to=${android.net.Uri.encode(redirectTo)}"
         ) {
             header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
             contentType(ContentType.Application.Json)
@@ -86,6 +88,26 @@ object AuthRepository {
         check(response.status.isSuccess()) {
             val detail = response.bodyAsText().take(300)
             "Permintaan reset password gagal (${response.status.value}): $detail"
+        }
+    }
+
+    suspend fun updatePassword(accessToken: String, newPassword: String) {
+        requireConfigured()
+        require(accessToken.isNotBlank()) { "Token pemulihan tidak valid atau sudah kedaluwarsa." }
+        require(newPassword.length >= 6) { "Password minimal 6 karakter." }
+
+        val response = recoveryHttpClient.put(
+            "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/user"
+        ) {
+            header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            header("Authorization", "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody("""{"password":${JSONObject.quote(newPassword)}}""")
+        }
+
+        check(response.status.isSuccess()) {
+            val detail = response.bodyAsText().take(300)
+            "Pembaruan password gagal (${response.status.value}): $detail"
         }
     }
 
