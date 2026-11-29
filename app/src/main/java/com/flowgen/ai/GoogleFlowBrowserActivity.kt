@@ -156,20 +156,84 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setTextColor(Color.rgb(255, 196, 198))
             textSize = 9f
         })
-        panel.addView(TextView(this).apply {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        actions.addView(TextView(this).apply {
+            text = "ANALISIS UI FLOW"
+            setTextColor(Color.WHITE)
+            textSize = 9f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(8, 9, 12, 5)
+            setOnClickListener { inspectFlowDom() }
+        })
+        actions.addView(TextView(this).apply {
             text = "SALIN PROMPT"
             setTextColor(accent)
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.END
-            setPadding(8, 8, 2, 3)
+            setPadding(8, 9, 2, 5)
             setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN prompt", prompt))
                 Toast.makeText(this@GoogleFlowBrowserActivity, "Prompt disalin.", Toast.LENGTH_SHORT).show()
             }
         })
+        panel.addView(actions)
         return panel
+    }
+
+    /**
+     * Read only visible UI metadata from the currently loaded Flow page.
+     * No form values, cookies, tokens, or account credentials are collected.
+     */
+    private fun inspectFlowDom() {
+        if (!::webView.isInitialized || webView.url.isNullOrBlank()) {
+            Toast.makeText(this, "Halaman Google Flow belum siap.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val script = """
+            (function() {
+              const visible = (e) => {
+                const r = e.getBoundingClientRect();
+                const s = getComputedStyle(e);
+                return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+              };
+              const nodes = Array.from(document.querySelectorAll(
+                'button,[role="button"],input,textarea,[contenteditable="true"],[role="combobox"],[role="radio"],[role="tab"]'
+              )).filter(visible).slice(0, 120).map((e, i) => ({
+                i: i,
+                tag: e.tagName.toLowerCase(),
+                role: e.getAttribute('role') || '',
+                text: (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0, 100),
+                aria: e.getAttribute('aria-label') || '',
+                placeholder: e.getAttribute('placeholder') || '',
+                testid: e.getAttribute('data-testid') || '',
+                type: e.getAttribute('type') || ''
+              }));
+              return JSON.stringify({
+                url: location.href.split('?')[0].split('#')[0],
+                title: document.title,
+                elements: nodes
+              });
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val result = runCatching {
+                JSONArray().let { wrapper ->
+                    val decoded = org.json.JSONTokener("[$raw]").nextValue() as JSONArray
+                    decoded.optString(0)
+                }
+            }.getOrDefault(raw.orEmpty())
+            if (result.isBlank() || result == "null") {
+                Toast.makeText(this, "Struktur UI belum dapat dibaca. Muat ulang halaman.", Toast.LENGTH_LONG).show()
+                return@evaluateJavascript
+            }
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN UI inspection", result))
+            Toast.makeText(this, "Struktur UI disalin. Tempel hasilnya di chat untuk pemetaan otomatisasi.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun configureWebView() {
