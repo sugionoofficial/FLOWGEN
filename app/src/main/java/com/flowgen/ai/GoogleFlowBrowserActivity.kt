@@ -31,7 +31,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var hasVisitedGoogleAuth = false
     private val handler = Handler(Looper.getMainLooper())
     private val accent = Color.rgb(255, 48, 56)
-    private val background = Color.rgb(9, 9, 11)
+    private val browserBgColor = Color.rgb(9, 9, 11)
     private val muted = Color.rgb(170, 170, 180)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +56,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(32, 32, 32, 32)
-            setBackgroundColor(this@GoogleFlowBrowserActivity.background)
+            setBackgroundColor(browserBgColor)
         }
         root.addView(TextView(this).apply {
             text = "Isolasi sesi browser membutuhkan Android 9 atau lebih baru. Perangkat ini belum mendukung pemisahan data WebView per akun."
@@ -79,7 +79,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun buildBrowserUi(email: String) {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(background)
+            setBackgroundColor(browserBgColor)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -243,14 +243,15 @@ object GoogleFlowAccountStore {
         }
         val legacy = runCatching {
             val json = JSONArray(prefs.getString(LEGACY_KEY, "[]"))
-            buildList {
-                for (i in 0 until json.length()) {
-                    val email = json.optString(i).trim()
-                    if (email.isNotBlank() && this.none { existing -> existing.email.equals(email, true) } && size < MAX_ACCOUNTS) {
-                        add(GoogleFlowAccount(email, size))
-                    }
+            val migrated = mutableListOf<GoogleFlowAccount>()
+            for (i in 0 until json.length()) {
+                val candidateEmail = json.optString(i).trim()
+                val alreadyExists = migrated.any { account -> account.email.equals(candidateEmail, true) }
+                if (candidateEmail.isNotBlank() && !alreadyExists && migrated.size < MAX_ACCOUNTS) {
+                    migrated.add(GoogleFlowAccount(candidateEmail, migrated.size))
                 }
             }
+            migrated.toList()
         }.getOrDefault(emptyList())
         persist(context, legacy)
         return legacy
