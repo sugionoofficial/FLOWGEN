@@ -89,8 +89,11 @@ private val Accent = Color(0xFFFF3038)
 private val Muted = Color(0xFF96969F)
 
 class MainActivity : ComponentActivity() {
+    private var recoveryAccessToken by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        recoveryAccessToken = extractRecoveryToken(intent)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -103,6 +106,8 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 FlowGenRoot(
+                    recoveryAccessToken = recoveryAccessToken,
+                    onRecoveryComplete = { recoveryAccessToken = null },
                     onOpenGoogleFlow = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
                     },
@@ -113,10 +118,27 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractRecoveryToken(intent)?.let { recoveryAccessToken = it }
+    }
+
+    private fun extractRecoveryToken(intent: Intent?): String? {
+        val uri = intent?.data ?: return null
+        if (uri.scheme != "flowgen" || uri.host != "auth") return null
+        val fragment = uri.fragment.orEmpty()
+        val fragmentUri = Uri.parse("https://flowgen.invalid/?$fragment")
+        return fragmentUri.getQueryParameter("access_token")
+            ?: uri.getQueryParameter("access_token")
+    }
 }
 
 @Composable
 private fun FlowGenRoot(
+    recoveryAccessToken: String?,
+    onRecoveryComplete: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
     onOpenRelease: (String) -> Unit
 ) {
@@ -140,7 +162,12 @@ private fun FlowGenRoot(
         update = runCatching { UpdateChecker.check() }.getOrNull()
     }
 
-    if (checkingSession) {
+    if (!recoveryAccessToken.isNullOrBlank()) {
+        ResetPasswordScreen(
+            accessToken = recoveryAccessToken,
+            onComplete = onRecoveryComplete
+        )
+    } else if (checkingSession) {
         Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Accent)
         }
@@ -200,6 +227,112 @@ private fun FlowGenRoot(
                 }
             }
         )
+    }
+}
+
+
+@Composable
+private fun ResetPasswordScreen(accessToken: String, onComplete: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var isError by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedContainerColor = Color(0xFF101014),
+        unfocusedContainerColor = Color(0xFF101014),
+        cursorColor = Accent,
+        focusedBorderColor = Accent,
+        unfocusedBorderColor = Color(0xFF41414A),
+        focusedLabelColor = Accent,
+        unfocusedLabelColor = Color(0xFFB8B8C2)
+    )
+
+    Column(
+        Modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("FLOWGEN", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+        Text("BUAT PASSWORD BARU", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(24.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Reset password", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("Tautan pemulihan terdeteksi. Masukkan password baru untuk akun FLOWGEN Anda.", color = Muted, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; message = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Password baru") },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(
+                                imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (visible) "Sembunyikan password" else "Tampilkan password",
+                                tint = Color(0xFFB8B8C2)
+                            )
+                        }
+                    },
+                    colors = colors,
+                    shape = RoundedCornerShape(13.dp)
+                )
+                OutlinedTextField(
+                    value = confirmation,
+                    onValueChange = { confirmation = it; message = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Ulangi password baru") },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    colors = colors,
+                    shape = RoundedCornerShape(13.dp)
+                )
+                if (message.isNotBlank()) {
+                    Text(message, color = if (isError) Color(0xFFFF777D) else Color(0xFF70D99A), fontSize = 12.sp)
+                }
+                Button(
+                    onClick = {
+                        when {
+                            password.length < 6 -> { message = "Password minimal 6 karakter."; isError = true }
+                            password != confirmation -> { message = "Konfirmasi password tidak sama."; isError = true }
+                            else -> scope.launch {
+                                busy = true
+                                try {
+                                    AuthRepository.updatePassword(accessToken, password)
+                                    message = "Password berhasil diperbarui. Silakan login kembali."
+                                    isError = false
+                                    password = ""
+                                    confirmation = ""
+                                    onComplete()
+                                } catch (error: Throwable) {
+                                    message = error.message ?: "Tidak dapat memperbarui password."
+                                    isError = true
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (busy) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("Simpan password baru", fontWeight = FontWeight.Bold)
+                }
+                Text("Jika tautan sudah kedaluwarsa, kembali ke login dan kirim ulang permintaan pemulihan.", color = Muted, fontSize = 11.sp)
+            }
+        }
     }
 }
 
