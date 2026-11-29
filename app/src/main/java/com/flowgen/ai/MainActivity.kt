@@ -144,12 +144,10 @@ private fun FlowGenRoot(
     } else {
         AuthScreen(
             onAuthenticated = {
-                scope.launch {
-                    runCatching { ProfileRepository.load() }
-                        .onSuccess { profile = it; accountError = null }
-                        .onFailure { accountError = it.message }
-                    signedIn = true
-                }
+                runCatching { ProfileRepository.load() }
+                    .onSuccess { profile = it; accountError = null }
+                    .onFailure { accountError = it.message }
+                signedIn = true
             }
         )
     }
@@ -183,7 +181,7 @@ private fun FlowGenRoot(
 }
 
 @Composable
-private fun AuthScreen(onAuthenticated: () -> Unit) {
+private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
     var isRegister by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
