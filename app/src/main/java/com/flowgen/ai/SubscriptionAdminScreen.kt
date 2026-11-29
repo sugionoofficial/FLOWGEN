@@ -118,7 +118,8 @@ fun SubscriptionAdminScreen(
                             Text(account.displayName.ifBlank { account.email.substringBefore("@") }, color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text(account.email, color = AdminMuted, fontSize = 12.sp)
                             Text("ROLE: ${account.role.uppercase(Locale.ROOT)}", color = AdminMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("Status: ${account.status.uppercase(Locale.ROOT)}", color = if (account.status == "active" && !isExpired(account.expiresAt)) Color(0xFF65D69A) else Color(0xFFFFB454), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            val visibleStatus = if (account.status == "active" && isExpired(account.expiresAt)) "EXPIRED" else account.status.uppercase(Locale.ROOT)
+                            Text("Status: $visibleStatus", color = if (visibleStatus == "ACTIVE") Color(0xFF65D69A) else Color(0xFFFFB454), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text("Paket: ${account.planName}", color = AdminMuted, fontSize = 11.sp)
                             Text("Berakhir: ${formatExpiry(account.expiresAt)}", color = AdminMuted, fontSize = 11.sp)
                             Button(
