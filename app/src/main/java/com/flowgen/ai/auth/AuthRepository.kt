@@ -1,0 +1,60 @@
+package com.flowgen.ai.auth
+
+import com.flowgen.ai.BuildConfig
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.providers.Email
+
+/**
+ * Supabase Auth client. Only the public/publishable key belongs in the Android app.
+ * Never place the service_role key in this project.
+ */
+object AuthRepository {
+    private val configured: Boolean
+        get() = BuildConfig.SUPABASE_URL.isNotBlank() &&
+            BuildConfig.SUPABASE_PUBLISHABLE_KEY.isNotBlank()
+
+    private val client by lazy {
+        check(configured) {
+            "Supabase belum dikonfigurasi. Isi FLOWGEN_SUPABASE_URL dan FLOWGEN_SUPABASE_PUBLISHABLE_KEY di local.properties."
+        }
+        createSupabaseClient(
+            supabaseUrl = BuildConfig.SUPABASE_URL,
+            supabaseKey = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+        ) {
+            install(Auth)
+        }
+    }
+
+    fun isConfigured(): Boolean = configured
+
+    fun hasSession(): Boolean =
+        configured && runCatching { client.auth.currentSessionOrNull() != null }.getOrDefault(false)
+
+    suspend fun signIn(email: String, password: String) {
+        requireConfigured()
+        client.auth.signInWith(Email) {
+            this.email = email.trim()
+            this.password = password
+        }
+    }
+
+    suspend fun signUp(email: String, password: String) {
+        requireConfigured()
+        client.auth.signUpWith(Email) {
+            this.email = email.trim()
+            this.password = password
+        }
+    }
+
+    suspend fun signOut() {
+        requireConfigured()
+        client.auth.signOut()
+    }
+
+    private fun requireConfigured() {
+        check(configured) {
+            "Supabase belum dikonfigurasi. Isi FLOWGEN_SUPABASE_URL dan FLOWGEN_SUPABASE_PUBLISHABLE_KEY di local.properties."
+        }
+    }
+}
