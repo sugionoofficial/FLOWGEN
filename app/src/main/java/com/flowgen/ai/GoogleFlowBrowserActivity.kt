@@ -51,8 +51,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             showUnsupportedVersion()
             return
         }
-        // Must run before creating any WebView in this process.
-        WebView.setDataDirectorySuffix("flow_account_" + accountSlot)
+        // Android permits setting the suffix only once per process. Each account slot
+        // has its own manifest process, but the Activity can be recreated in that same
+        // process after finishing or recovering from a WebView renderer failure.
+        ensureDataDirectorySuffix()
         if (intent.getBooleanExtra(EXTRA_CLEAR_SESSION, false)) {
             clearAccountSession()
             return
@@ -60,6 +62,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
         webView.loadUrl(FLOW_URL)
+    }
+
+    private fun ensureDataDirectorySuffix() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        synchronized(DATA_DIRECTORY_LOCK) {
+            if (!dataDirectorySuffixConfigured) {
+                WebView.setDataDirectorySuffix("flow_account_" + accountSlot)
+                dataDirectorySuffixConfigured = true
+            }
+        }
     }
 
     private fun showUnsupportedVersion() {
@@ -555,6 +567,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     companion object {
+        private val DATA_DIRECTORY_LOCK = Any()
+        @Volatile private var dataDirectorySuffixConfigured = false
+
         const val EXTRA_EMAIL = "flowgen.google.email"
         const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
         const val EXTRA_TASK_JSON = "flowgen.google.generate_task"
