@@ -49,12 +49,12 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Configure non-secret Supabase build values
+      - name: Configure Supabase build values
         run: |
           cat > local.properties <<EOF
           sdk.dir=$ANDROID_HOME
           FLOWGEN_SUPABASE_URL=https://oipycbtmsvundgkxqmuk.supabase.co
-          FLOWGEN_SUPABASE_PUBLISHABLE_KEY=
+          FLOWGEN_SUPABASE_PUBLISHABLE_KEY=sb_publishable_IItLu3syRLUL_PAGapdt2A_mT6N4_7l
           EOF
 
       - name: Compile debug APK
