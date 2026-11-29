@@ -1,0 +1,11 @@
+{
+  "configVersion": 1,
+  "announcement": "",
+  "features": {
+    "google_flow": true,
+    "image_generator": false,
+    "video_generator": false,
+    "history": true,
+    "admin_center": true
+  }
+}
