@@ -221,7 +221,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val count = prefs.getInt(retryLogKey, retryCount)
                 val message = prefs.getString("${retryLogKey}_message", "Belum ada kegagalan yang tertangkap.").orEmpty()
                 val timestamp = prefs.getString("${retryLogKey}_time", "—").orEmpty()
-                val log = "FLOWGEN RETRY LOG\\nAkun: ${accountSlot + 1}\\nPercobaan gagal: $count/3\\nWaktu: $timestamp\\nPesan: $message"
+                val log = "FLOWGEN RETRY LOG\nAkun: ${accountSlot + 1}\nPercobaan gagal: $count/3\nWaktu: $timestamp\nPesan: $message"
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN retry log", log))
                 Toast.makeText(this@GoogleFlowBrowserActivity, "Log retry disalin.", Toast.LENGTH_SHORT).show()
