@@ -41,6 +41,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     // True only when this navigation sequence actually entered Google's sign-in page.
     private var googleSignInStarted = false
     private var returningAfterSignIn = false
+    private var rendererRecoveryAttempted = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserRequestCode = 4101
 
@@ -261,6 +262,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             Toast.makeText(this, "Google Flow belum siap.", Toast.LENGTH_SHORT).show()
             return
         }
+        val currentUri = runCatching { Uri.parse(webView.url) }.getOrNull()
+        val isProjectEditor = currentUri?.host == "flow.google.com" &&
+            currentUri.path.orEmpty().startsWith("/project/")
+        if (!isProjectEditor) {
+            Toast.makeText(
+                this,
+                "Langkah project belum selesai. Klik Project Baru atau buka project terlebih dahulu, lalu tekan ISI PROMPT.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (prompt.isBlank()) {
             Toast.makeText(this, "Prompt masih kosong.", Toast.LENGTH_SHORT).show()
             return
@@ -356,6 +368,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
         }
         webView.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                if (view == null || view !== webView) return true
+                val parent = view.parent as? ViewGroup
+                val restoreUrl = view.url?.takeIf { it.startsWith("https://flow.google.com/") } ?: FLOW_URL
+                if (rendererRecoveryAttempted || parent == null || isFinishing || isDestroyed) {
+                    Toast.makeText(
+                        this@GoogleFlowBrowserActivity,
+                        "Mesin halaman Google Flow berhenti. Tutup halaman ini lalu coba buka kembali.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    finish()
+                    return true
+                }
+                rendererRecoveryAttempted = true
+                val childIndex = parent.indexOfChild(view)
+                val layoutParams = view.layoutParams
+                parent.removeView(view)
+                runCatching {
+                    view.stopLoading()
+                    view.webChromeClient = null
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
+                }
+                webView = WebView(this@GoogleFlowBrowserActivity)
+                parent.addView(webView, childIndex, layoutParams)
+                configureWebView()
+                webView.loadUrl(restoreUrl)
+                Toast.makeText(
+                    this@GoogleFlowBrowserActivity,
+                    "Halaman Google Flow dipulihkan. Silakan lanjutkan dari project terakhir.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val scheme = request?.url?.scheme?.lowercase()
                 return scheme != "https" && scheme != "http"
