@@ -280,7 +280,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val script = """
             (function() {
               const value = $safePrompt;
-              const normalize = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const normalize = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               const path = location.pathname || '/';
               if (location.hostname !== 'flow.google.com') return 'NOT_FLOW';
               if (path.startsWith('/project/')) {
