@@ -1,11 +1,13 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val localSecrets = java.util.Properties().apply {
+val localSecrets = Properties().apply {
     val localFile = rootProject.file("local.properties")
-    if (localFile.exists()) localFile.inputStream().use { load(it) }
+    if (localFile.exists()) localFile.inputStream().use { this.load(it) }
 }
 val supabaseUrl = localSecrets.getProperty("FLOWGEN_SUPABASE_URL", "")
 val supabasePublishableKey = localSecrets.getProperty("FLOWGEN_SUPABASE_PUBLISHABLE_KEY", "")
