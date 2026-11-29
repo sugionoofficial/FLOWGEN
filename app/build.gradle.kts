@@ -43,6 +43,15 @@ android {
     }
 }
 
+// Keep Lifecycle artifacts aligned to an API-36-compatible release.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.lifecycle") {
+            useVersion("2.9.4")
+        }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.11.00")
     implementation(composeBom)
