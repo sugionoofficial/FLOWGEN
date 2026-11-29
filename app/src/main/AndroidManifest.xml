@@ -24,5 +24,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".GoogleFlowBrowserSlot0Activity" android:process=":flow_account_0" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot1Activity" android:process=":flow_account_1" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot2Activity" android:process=":flow_account_2" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot3Activity" android:process=":flow_account_3" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot4Activity" android:process=":flow_account_4" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot5Activity" android:process=":flow_account_5" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot6Activity" android:process=":flow_account_6" android:exported="false" android:hardwareAccelerated="true" />
+        <activity android:name=".GoogleFlowBrowserSlot7Activity" android:process=":flow_account_7" android:exported="false" android:hardwareAccelerated="true" />
     </application>
 </manifest>
