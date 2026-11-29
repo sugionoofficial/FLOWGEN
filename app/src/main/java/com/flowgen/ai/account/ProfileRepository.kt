@@ -33,8 +33,11 @@ object ProfileRepository {
         val role = roleRows.optJSONObject(0)?.optString("role")
             ?.takeIf { it.isNotBlank() } ?: "user"
 
-        val profileRows = request("profiles", "select=*&id=eq.${encode(userId)}", token)
-        val row = profileRows.optJSONObject(0) ?: JSONObject()
+        // Role is the access hint for UI only; keep it even if the optional profile
+        // projection is unavailable because of a missing profile row or Data API grant.
+        val row = runCatching {
+            request("profiles", "select=*&id=eq.${encode(userId)}", token).optJSONObject(0)
+        }.getOrNull() ?: JSONObject()
         val displayName = sequenceOf("display_name", "full_name", "username")
             .mapNotNull { key -> row.optString(key).takeIf { it.isNotBlank() && it != "null" } }
             .firstOrNull() ?: email.substringBefore("@").ifBlank { "FLOWGEN User" }
