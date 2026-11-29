@@ -20,6 +20,9 @@ import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -116,9 +119,58 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         webView = WebView(this)
         root.addView(header)
+        buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON))?.let { root.addView(it) }
         root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 3))
         root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+    }
+
+    private fun buildTaskPanel(taskJson: String?): View? {
+        if (taskJson.isNullOrBlank()) return null
+        val task = runCatching { JSONObject(taskJson) }.getOrNull() ?: return null
+        val type = task.optString("type", "IMAGE")
+        val model = task.optString("model", "Google Flow")
+        val ratio = task.optString("ratio", "—")
+        val output = task.optInt("output", 1)
+        val prompt = task.optString("prompt", "")
+        val refs = task.optJSONArray("references")?.length() ?: 0
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 9, 14, 9)
+            setBackgroundColor(Color.rgb(30, 25, 28))
+        }
+        panel.addView(TextView(this).apply {
+            text = "TUGAS GENERATE SIAP • $type • $model • $ratio • $output output"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+        })
+        panel.addView(TextView(this).apply {
+            text = if (prompt.isBlank()) "Prompt kosong" else prompt
+            setTextColor(muted)
+            textSize = 10f
+            maxLines = 2
+            setPadding(0, 5, 0, 3)
+        })
+        panel.addView(TextView(this).apply {
+            text = "Referensi: $refs file • unggah manual di Google Flow"
+            setTextColor(Color.rgb(255, 196, 198))
+            textSize = 9f
+        })
+        panel.addView(TextView(this).apply {
+            text = "SALIN PROMPT"
+            setTextColor(accent)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.END
+            setPadding(8, 8, 2, 3)
+            setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN prompt", prompt))
+                Toast.makeText(this@GoogleFlowBrowserActivity, "Prompt disalin. Tempelkan pada kolom Google Flow.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        return panel
     }
 
     private fun configureWebView() {
@@ -198,6 +250,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     companion object {
         const val EXTRA_EMAIL = "flowgen.google.email"
         const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
+        const val EXTRA_TASK_JSON = "flowgen.google.generate_task"
         const val FLOW_URL = "https://flow.google.com/"
     }
 }
