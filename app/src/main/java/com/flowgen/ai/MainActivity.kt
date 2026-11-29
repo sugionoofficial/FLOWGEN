@@ -816,7 +816,7 @@ private fun FlowGenApp(
             } else {
                 when (selectedTab) {
                     Tab.Dashboard -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
-                    Tab.Generate -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
+                    Tab.Generate -> CreateScreen(padding, onStartGoogleFlowGeneration, remoteConfig)
                     Tab.History -> if (remoteConfig.history) {
                         PlaceholderScreen(padding, "Generation History", "Riwayat gambar dan video yang Anda buat akan tampil di sini.")
                     } else {
