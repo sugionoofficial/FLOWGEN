@@ -369,7 +369,7 @@ fun GoogleFlowGenerateScreen(
                     if (type == FlowGenerateType.VIDEO) Text(durationInfo, color = Color.White, fontSize = 10.sp)
                     Text("Referensi: ${references.size} file", color = Color.White, fontSize = 10.sp)
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
-                    Text("Akun: ${selectedAccount?.email?.ifBlank { "Akun #${selectedAccount.slot + 1}" } ?: "—"}", color = Color.White, fontSize = 10.sp)
+                    Text("Akun: ${selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } } ?: "—"}", color = Color.White, fontSize = 10.sp)
                     Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 10.sp)
                 }
             },
