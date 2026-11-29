@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -628,6 +629,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     History("History", Icons.Default.Collections),
     Subscription("Langganan", Icons.Default.VideoLibrary),
     Tools("Alat", Icons.Default.Collections),
+    Accounts("AKUN", Icons.Default.AccountCircle),
     Profile("Profile", Icons.Default.Person)
 }
 
@@ -672,7 +674,7 @@ private fun FlowGenApp(
 
     fun openTab(tab: Tab) {
         showAdminCenter = false
-        selectedTab = if (tab == Tab.Profile || tab == Tab.Subscription || hasActiveSubscription) {
+        selectedTab = if (tab == Tab.Profile || tab == Tab.Subscription || tab == Tab.Accounts || hasActiveSubscription) {
             tab
         } else {
             Tab.Profile
@@ -752,6 +754,7 @@ private fun FlowGenApp(
                         FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
                         FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Subscription && !showAdminCenter) { openTab(Tab.Subscription) }
                         FlowGenDrawerItem("Alat", Icons.Default.PlayArrow, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
+                        FlowGenDrawerItem("AKUN", Icons.Default.AccountCircle, selectedTab == Tab.Accounts && !showAdminCenter) { openTab(Tab.Accounts) }
 
                         HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
                         FlowGenDrawerItem("Logout", Icons.Default.Person, false, accent = true, onClick = ::logout)
@@ -799,6 +802,7 @@ private fun FlowGenApp(
                     }
                     Tab.Subscription -> SubscriptionScreen(padding, profile, runtimeLabel)
                     Tab.Tools -> ToolsScreen(padding)
+                    Tab.Accounts -> AccountHubScreen(padding, onOpenGoogleFlow)
                     Tab.Profile -> ProfileScreen(
                         padding, profile, accountError, remoteConfig, runtimeLabel,
                         onOpenAdminCenter = { showAdminCenter = true },
