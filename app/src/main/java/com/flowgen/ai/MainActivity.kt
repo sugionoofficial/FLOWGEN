@@ -3,10 +3,8 @@ package com.flowgen.ai
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.compose.ui.platform.LocalContext
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -117,15 +115,10 @@ private fun FlowGenRoot(
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
     var accountError by remember { mutableStateOf<String?>(null) }
-    var sessionStartedAt by remember { mutableStateOf(0L) }
-    val context = LocalContext.current
-    val sessionPrefs = remember(context) { context.getSharedPreferences("flowgen_session", android.content.Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
         if (signedIn) {
-            sessionStartedAt = sessionPrefs.getLong("started_at", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
-            sessionPrefs.edit().putLong("started_at", sessionStartedAt).apply()
             runCatching { ProfileRepository.load() }
                 .onSuccess { profile = it }
                 .onFailure { accountError = it.message }
@@ -144,11 +137,9 @@ private fun FlowGenRoot(
             profile = profile,
             remoteConfig = remoteConfig,
             accountError = accountError,
-            sessionStartedAt = sessionStartedAt,
             onOpenGoogleFlow = onOpenGoogleFlow,
             onSignOut = {
                 signedIn = false
-                sessionPrefs.edit().remove("started_at").apply()
                 profile = null
                 accountError = null
             }
@@ -160,8 +151,6 @@ private fun FlowGenRoot(
                     .onSuccess { profile = it; accountError = null }
                     .onFailure { accountError = it.message }
                 remoteConfig = RemoteConfigRepository.fetch()
-                sessionStartedAt = System.currentTimeMillis()
-                sessionPrefs.edit().putLong("started_at", sessionStartedAt).apply()
                 signedIn = true
             }
         )
@@ -298,7 +287,6 @@ private fun FlowGenApp(
     profile: UserProfile?,
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
-    sessionStartedAt: Long,
     onOpenGoogleFlow: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -306,13 +294,18 @@ private fun FlowGenApp(
     val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
     var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(sessionStartedAt) {
+    LaunchedEffect(Unit) {
         while (true) {
             nowElapsed = System.currentTimeMillis()
             delay(1_000)
         }
     }
-    val runtimeLabel = formatRuntime((nowElapsed - sessionStartedAt).coerceAtLeast(0L))
+    val subscription = profile?.subscription
+    val runtimeLabel = formatRemainingRuntime(
+        expiresAt = subscription?.expiresAt,
+        isActive = subscription?.isActive == true,
+        nowMillis = nowElapsed
+    )
 
     Scaffold(
         containerColor = Bg,
@@ -521,12 +514,18 @@ private fun ProfileInfoRow(label: String, value: String) {
     }
 }
 
-private fun formatRuntime(epochMillis: Long): String {
-    val zone = ZoneId.of("Asia/Jakarta")
-    val dateTime = Instant.ofEpochMilli(epochMillis).atZone(zone)
-    val date = dateTime.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("id", "ID")))
-    val time = dateTime.format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale("id", "ID")))
-    return "$date • $time WIB"
+private fun formatRemainingRuntime(expiresAt: String?, isActive: Boolean, nowMillis: Long): String {
+    if (!isActive) return "Tidak aktif"
+    if (expiresAt.isNullOrBlank()) return "Tidak terbatas"
+    val remainingSeconds = runCatching {
+        val expiryMillis = OffsetDateTime.parse(expiresAt).toInstant().toEpochMilli()
+        Duration.ofMillis((expiryMillis - nowMillis).coerceAtLeast(0L)).seconds
+    }.getOrDefault(0L)
+    val days = remainingSeconds / 86_400
+    val hours = (remainingSeconds % 86_400) / 3_600
+    val minutes = (remainingSeconds % 3_600) / 60
+    val seconds = remainingSeconds % 60
+    return String.format(Locale.US, "%d hari • %02d:%02d:%02d", days, hours, minutes, seconds)
 }
 
 @Composable
