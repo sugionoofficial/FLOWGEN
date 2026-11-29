@@ -299,7 +299,7 @@ private fun FlowGenApp(
     onRefreshProfile: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(Tab.Home) }
+    var selectedTab by remember(profile?.userId) { mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Home else Tab.Profile) }
     var showAdminCenter by remember { mutableStateOf(false) }
     val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
