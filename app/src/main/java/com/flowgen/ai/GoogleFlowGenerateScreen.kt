@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
+import org.json.JSONObject
 
 private val GenerateBg = Color(0xFF09090B)
 private val GeneratePanel = Color(0xFF17171C)
@@ -68,7 +69,7 @@ private enum class FlowGenerateType { IMAGE, VIDEO }
 @Composable
 fun GoogleFlowGenerateScreen(
     padding: PaddingValues,
-    onStartGoogleFlowGeneration: (String) -> Unit,
+    onStartGoogleFlowGeneration: (String, String) -> Unit,
     enabled: Boolean
 ) {
     var showFlowWorkspace by remember { mutableStateOf(false) }
@@ -379,18 +380,18 @@ fun GoogleFlowGenerateScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showLaunchConfirmation = false
-                    val prefs = context.getSharedPreferences("flowgen_generate_task", Context.MODE_PRIVATE)
-                    prefs.edit()
-                        .putString("type", type.name)
-                        .putString("model", selectedModel)
-                        .putString("ratio", selectedRatio)
-                        .putInt("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
-                        .putString("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
-                        .putString("prompt", prompt)
-                        .putString("account", selectedAccounts.firstOrNull().orEmpty())
-                        .putString("references", JSONArray(references.map { it.toString() }).toString())
-                        .apply()
-                    onStartGoogleFlowGeneration(selectedAccounts.firstOrNull().orEmpty())
+                    val accountEmail = selectedAccounts.firstOrNull().orEmpty()
+                    val taskJson = JSONObject()
+                        .put("type", type.name)
+                        .put("model", selectedModel)
+                        .put("ratio", selectedRatio)
+                        .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
+                        .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
+                        .put("prompt", prompt)
+                        .put("account", accountEmail)
+                        .put("references", JSONArray(references.map { it.toString() }))
+                        .toString()
+                    onStartGoogleFlowGeneration(accountEmail, taskJson)
                 }) { Text("LANJUT", color = GenerateAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
             },
             dismissButton = {
