@@ -31,7 +31,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     protected abstract val accountSlot: Int
     private lateinit var webView: WebView
     private lateinit var progress: ProgressBar
-    private var hasVisitedGoogleAuth = false
     private val handler = Handler(Looper.getMainLooper())
     private val accent = Color.rgb(255, 48, 56)
     private val browserBgColor = Color.rgb(9, 9, 11)
@@ -153,7 +152,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setPadding(0, 5, 0, 3)
         })
         panel.addView(TextView(this).apply {
-            text = "Referensi: $refs file • unggah manual di Google Flow"
+            text = "Referensi: $refs file • otomatisasi belum aktif"
             setTextColor(Color.rgb(255, 196, 198))
             textSize = 9f
         })
@@ -167,7 +166,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN prompt", prompt))
-                Toast.makeText(this@GoogleFlowBrowserActivity, "Prompt disalin. Tempelkan pada kolom Google Flow.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@GoogleFlowBrowserActivity, "Prompt disalin.", Toast.LENGTH_SHORT).show()
             }
         })
         return panel
@@ -200,19 +199,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 progress.visibility = View.VISIBLE
-                val host = runCatching { android.net.Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-                if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
-                    hasVisitedGoogleAuth = true
                 }
-            }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = View.GONE
-                val host = runCatching { android.net.Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-                if (hasVisitedGoogleAuth && (host == "flow.google.com" || host.endsWith(".flow.google.com"))) {
-                    handler.removeCallbacksAndMessages(null)
-                    handler.postDelayed({ if (!isFinishing) finish() }, 900L)
-                }
             }
         }
     }
