@@ -66,10 +66,8 @@ fun AccountHubScreen(
         }
     }
     var googleFlowSelected by remember { mutableStateOf(false) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var newEmail by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
-    var pendingDeleteEmail by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
 
     fun refreshAccounts() {
         accounts.clear()
@@ -96,21 +94,21 @@ fun AccountHubScreen(
     val deleteSessionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val email = pendingDeleteEmail
-        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank()) {
-            GoogleFlowAccountStore.remove(context, email)
+        val slot = pendingDeleteSlot
+        if (result.resultCode == Activity.RESULT_OK && slot != null) {
+            GoogleFlowAccountStore.removeBySlot(context, slot)
             refreshAccounts()
             message = "Akun dan data sesi browser berhasil dihapus."
-        } else if (!email.isNullOrBlank()) {
+        } else if (slot != null) {
             message = "Sesi belum berhasil dibersihkan. Akun tetap disimpan."
         }
-        pendingDeleteEmail = null
+        pendingDeleteSlot = null
     }
 
     Column(
         Modifier.fillMaxSize().background(AccountBg).padding(padding)
             .verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (!googleFlowSelected) {
             Text("AKUN", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black)
@@ -152,7 +150,15 @@ fun AccountHubScreen(
             }
             Text("Setiap akun dibuka dalam proses browser dan penyimpanan WebView yang terpisah.", color = AccountMuted, fontSize = 13.sp)
             Button(
-                onClick = { newEmail = ""; message = null; showAddDialog = true },
+                onClick = {
+                    message = null
+                    val (account, error) = GoogleFlowAccountStore.create(context)
+                    if (account == null) message = error
+                    else {
+                        refreshAccounts()
+                        context.startActivity(browserIntent(account))
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AccountAccent),
                 shape = RoundedCornerShape(12.dp)
@@ -166,7 +172,7 @@ fun AccountHubScreen(
                     Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.AccountCircle, contentDescription = null, tint = AccountMuted, modifier = Modifier.size(34.dp))
                         Text("Belum ada akun", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("Tambahkan email akun Google untuk memulai login.", color = AccountMuted, fontSize = 12.sp)
+                        Text("Tekan Tambah akun Google untuk membuat slot akun dan lanjut login.", color = AccountMuted, fontSize = 12.sp)
                     }
                 }
             } else {
@@ -179,8 +185,8 @@ fun AccountHubScreen(
                             Icon(Icons.Default.AccountCircle, contentDescription = null, tint = AccountAccent, modifier = Modifier.size(30.dp))
                             Spacer(Modifier.size(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(account.email, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
+                                Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {
                                 context.startActivity(browserIntent(account))
@@ -188,7 +194,7 @@ fun AccountHubScreen(
                                 Text("Buka", color = AccountAccent, fontWeight = FontWeight.Bold)
                             }
                             IconButton(onClick = {
-                                pendingDeleteEmail = account.email
+                                pendingDeleteSlot = account.slot
                                 deleteSessionLauncher.launch(browserIntent(account, clearSession = true))
                             }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Hapus akun dan sesi", tint = Color(0xFFFF777D))
@@ -212,48 +218,4 @@ fun AccountHubScreen(
         }
     }
 
-    if (showAddDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            containerColor = AccountPanel,
-            title = { Text("Tambah akun Google", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Masukkan email sebagai label akun. Setelah disimpan, halaman login Google Flow akan dibuka di browser internal khusus akun ini.", color = AccountMuted, fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = newEmail,
-                        onValueChange = { newEmail = it; message = null },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("Email Google") }
-                    )
-                    message?.let { Text(it, color = Color(0xFFFF777D), fontSize = 11.sp) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val email = newEmail.trim()
-                    when {
-                        !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() -> message = "Format email tidak valid."
-                        else -> {
-                            val (added, error) = GoogleFlowAccountStore.add(context, email)
-                            if (!added) {
-                                message = error
-                            } else {
-                                showAddDialog = false
-                                newEmail = ""
-                                refreshAccounts()
-                                accounts.firstOrNull { it.email.equals(email, true) }?.let {
-                                    context.startActivity(browserIntent(it))
-                                }
-                            }
-                        }
-                    }
-                }) { Text("Simpan & Login", color = AccountAccent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) { Text("Batal", color = AccountMuted) }
-            }
-        )
-    }
 }
