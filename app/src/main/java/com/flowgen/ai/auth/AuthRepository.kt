@@ -7,6 +7,16 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.flow.first
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.android.Android
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import org.json.JSONObject
 
 /**
  * Supabase Auth client. Only the public/publishable key belongs in the Android app.
@@ -59,10 +69,24 @@ object AuthRepository {
         }
     }
 
+    private val recoveryHttpClient by lazy { HttpClient(Android) }
+
     suspend fun sendRecoveryEmail(email: String) {
         requireConfigured()
         require(email.isNotBlank()) { "Alamat email wajib diisi." }
-        client.auth.sendRecoveryEmail(email = email.trim())
+
+        val response = recoveryHttpClient.post(
+            "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/recover"
+        ) {
+            header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            contentType(ContentType.Application.Json)
+            setBody("""{"email":${JSONObject.quote(email.trim())}}""")
+        }
+
+        check(response.status.isSuccess()) {
+            val detail = response.bodyAsText().take(300)
+            "Permintaan reset password gagal (${response.status.value}): $detail"
+        }
     }
 
     suspend fun signOut() {
