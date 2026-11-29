@@ -117,9 +117,14 @@ class MainActivity : ComponentActivity() {
                     onOpenGoogleFlow = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
                     },
-                    onStartGoogleFlowGeneration = { email, taskJson ->
-                        val account = GoogleFlowAccountStore.load(this)
-                            .firstOrNull { it.email.equals(email, ignoreCase = true) }
+                    onStartGoogleFlowGeneration = { accountRef, taskJson ->
+                        val accountList = GoogleFlowAccountStore.load(this)
+                        val requestedSlot = accountRef.removePrefix("slot:").toIntOrNull()
+                        val account = if (requestedSlot != null) {
+                            accountList.firstOrNull { it.slot == requestedSlot }
+                        } else {
+                            accountList.firstOrNull { it.email.equals(accountRef, ignoreCase = true) }
+                        }
                         if (account != null) {
                             val browserClass = when (account.slot) {
                                 0 -> GoogleFlowBrowserSlot0Activity::class.java
@@ -133,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             }
                             startActivity(
                                 Intent(this, browserClass)
-                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, email)
+                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account.email)
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
                             )
                         } else {
