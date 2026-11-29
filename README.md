@@ -5,9 +5,10 @@ FLOWGEN is a native Android AI creation app built with Kotlin and Jetpack Compos
 ## Application foundation
 
 - Package: `com.flowgen.ai`
-- Dark charcoal / red-neon interface
+- Dark charcoal / red-neon interface and FLOWGEN launcher branding
 - Home, Create, History, and Profile navigation
-- Supabase email/password authentication
+- Supabase email/password authentication with login, registration, password visibility, and password recovery
+- Password recovery deep link: `flowgen://auth`, followed by an in-app password reset screen
 - Account profile and role lookup (`profiles`, `user_roles`)
 - Subscription runtime and expiry countdown
 - Staff-only Subscription Control for Admin/Owner
@@ -25,7 +26,7 @@ FLOWGEN is a native Android AI creation app built with Kotlin and Jetpack Compos
 
 ## Supabase configuration
 
-Create the root `local.properties` file (gitignored):
+Create the root `local.properties` file (gitignored) for local development:
 
 ```properties
 sdk.dir=YOUR_ANDROID_SDK_PATH
@@ -33,7 +34,9 @@ FLOWGEN_SUPABASE_URL=https://oipycbtmsvundgkxqmuk.supabase.co
 FLOWGEN_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
 ```
 
-Use only the Supabase publishable key (or legacy anon key if that is what the project exposes). Never place the Supabase `service_role` key in the Android app, GitHub, or a client-accessible setting.
+The GitHub Actions build workflow supplies the project's URL and publishable key during CI builds. The publishable key is intended for client applications; never place a Supabase `service_role` key or secret API key in the Android app, GitHub, or any client-accessible setting.
+
+Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI under Supabase Dashboard → Authentication → URL Configuration → Redirect URLs. The URI must be allowlisted for the recovery email redirect to return to the Android app.
 
 ## Subscription rules
 
@@ -83,13 +86,15 @@ For a release:
 
 ## Build and CI
 
-The GitHub Actions workflow at `.github/workflows/android-build.yml` runs a debug APK compilation on pushes and pull requests to `main`, and can also be started manually. It uses a blank publishable-key build value because secrets are not required to compile the source. A real app installation still needs the correct local Supabase configuration.
+The GitHub Actions workflow at `.github/workflows/android-build.yml` runs a debug APK compilation on pushes and pull requests to `main`, and can also be started manually. It builds with JDK 17 and Android SDK API 36, then uploads the debug APK as the `FLOWGEN-debug-apk` artifact for seven days.
 
-The repository does not currently include the Gradle Wrapper. The CI workflow installs the configured Gradle version directly. A successful CI compilation is not a substitute for testing authentication, subscriptions, or UI behavior on a physical Android device.
+Build #30 completed successfully on 2026-11-29 for commit `95f2eb5e4d4e5e6dfa179a93192822c88a4055a8`. This confirms source compilation and APK packaging; it does not confirm end-to-end behavior on a physical Android device.
+
+The repository does not currently include the Gradle Wrapper. The CI workflow installs the configured Gradle version directly. A successful CI compilation is not a substitute for testing authentication, password recovery, subscriptions, or UI behavior on a physical Android device.
 
 ## Security boundaries
 
-- Never commit `local.properties`, Supabase service-role keys, Google credentials, provider API keys, signing keys, or other secrets.
+- Never commit `local.properties`, Supabase service-role keys, secret API keys, Google credentials, provider API keys, signing keys, or other secrets.
 - FLOWGEN authentication and Google Flow authentication are separate systems.
 - Google sign-in must use Google's supported authentication surfaces.
 - Any FLOWGEN-owned generation endpoint must independently validate the authenticated user and active subscription before processing a request.
@@ -97,6 +102,6 @@ The repository does not currently include the Gradle Wrapper. The CI workflow in
 
 ## Current implementation status
 
-Authentication foundation, profile/role lookup, feature flags, update-manifest checker, subscription runtime display, and staff Subscription Control UI are present in the repository. The subscription administration database functions and constraints have been deployed to the FlowGen Supabase project.
+The Android foundation includes email/password authentication, password recovery UI and deep-link handling, profile/role lookup, feature flags, update-manifest checking, subscription runtime display, and staff Subscription Control UI. The subscription administration database functions and constraints have been deployed to the FlowGen Supabase project. The Supabase project is active, and the initial Owner account and subscription have been provisioned.
 
-The Android project has not yet been confirmed to compile successfully, and no APK has been tested on a device. There are currently no registered Auth users in the Supabase project, so real login, Owner assignment, and end-to-end subscription administration still require an initial account registration and test.
+Build #30 compiles successfully and its debug APK artifact is available from GitHub Actions. Physical-device testing is still pending, including login, registration, password recovery redirect, password update, subscription countdown, and staff subscription management.
