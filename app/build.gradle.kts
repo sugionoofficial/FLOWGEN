@@ -12,7 +12,7 @@ val supabasePublishableKey = localSecrets.getProperty("FLOWGEN_SUPABASE_PUBLISHA
 
 android {
     namespace = "com.flowgen.ai"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.flowgen.ai"
