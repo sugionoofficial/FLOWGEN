@@ -115,6 +115,7 @@ private fun FlowGenRoot(
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
     var accountError by remember { mutableStateOf<String?>(null) }
+    val rootScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
@@ -138,6 +139,13 @@ private fun FlowGenRoot(
             remoteConfig = remoteConfig,
             accountError = accountError,
             onOpenGoogleFlow = onOpenGoogleFlow,
+            onRefreshProfile = {
+                rootScope.launch {
+                    runCatching { ProfileRepository.load() }
+                        .onSuccess { profile = it; accountError = null }
+                        .onFailure { accountError = it.message }
+                }
+            },
             onSignOut = {
                 signedIn = false
                 profile = null
@@ -288,9 +296,11 @@ private fun FlowGenApp(
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
     onOpenGoogleFlow: () -> Unit,
+    onRefreshProfile: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(Tab.Home) }
+    var showAdminCenter by remember { mutableStateOf(false) }
     val visibleTabs = Tab.entries.filter { it != Tab.History || remoteConfig.history }
     val scope = rememberCoroutineScope()
     var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -320,6 +330,7 @@ private fun FlowGenApp(
                     NavigationBarItem(
                         selected = selectedTab == tab,
                         onClick = {
+                            showAdminCenter = false
                             selectedTab = if (tab == Tab.Profile || hasActiveSubscription) tab else Tab.Profile
                         },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
@@ -336,19 +347,31 @@ private fun FlowGenApp(
             }
         }
     ) { padding ->
-        when (selectedTab) {
-            Tab.Home -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
-            Tab.Create -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
-            Tab.History -> if (remoteConfig.history) {
-                PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
-            } else {
-                PlaceholderScreen(padding, "History unavailable", "This feature is temporarily disabled.")
-            }
-            Tab.Profile -> ProfileScreen(padding, profile, accountError, remoteConfig, runtimeLabel) {
-                scope.launch {
-                    runCatching { AuthRepository.signOut() }
-                    onSignOut()
+        if (showAdminCenter && profile?.isStaff == true && remoteConfig.adminCenter) {
+            SubscriptionAdminScreen(
+                padding = padding,
+                onBack = { showAdminCenter = false },
+                onSubscriptionChanged = onRefreshProfile
+            )
+        } else {
+            when (selectedTab) {
+                Tab.Home -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
+                Tab.Create -> CreateScreen(padding, onOpenGoogleFlow, remoteConfig)
+                Tab.History -> if (remoteConfig.history) {
+                    PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
+                } else {
+                    PlaceholderScreen(padding, "History unavailable", "This feature is temporarily disabled.")
                 }
+                Tab.Profile -> ProfileScreen(
+                    padding, profile, accountError, remoteConfig, runtimeLabel,
+                    onOpenAdminCenter = { showAdminCenter = true },
+                    onSignOut = {
+                        scope.launch {
+                            runCatching { AuthRepository.signOut() }
+                            onSignOut()
+                        }
+                    }
+                )
             }
         }
     }
@@ -448,7 +471,7 @@ private fun FeatureCard(title: String, description: String, icon: ImageVector, s
 }
 
 @Composable
-private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, runtimeLabel: String, onSignOut: () -> Unit) {
+private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, runtimeLabel: String, onOpenAdminCenter: () -> Unit, onSignOut: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(24.dp),
         verticalArrangement = Arrangement.Center
@@ -482,7 +505,15 @@ private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, account
                     Text("ADMIN CENTER", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("Akses staff terverifikasi dari tabel user_roles.", color = Color.White, fontSize = 13.sp)
-                    Text("Panel manajemen akan diaktifkan pada tahap admin tools.", color = Muted, fontSize = 11.sp)
+                    Text("Kelola status dan masa berlaku langganan semua akun.", color = Muted, fontSize = 11.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenAdminCenter,
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Buka Subscription Control", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
