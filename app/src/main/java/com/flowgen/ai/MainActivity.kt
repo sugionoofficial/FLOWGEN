@@ -818,7 +818,7 @@ private fun FlowGenApp(
                     Tab.Dashboard -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
                     Tab.Generate -> CreateScreen(padding, onStartGoogleFlowGeneration, remoteConfig)
                     Tab.History -> if (remoteConfig.history) {
-                        PlaceholderScreen(padding, "Generation History", "Riwayat gambar dan video yang Anda buat akan tampil di sini.")
+                        GenerationHistoryScreen(padding)
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
