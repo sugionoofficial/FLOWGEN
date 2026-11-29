@@ -596,7 +596,7 @@ object GoogleFlowAccountStore {
                         val item = json.optJSONObject(i) ?: continue
                         val email = item.optString("email").trim()
                         val slot = item.optInt("slot", -1)
-                        if (email.isNotBlank() && slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot))
+                        if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot))
                     }
                 }
             }.getOrDefault(emptyList())
@@ -615,6 +615,21 @@ object GoogleFlowAccountStore {
         }.getOrDefault(emptyList())
         persist(context, legacy)
         return legacy
+    }
+
+    fun create(context: Context): Pair<GoogleFlowAccount?, String?> {
+        val accounts = load(context).toMutableList()
+        val used = accounts.map { it.slot }.toSet()
+        val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
+            ?: return null to "Maksimal $MAX_ACCOUNTS akun Google Flow untuk tahap ini."
+        val account = GoogleFlowAccount("", slot)
+        accounts.add(account)
+        persist(context, accounts)
+        return account to null
+    }
+
+    fun removeBySlot(context: Context, slot: Int) {
+        persist(context, load(context).filterNot { it.slot == slot })
     }
 
     fun add(context: Context, email: String): Pair<Boolean, String?> {
