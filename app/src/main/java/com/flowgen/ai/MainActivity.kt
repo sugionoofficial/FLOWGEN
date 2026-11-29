@@ -28,30 +28,42 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowgen.ai.auth.AuthRepository
+import com.flowgen.ai.update.AppUpdate
+import com.flowgen.ai.update.UpdateChecker
+import kotlinx.coroutines.launch
 
 private val Bg = Color(0xFF09090B)
 private val Panel = Color(0xFF17171C)
@@ -72,10 +84,159 @@ class MainActivity : ComponentActivity() {
                     onSurface = Color.White
                 )
             ) {
-                FlowGenApp {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
+                FlowGenRoot(
+                    onOpenGoogleFlow = {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
+                    },
+                    onOpenRelease = { url ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlowGenRoot(
+    onOpenGoogleFlow: () -> Unit,
+    onOpenRelease: (String) -> Unit
+) {
+    var signedIn by remember { mutableStateOf(AuthRepository.hasSession()) }
+    var update by remember { mutableStateOf<AppUpdate?>(null) }
+
+    LaunchedEffect(Unit) {
+        update = runCatching { UpdateChecker.check() }.getOrNull()
+    }
+
+    if (signedIn) {
+        FlowGenApp(
+            onOpenGoogleFlow = onOpenGoogleFlow,
+            onSignOut = {
+                signedIn = false
+            }
+        )
+    } else {
+        AuthScreen(
+            onAuthenticated = { signedIn = true }
+        )
+    }
+
+    update?.let { available ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!available.forceUpdate) update = null
+            },
+            containerColor = Panel,
+            title = {
+                Text("${available.title} ${available.versionName}", color = Color.White, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(available.message, color = Muted)
+            },
+            confirmButton = {
+                TextButton(onClick = { onOpenRelease(available.releaseUrl) }) {
+                    Text("Lihat pembaruan", color = Accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                if (!available.forceUpdate) {
+                    TextButton(onClick = { update = null }) {
+                        Text("Nanti", color = Muted)
+                    }
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun AuthScreen(onAuthenticated: () -> Unit) {
+    var isRegister by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(Bg).padding(24.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("FLOWGEN", fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+        Text("AI CREATION WORKSPACE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Spacer(Modifier.height(28.dp))
+        Text(if (isRegister) "Create your account" else "Welcome back", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Gunakan akun FLOWGEN untuk masuk ke workspace.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(20.dp))
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Email") },
+            singleLine = true
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Password") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation()
+        )
+        Spacer(Modifier.height(16.dp))
+
+        Button(
+            onClick = {
+                message = ""
+                if (email.isBlank() || password.length < 6) {
+                    message = "Masukkan email valid dan password minimal 6 karakter."
+                } else {
+                    scope.launch {
+                        busy = true
+                        try {
+                            if (isRegister) {
+                                AuthRepository.signUp(email, password)
+                                message = "Registrasi dikirim. Periksa email untuk verifikasi jika diminta."
+                            } else {
+                                AuthRepository.signIn(email, password)
+                                onAuthenticated()
+                            }
+                        } catch (error: Throwable) {
+                            message = error.message ?: "Autentikasi gagal."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            if (busy) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text(if (isRegister) "Daftar" else "Login", fontWeight = FontWeight.Bold)
+        }
+
+        TextButton(onClick = {
+            isRegister = !isRegister
+            message = ""
+        }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text(if (isRegister) "Sudah punya akun? Login" else "Belum punya akun? Daftar", color = Accent)
+        }
+
+        if (!AuthRepository.isConfigured()) {
+            Text(
+                "Konfigurasi Supabase belum tersedia. Tambahkan URL project dan publishable key di local.properties sebelum build.",
+                color = Color(0xFFFFB454),
+                fontSize = 12.sp
+            )
+        }
+        if (message.isNotBlank()) {
+            Text(message, color = if (message.contains("gagal", true)) Accent else Muted, fontSize = 12.sp)
         }
     }
 }
@@ -88,8 +249,12 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun FlowGenApp(onOpenGoogleFlow: () -> Unit) {
+private fun FlowGenApp(
+    onOpenGoogleFlow: () -> Unit,
+    onSignOut: () -> Unit
+) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         containerColor = Bg,
@@ -117,7 +282,12 @@ private fun FlowGenApp(onOpenGoogleFlow: () -> Unit) {
             Tab.Home -> HomeScreen(padding, onOpenGoogleFlow)
             Tab.Create -> CreateScreen(padding, onOpenGoogleFlow)
             Tab.History -> PlaceholderScreen(padding, "Generation History", "Your generated images and videos will appear here.")
-            Tab.Profile -> PlaceholderScreen(padding, "Your Profile", "Account, credits, subscription, and settings.")
+            Tab.Profile -> ProfileScreen(padding) {
+                scope.launch {
+                    runCatching { AuthRepository.signOut() }
+                    onSignOut()
+                }
+            }
         }
     }
 }
@@ -203,6 +373,21 @@ private fun FeatureCard(title: String, description: String, icon: ImageVector, s
                 Text(description, color = Muted, fontSize = 12.sp)
                 Text(status, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileScreen(padding: PaddingValues, onSignOut: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(padding).padding(24.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("Your Profile", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Account, credits, subscription, and settings.", color = Muted)
+        Spacer(Modifier.height(22.dp))
+        Button(onClick = onSignOut, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+            Text("Logout")
         }
     }
 }
