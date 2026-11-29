@@ -9,13 +9,45 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+data class SubscriptionInfo(
+    val planName: String,
+    val status: String,
+    val startedAt: String?,
+    val expiresAt: String?,
+    val billingPeriod: String?
+) {
+    val isActive: Boolean
+        get() = status.equals("active", true) &&
+            (expiresAt.isNullOrBlank() || runCatching {
+                OffsetDateTime.parse(expiresAt).toInstant().isAfter(Instant.now())
+            }.getOrDefault(false))
+
+    fun formattedStart(): String = formatDate(startedAt)
+    fun formattedExpiry(): String = if (expiresAt.isNullOrBlank()) "Tidak terbatas" else formatDate(expiresAt)
+
+    companion object {
+        private fun formatDate(value: String?): String {
+            if (value.isNullOrBlank()) return "—"
+            return runCatching {
+                OffsetDateTime.parse(value).format(
+                    DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+                )
+            }.getOrElse { value }
+        }
+    }
+}
 
 data class UserProfile(
     val userId: String,
     val email: String,
     val displayName: String,
     val role: String,
-    val credits: Double
+    val subscription: SubscriptionInfo?
 ) {
     val isStaff: Boolean
         get() = role.lowercase() in setOf("owner", "admin")
@@ -33,8 +65,6 @@ object ProfileRepository {
         val role = roleRows.optJSONObject(0)?.optString("role")
             ?.takeIf { it.isNotBlank() } ?: "user"
 
-        // Role is the access hint for UI only; keep it even if the optional profile
-        // projection is unavailable because of a missing profile row or Data API grant.
         val row = runCatching {
             request("profiles", "select=*&id=eq.${encode(userId)}", token).optJSONObject(0)
         }.getOrNull() ?: JSONObject()
@@ -42,21 +72,36 @@ object ProfileRepository {
             .mapNotNull { key -> row.optString(key).takeIf { it.isNotBlank() && it != "null" } }
             .firstOrNull() ?: email.substringBefore("@").ifBlank { "FLOWGEN User" }
 
-        val ledgerRows = runCatching {
-            request(
-                "credit_ledger",
-                "select=balance_after&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
+        val subscription = runCatching {
+            val rows = request(
+                "subscriptions",
+                "select=status,started_at,expires_at,plan:subscription_plans(name,code,billing_period)&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
                 token
             )
+            val item = rows.optJSONObject(0) ?: return@runCatching null
+            val planValue = item.opt("plan")
+            val plan = when (planValue) {
+                is JSONObject -> planValue
+                is JSONArray -> planValue.optJSONObject(0) ?: JSONObject()
+                else -> JSONObject()
+            }
+            SubscriptionInfo(
+                planName = plan.optString("name").takeIf { it.isNotBlank() && it != "null" }
+                    ?: plan.optString("code").takeIf { it.isNotBlank() && it != "null" }
+                    ?: "Paket tidak diketahui",
+                status = item.optString("status").ifBlank { "unknown" },
+                startedAt = item.optString("started_at").takeIf { it.isNotBlank() && it != "null" },
+                expiresAt = item.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
+                billingPeriod = plan.optString("billing_period").takeIf { it.isNotBlank() && it != "null" }
+            )
         }.getOrNull()
-        val credits = ledgerRows?.optJSONObject(0)?.optDouble("balance_after", 0.0) ?: 0.0
 
         UserProfile(
             userId = userId,
             email = email,
             displayName = displayName,
             role = role,
-            credits = credits
+            subscription = subscription
         )
     }
 
