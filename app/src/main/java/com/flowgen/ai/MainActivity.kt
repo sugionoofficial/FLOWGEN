@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                     onOpenGoogleFlow = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
                     },
-                    onStartGoogleFlowGeneration = { email ->
+                    onStartGoogleFlowGeneration = { email, taskJson ->
                         val account = GoogleFlowAccountStore.load(this)
                             .firstOrNull { it.email.equals(email, ignoreCase = true) }
                         if (account != null) {
@@ -131,7 +131,11 @@ class MainActivity : ComponentActivity() {
                                 6 -> GoogleFlowBrowserSlot6Activity::class.java
                                 else -> GoogleFlowBrowserSlot7Activity::class.java
                             }
-                            startActivity(Intent(this, browserClass).putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, email))
+                            startActivity(
+                                Intent(this, browserClass)
+                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, email)
+                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
+                            )
                         } else {
                             android.widget.Toast.makeText(this, "Akun Google Flow tidak ditemukan. Muat ulang menu AKUN.", android.widget.Toast.LENGTH_LONG).show()
                         }
@@ -165,7 +169,7 @@ private fun FlowGenRoot(
     recoveryAccessToken: String?,
     onRecoveryComplete: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
-    onStartGoogleFlowGeneration: (String) -> Unit,
+    onStartGoogleFlowGeneration: (String, String) -> Unit,
     onOpenRelease: (String) -> Unit
 ) {
     var signedIn by remember { mutableStateOf(false) }
@@ -975,7 +979,7 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
 }
 
 @Composable
-private fun CreateScreen(padding: PaddingValues, onStartGoogleFlowGeneration: (String) -> Unit, config: RemoteFeatureConfig) {
+private fun CreateScreen(padding: PaddingValues, onStartGoogleFlowGeneration: (String, String) -> Unit, config: RemoteFeatureConfig) {
     GoogleFlowGenerateScreen(
         padding = padding,
         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
