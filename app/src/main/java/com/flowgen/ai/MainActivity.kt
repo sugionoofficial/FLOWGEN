@@ -146,6 +146,7 @@ private fun FlowGenRoot(
                 runCatching { ProfileRepository.load() }
                     .onSuccess { profile = it; accountError = null }
                     .onFailure { accountError = it.message }
+                remoteConfig = RemoteConfigRepository.fetch()
                 signedIn = true
             }
         )
