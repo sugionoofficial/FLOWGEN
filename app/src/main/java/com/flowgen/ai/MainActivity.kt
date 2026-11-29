@@ -117,6 +117,25 @@ class MainActivity : ComponentActivity() {
                     onOpenGoogleFlow = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
                     },
+                    onStartGoogleFlowGeneration = { email ->
+                        val account = GoogleFlowAccountStore.load(this)
+                            .firstOrNull { it.email.equals(email, ignoreCase = true) }
+                        if (account != null) {
+                            val browserClass = when (account.slot) {
+                                0 -> GoogleFlowBrowserSlot0Activity::class.java
+                                1 -> GoogleFlowBrowserSlot1Activity::class.java
+                                2 -> GoogleFlowBrowserSlot2Activity::class.java
+                                3 -> GoogleFlowBrowserSlot3Activity::class.java
+                                4 -> GoogleFlowBrowserSlot4Activity::class.java
+                                5 -> GoogleFlowBrowserSlot5Activity::class.java
+                                6 -> GoogleFlowBrowserSlot6Activity::class.java
+                                else -> GoogleFlowBrowserSlot7Activity::class.java
+                            }
+                            startActivity(Intent(this, browserClass).putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, email))
+                        } else {
+                            android.widget.Toast.makeText(this, "Akun Google Flow tidak ditemukan. Muat ulang menu AKUN.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    },
                     onOpenRelease = { url ->
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }
@@ -146,6 +165,7 @@ private fun FlowGenRoot(
     recoveryAccessToken: String?,
     onRecoveryComplete: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
+    onStartGoogleFlowGeneration: (String) -> Unit,
     onOpenRelease: (String) -> Unit
 ) {
     var signedIn by remember { mutableStateOf(false) }
@@ -183,6 +203,7 @@ private fun FlowGenRoot(
             remoteConfig = remoteConfig,
             accountError = accountError,
             onOpenGoogleFlow = onOpenGoogleFlow,
+            onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
             onRefreshProfile = {
                 rootScope.launch {
                     runCatching { ProfileRepository.load() }
@@ -639,6 +660,7 @@ private fun FlowGenApp(
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
     onOpenGoogleFlow: () -> Unit,
+    onStartGoogleFlowGeneration: (String) -> Unit,
     onRefreshProfile: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -953,10 +975,10 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
 }
 
 @Composable
-private fun CreateScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
+private fun CreateScreen(padding: PaddingValues, onStartGoogleFlowGeneration: (String) -> Unit, config: RemoteFeatureConfig) {
     GoogleFlowGenerateScreen(
         padding = padding,
-        onOpenGoogleFlow = onOpenGoogleFlow,
+        onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
         enabled = config.googleFlow
     )
 }
