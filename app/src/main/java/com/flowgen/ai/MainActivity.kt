@@ -102,14 +102,21 @@ private fun FlowGenRoot(
     onOpenGoogleFlow: () -> Unit,
     onOpenRelease: (String) -> Unit
 ) {
-    var signedIn by remember { mutableStateOf(AuthRepository.hasSession()) }
+    var signedIn by remember { mutableStateOf(false) }
+    var checkingSession by remember { mutableStateOf(true) }
     var update by remember { mutableStateOf<AppUpdate?>(null) }
 
     LaunchedEffect(Unit) {
+        signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
+        checkingSession = false
         update = runCatching { UpdateChecker.check() }.getOrNull()
     }
 
-    if (signedIn) {
+    if (checkingSession) {
+        Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Accent)
+        }
+    } else if (signedIn) {
         FlowGenApp(
             onOpenGoogleFlow = onOpenGoogleFlow,
             onSignOut = {
