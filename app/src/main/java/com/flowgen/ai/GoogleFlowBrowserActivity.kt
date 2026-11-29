@@ -44,6 +44,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var rendererRecoveryAttempted = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserRequestCode = 4101
+    private var failureMonitorRunning = false
+    private var retryCount = 0
+    private var retryLogKey = ""
+    private var taskPrompt = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +63,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             clearAccountSession()
             return
         }
+        val taskJson = intent.getStringExtra(EXTRA_TASK_JSON).orEmpty()
+        val task = runCatching { JSONObject(taskJson) }.getOrNull()
+        taskPrompt = task?.optString("prompt").orEmpty()
+        retryLogKey = "retry_${accountSlot}_${taskJson.hashCode()}"
+        val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
+        retryCount = if (savedInstanceState == null) {
+            retryPrefs.edit().putInt(retryLogKey, 0).apply()
+            0
+        } else retryPrefs.getInt(retryLogKey, 0)
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
         webView.loadUrl(FLOW_URL)
@@ -196,6 +209,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
             setPadding(8, 9, 12, 5)
             setOnClickListener { fillFlowPrompt(prompt) }
+        })
+        actions.addView(TextView(this).apply {
+            text = "LOG RETRY"
+            setTextColor(Color.WHITE)
+            textSize = 9f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(8, 9, 12, 5)
+            setOnClickListener {
+                val prefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
+                val count = prefs.getInt(retryLogKey, retryCount)
+                val message = prefs.getString("${retryLogKey}_message", "Belum ada kegagalan yang tertangkap.").orEmpty()
+                val timestamp = prefs.getString("${retryLogKey}_time", "—").orEmpty()
+                val log = "FLOWGEN RETRY LOG\\nAkun: ${accountSlot + 1}\\nPercobaan gagal: $count/3\\nWaktu: $timestamp\\nPesan: $message"
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN retry log", log))
+                Toast.makeText(this@GoogleFlowBrowserActivity, "Log retry disalin.", Toast.LENGTH_SHORT).show()
+            }
         })
         actions.addView(TextView(this).apply {
             text = "SALIN PROMPT"
@@ -358,7 +388,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
-                "INSERTED" -> Toast.makeText(this, "Project baru dibuat dan prompt berhasil dimasukkan.", Toast.LENGTH_LONG).show()
+                "INSERTED" -> {
+                    if (retryCount > 0) {
+                        Toast.makeText(this, "Project baru siap untuk percobaan ${retryCount + 1}/3. Periksa model, rasio, dan jumlah output, lalu tekan Generate.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "Project baru dibuat dan prompt berhasil dimasukkan.", Toast.LENGTH_LONG).show()
+                    }
+                }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
                 "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
@@ -383,6 +419,93 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     else Toast.makeText(this, "Google Flow belum siap. Jalankan ANALISIS UI FLOW.", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+
+    /**
+     * Detect Flow's explicit "Coba lagi" state only after Generate was submitted.
+     * Persist the failure before navigating away from the failed project.
+     */
+    private fun monitorGenerationFailure() {
+        if (failureMonitorRunning || taskPrompt.isBlank()) return
+        failureMonitorRunning = true
+        fun poll() {
+            if (!failureMonitorRunning || isFinishing || isDestroyed || !::webView.isInitialized) return
+            val script = """
+                (function() {
+                  if (!window.__flowgenFailureListener) {
+                    window.__flowgenFailureListener = true;
+                    window.__flowgenGenerateClicked = false;
+                    window.__flowgenFailureHandled = false;
+                    document.addEventListener('click', function(event) {
+                      const target = event.target && event.target.closest
+                        ? event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]') : null;
+                      if (target) {
+                        window.__flowgenGenerateClicked = true;
+                        window.__flowgenFailureHandled = false;
+                      }
+                    }, true);
+                  }
+                  const visible = e => {
+                    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                    return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+                  };
+                  if (!window.__flowgenGenerateClicked || window.__flowgenFailureHandled) return '';
+                  const retry = Array.from(document.querySelectorAll('button,[role="button"]'))
+                    .filter(visible)
+                    .find(e => {
+                      const label = (e.innerText || e.textContent || e.getAttribute('aria-label') || '').replace(/\\s+/g,' ').trim().toLowerCase();
+                      return label === 'coba lagi' || (e.getAttribute('aria-label') || '').trim().toLowerCase() === 'coba lagi';
+                    });
+                  if (!retry) return '';
+                  window.__flowgenFailureHandled = true;
+                  const card = retry.closest('[data-testid],article,[role="listitem"],section,div') || retry.parentElement;
+                  const text = (card && (card.innerText || card.textContent) || retry.innerText || 'Tombol Coba lagi muncul')
+                    .replace(/\\s+/g,' ').trim().slice(0,350);
+                  return JSON.stringify({failed:true,message:text});
+                })();
+            """.trimIndent()
+            webView.evaluateJavascript(script) { raw ->
+                val decoded = runCatching {
+                    org.json.JSONTokener(raw.orEmpty()).nextValue().toString()
+                }.getOrDefault("")
+                if (decoded.startsWith("{")) {
+                    val result = runCatching { JSONObject(decoded) }.getOrNull()
+                    if (result?.optBoolean("failed") == true) handleDetectedGenerationFailure(result.optString("message"))
+                }
+                if (failureMonitorRunning && !isFinishing && !isDestroyed) {
+                    handler.postDelayed({ poll() }, 1000L)
+                }
+            }
+        }
+        poll()
+    }
+
+    private fun handleDetectedGenerationFailure(message: String) {
+        if (isFinishing || isDestroyed) return
+        retryCount = (retryCount + 1).coerceAtMost(3)
+        val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE).edit()
+            .putInt(retryLogKey, retryCount)
+            .putString("${retryLogKey}_message", message)
+            .putString("${retryLogKey}_time", timestamp)
+            .apply()
+
+        if (retryCount >= 3) {
+            failureMonitorRunning = false
+            Toast.makeText(this, "Generate gagal 3/3 kali. FLOWGEN menghentikan percobaan otomatis. Log tersedia di LOG RETRY.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        Toast.makeText(this, "Generate gagal ($retryCount/3). Membuat Project Baru untuk percobaan ${retryCount + 1}/3…", Toast.LENGTH_LONG).show()
+        // Settings can reset in a new Flow project, so ask the user to review them before resubmitting.
+        webView.loadUrl(FLOW_URL)
+        handler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                promptReloadAttempted = false
+                runPromptAutomation(taskPrompt, 0)
+            }
+        }, 2500L)
     }
 
     private fun configureWebView() {
@@ -494,6 +617,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
                 }.getOrDefault("")
                 val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
+
+                if (returnedToFlow && !googleSignInStarted && taskPrompt.isNotBlank()) {
+                    monitorGenerationFailure()
+                }
 
                 // Close only after a real Google sign-in navigation returns to Flow.
                 // A normal Generate session never enters this branch.
