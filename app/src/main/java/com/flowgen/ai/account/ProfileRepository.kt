@@ -23,9 +23,10 @@ data class SubscriptionInfo(
 ) {
     val isActive: Boolean
         get() = status.equals("active", true) &&
-            (expiresAt.isNullOrBlank() || runCatching {
+            !expiresAt.isNullOrBlank() &&
+            runCatching {
                 OffsetDateTime.parse(expiresAt).toInstant().isAfter(Instant.now())
-            }.getOrDefault(false))
+            }.getOrDefault(false)
 
     fun formattedStart(): String = formatDate(startedAt)
     fun formattedExpiry(): String = if (expiresAt.isNullOrBlank()) "Tidak terbatas" else formatDate(expiresAt)
