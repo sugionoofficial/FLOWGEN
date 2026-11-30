@@ -476,18 +476,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const current=retries();
                   const currentSignatures=signatures();
                   const previous=Array.isArray(window.__flowgenRetrySignatures)?window.__flowgenRetrySignatures:[];
-                  const changed=currentSignatures.findIndex(sig=>!previous.includes(sig));
-                  if(current.length<=window.__flowgenRetryBaseline&&changed<0)
+                  // Multiset difference counts duplicate failure cards correctly and also
+                  // detects an existing card whose failure text changed after this submit.
+                  const unmatched=previous.slice();
+                  const added=[];
+                  currentSignatures.forEach(sig=>{const at=unmatched.indexOf(sig);if(at>=0)unmatched.splice(at,1);else added.push(sig);});
+                  const newFailureCount=Math.max(added.length,current.length-window.__flowgenRetryBaseline,0);
+                  if(newFailureCount<=0)
                     return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline,signatures:JSON.stringify(previous)});
-                  if(changed<0&&current.length<=previous.length)
-                    return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline,signatures:JSON.stringify(previous)});
-                  const retry=current[Math.max(0,changed<0?current.length-1:changed)];
+                  const retry=current[Math.max(0,current.length-1)];
                   window.__flowgenFailureHandled=true;
                   window.__flowgenGenerateClicked=false;
                   localStorage.removeItem(submittedKey);
                   const card=retry.closest("[data-testid],article,[role=\"listitem\"],section,div")||retry.parentElement;
-                  const message=(card&&(card.innerText||card.textContent)||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim().slice(0,350);
-                  return JSON.stringify({failed:true,submitted:false,message:message});
+                  const detail=(card&&(card.innerText||card.textContent)||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim().slice(0,300);
+                  const message='Terdeteksi '+newFailureCount+' output gagal pada batch ini. '+detail;
+                  return JSON.stringify({failed:true,submitted:false,message:message,failureCount:newFailureCount});
                 })();
             """.trimIndent()
             webView.evaluateJavascript(script) { raw ->
