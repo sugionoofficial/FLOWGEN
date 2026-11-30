@@ -191,30 +191,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun buildBrowserUi(email: String) {
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
+        // Account onboarding must display the real Google Flow page. Only an
+        // active Generate task uses the transparent WebView automation overlay.
+        val automationMode = taskPrompt.isNotBlank()
+        val background = if (automationMode) Color.TRANSPARENT else browserBgColor
+        window.setBackgroundDrawable(ColorDrawable(background))
+        val root = FrameLayout(this).apply { setBackgroundColor(background) }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            visibility = View.GONE
+            isIndeterminate = true
+        }
         webView = WebView(this).apply {
-            // Keep WebView attached and laid out for DOM automation while the
-            // translucent activity leaves the Generate screen visible underneath.
-            alpha = 0f
-            isClickable = false
-            isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            alpha = if (automationMode) 0f else 1f
+            isClickable = !automationMode
+            isFocusable = !automationMode
+            importantForAccessibility = if (automationMode) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
         }
         root.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
-            root.addView(panel, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            ).apply {
-                leftMargin = 12
-                rightMargin = 12
-                bottomMargin = 18
-            })
+        root.addView(progress, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 4, Gravity.TOP
+        ))
+        if (automationMode) {
+            buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
+                root.addView(panel, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                ).apply {
+                    leftMargin = 12
+                    rightMargin = 12
+                    bottomMargin = 18
+                })
+            }
         }
         setContentView(root)
     }
