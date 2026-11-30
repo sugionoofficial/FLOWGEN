@@ -2152,7 +2152,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     webView.isFocusable = true
                     webView.isFocusableInTouchMode = true
                     webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                    setTaskStatus("Akun Google memerlukan autentikasi", "Selesaikan login Google pada layar ini untuk melanjutkan tugas otomatis.", false)
+                    setTaskStatus("Akun Google memerlukan autentikasi", "Selesaikan login Google pada layar ini untuk melanjutkan tugas otomatis.", true)
                 }
             }
 
@@ -2256,7 +2256,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (taskPrompt.isNotBlank() && !historyFinalized && !isFinishing) {
+        if (taskPrompt.isNotBlank() && taskCloseView?.visibility != View.VISIBLE && !isFinishing) {
             Toast.makeText(
                 this,
                 "Generate masih berjalan. Tunggu sampai proses selesai agar Google Flow tetap aktif.",
