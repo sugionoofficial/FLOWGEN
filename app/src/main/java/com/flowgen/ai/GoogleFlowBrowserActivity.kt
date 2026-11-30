@@ -476,9 +476,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 });
                 if (onboardingVisible) return 'ONBOARDING_WAIT';
 
-                // Force the observed Flow Agent switch OFF before inserting the prompt.
-                // The control is a button with aria-label="Agen Flow" and aria-pressed state.
-                // Never touch Generate; only click when the switch is explicitly ON.
+                // Flow's right-side Agent chat panel must be closed before the Agent
+                // mode switch can be operated. Identify the panel close control by its
+                // header siblings (session history + Agent settings), not by a generic
+                // close button elsewhere on the page.
+                const rightPanelClose = buttons.find(el => {
+                  if (normalize(el.getAttribute('aria-label')) !== 'tutup') return false;
+                  let header = el.parentElement;
+                  for (let depth = 0; depth < 5 && header; depth++, header = header.parentElement) {
+                    const labels = Array.from(header.querySelectorAll('button,[role="button"]'))
+                      .map(btn => normalize(btn.getAttribute('aria-label') || btn.innerText || btn.textContent));
+                    if (labels.includes('buka histori sesi') && labels.includes('setelan agen')) return true;
+                  }
+                  return false;
+                });
+                if (rightPanelClose) {
+                  rightPanelClose.click();
+                  return 'AGENT_PANEL_CLOSE_CLICKED';
+                }
+                // The panel is now closed. Only now inspect and operate the Agent
+                // mode switch; this ordering is required by the current Flow UI.
                 const agentSwitch = buttons.find(el =>
                   normalize(el.getAttribute('aria-label')) === 'agen flow'
                 );
@@ -571,6 +588,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
+                "AGENT_PANEL_CLOSE_CLICKED" -> {
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Panel chat Agent belum berhasil ditutup. Tutup panel kanan secara manual.", Toast.LENGTH_LONG).show()
+                }
                 "AGENT_DISABLED_CLICKED" -> {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Agent Flow belum berhasil dinonaktifkan. Periksa tombol Agen Flow secara manual.", Toast.LENGTH_LONG).show()
