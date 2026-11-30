@@ -1089,6 +1089,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     ) {
         if (downloadUrl.isBlank() || !downloadedFlowUrls.add(downloadUrl)) return
         if (appUserId.isBlank() || appAccessToken.isBlank() || historyRowId.isBlank()) {
+            downloadedFlowUrls.remove(downloadUrl)
             setTaskStatus("Tidak dapat menyimpan hasil", "Sesi FLOWGEN atau riwayat Supabase tidak tersedia.", false)
             return
         }
@@ -1097,16 +1098,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             "Mengunduh hasil Google Flow",
             "File hasil sedang diunduh. Selesai: " + downloadedResultCount.get() + "/" + taskOutputCount
         )
+        if (downloadUrl.startsWith("blob:") || downloadUrl.startsWith("data:")) {
+            streamBlobResultFromWebView(downloadUrl, contentDisposition, mimeType)
+            return
+        }
         Thread({
-            var downloadedFile: File? = null
+            var file: File? = null
             try {
                 check(downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")) {
-                    "Google Flow memberikan URL unduhan yang tidak dapat diakses langsung."
+                    "Google Flow memberikan URL unduhan yang tidak didukung."
                 }
                 val guessedName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
                     .ifBlank { "flowgen-result-" + System.currentTimeMillis() }
                 val safeName = guessedName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
-                val file = File(cacheDir, "flowgen_" + taskId + "_" + System.currentTimeMillis() + "_" + safeName)
+                file = File(cacheDir, "flowgen_" + taskId + "_" + System.currentTimeMillis() + "_" + safeName)
                 val connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 30000
@@ -1119,15 +1124,128 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 val responseCode = connection.responseCode
                 check(responseCode in 200..299) { "Unduhan Google Flow gagal ($responseCode)." }
+                val responseMime = connection.contentType?.substringBefore(';')?.ifBlank { mimeType.orEmpty() } ?: mimeType.orEmpty()
                 connection.inputStream.use { input ->
                     file.outputStream().use { output -> input.copyTo(output) }
                 }
                 connection.disconnect()
                 check(file.exists() && file.length() > 0L) { "File hasil Google Flow kosong." }
-                downloadedFile = file
-                val finalMime = resolveResultMimeType(mimeType, safeName)
+                uploadDownloadedResultInBackground(file, safeName, responseMime)
+                file = null
+            } catch (error: Exception) {
+                file?.delete()
+                recordResultDownloadFailure(downloadUrl, error.message ?: "Unduhan Google Flow gagal.")
+            }
+        }, "FlowGen-Result-Download").start()
+    }
+
+    private fun streamBlobResultFromWebView(downloadUrl: String, contentDisposition: String?, mimeType: String?) {
+        val urlJson = JSONObject.quote(downloadUrl)
+        val tokenJson = JSONObject.quote(blobTransferToken)
+        val nameJson = JSONObject.quote(URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType).ifBlank { "flowgen-result" })
+        val mimeJson = JSONObject.quote(mimeType.orEmpty())
+        val script = """
+            (async function() {
+              const token = $tokenJson;
+              try {
+                const response = await fetch($urlJson);
+                if (!response.ok) throw new Error('Blob result fetch failed: ' + response.status);
+                const blob = await response.blob();
+                const mime = blob.type || $mimeJson || '';
+                let name = $nameJson;
+                if (!/\\.[a-z0-9]{2,5}$/i.test(name)) {
+                  const ext = mime==='video/mp4'?'mp4':mime==='video/webm'?'webm':mime==='video/quicktime'?'mov':
+                    mime==='image/jpeg'?'jpg':mime==='image/webp'?'webp':mime==='image/avif'?'avif':'png';
+                  name = name + '.' + ext;
+                }
+                FlowGenBridge.begin(token, name, mime);
+                const reader = blob.stream().getReader();
+                while (true) {
+                  const item = await reader.read();
+                  if (item.done) break;
+                  const bytes = item.value;
+                  let binary = '';
+                  for (let i=0; i<bytes.length; i+=0x8000) {
+                    binary += String.fromCharCode.apply(null, bytes.subarray(i, i+0x8000));
+                  }
+                  FlowGenBridge.append(token, btoa(binary));
+                }
+                FlowGenBridge.finish(token);
+              } catch (error) {
+                FlowGenBridge.fail(token, String(error));
+              }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script, null)
+    }
+
+    private inner class FlowGenJavascriptBridge {
+        @JavascriptInterface
+        fun begin(token: String, fileName: String, mimeType: String) {
+            if (token != blobTransferToken) return
+            synchronized(blobTransferLock) {
+                runCatching { blobTransferStream?.close() }
+                runCatching { blobTransferFile?.delete() }
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+                blobTransferFile = File(cacheDir, "flowgen_blob_" + taskId + "_" + System.currentTimeMillis() + "_" + safeName)
+                blobTransferStream = FileOutputStream(blobTransferFile!!)
+                blobTransferName = safeName
+                blobTransferMime = mimeType
+            }
+        }
+
+        @JavascriptInterface
+        fun append(token: String, chunkBase64: String) {
+            if (token != blobTransferToken || chunkBase64.isBlank()) return
+            val bytes = Base64.decode(chunkBase64, Base64.DEFAULT)
+            synchronized(blobTransferLock) {
+                blobTransferStream?.write(bytes)
+            }
+        }
+
+        @JavascriptInterface
+        fun finish(token: String) {
+            if (token != blobTransferToken) return
+            val file: File?
+            val name: String
+            val mime: String
+            synchronized(blobTransferLock) {
+                runCatching { blobTransferStream?.flush() }
+                runCatching { blobTransferStream?.close() }
+                blobTransferStream = null
+                file = blobTransferFile
+                name = blobTransferName
+                mime = blobTransferMime
+                blobTransferFile = null
+                blobTransferName = ""
+                blobTransferMime = ""
+            }
+            if (file != null && file.exists() && file.length() > 0L) {
+                uploadDownloadedResultInBackground(file, name, mime)
+            } else {
+                recordResultDownloadFailure(null, "File hasil Google Flow kosong setelah dibaca.")
+            }
+        }
+
+        @JavascriptInterface
+        fun fail(token: String, message: String) {
+            if (token != blobTransferToken) return
+            synchronized(blobTransferLock) {
+                runCatching { blobTransferStream?.close() }
+                runCatching { blobTransferFile?.delete() }
+                blobTransferStream = null
+                blobTransferFile = null
+            }
+            recordResultDownloadFailure(null, message.take(300))
+        }
+    }
+
+    private fun uploadDownloadedResultInBackground(file: File, fileName: String, mimeType: String?) {
+        Thread({
+            try {
+                val finalMime = resolveResultMimeType(mimeType, fileName)
                 val index = downloadedResultCount.get() + 1
-                val storagePath = uploadResultToSupabase(file, safeName, finalMime, index)
+                val storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
                 uploadedResultPaths.add(storagePath)
                 val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultUrls.add(signedUrl)
@@ -1142,25 +1260,34 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             } catch (error: Exception) {
-                resultDownloadFailures.incrementAndGet()
-                downloadedFlowUrls.remove(downloadUrl)
-                handler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        webView.evaluateJavascript(
-                            "document.querySelectorAll('[data-flowgen-auto-download]').forEach(e=>e.removeAttribute('data-flowgen-auto-download'));",
-                            null
-                        )
-                        setTaskStatus("Unduhan gagal, sistem mencoba kembali", error.message ?: "Terjadi kesalahan saat menyimpan hasil.", true)
-                    }
-                }
+                recordResultDownloadFailure(null, error.message ?: "Upload hasil ke Supabase gagal.")
             } finally {
-                downloadedFile?.delete()
-                val remaining = activeResultDownloads.decrementAndGet()
-                if (downloadedResultCount.get() >= taskOutputCount && remaining == 0) {
-                    finishGenerationSuccess()
-                }
+                file.delete()
+                finishActiveResultDownload()
             }
-        }, "FlowGen-Result-Download").start()
+        }, "FlowGen-Result-Storage").start()
+    }
+
+    private fun recordResultDownloadFailure(downloadUrl: String?, message: String) {
+        resultDownloadFailures.incrementAndGet()
+        if (!downloadUrl.isNullOrBlank()) downloadedFlowUrls.remove(downloadUrl)
+        handler.post {
+            if (!isFinishing && !isDestroyed) {
+                webView.evaluateJavascript(
+                    "document.querySelectorAll('[data-flowgen-auto-download],[data-flowgen-auto-media]').forEach(e=>{e.removeAttribute('data-flowgen-auto-download');e.removeAttribute('data-flowgen-auto-media');});",
+                    null
+                )
+                setTaskStatus("Unduhan gagal, sistem mencoba kembali", message, true)
+            }
+        }
+        finishActiveResultDownload()
+    }
+
+    private fun finishActiveResultDownload() {
+        val remaining = activeResultDownloads.decrementAndGet().coerceAtLeast(0)
+        if (downloadedResultCount.get() >= taskOutputCount && remaining == 0) {
+            finishGenerationSuccess()
+        }
     }
 
     private fun resolveResultMimeType(provided: String?, fileName: String): String {
