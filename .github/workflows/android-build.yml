@@ -178,8 +178,14 @@ jobs:
           echo "FLOWGEN v${VERSION} sha256=${SHA256}"
           TAG="v${VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
-            gh release edit "$TAG" --notes "FLOWGEN v${VERSION} — SHA-256: ${SHA256}"
+            # Never replace an already-published asset: in-app updates pin its
+            # SHA-256 in update/update.json, and a rebuilt APK would differ.
+            if gh release view "$TAG" --json assets --jq "[.assets[].name] | index(\"$ASSET\") != null" | grep -qx true; then
+              echo "Asset $ASSET already on $TAG — keeping existing bytes and SHA-256."
+            else
+              gh release upload "$TAG" "$ASSET"
+              gh release edit "$TAG" --notes "FLOWGEN v${VERSION} — SHA-256: ${SHA256}"
+            fi
           else
             gh release create "$TAG" "$ASSET" \
               --title "FLOWGEN v${VERSION}" \
