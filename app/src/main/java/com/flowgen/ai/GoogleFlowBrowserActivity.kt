@@ -97,6 +97,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskCloseView: TextView? = null
     private var taskResumeUploadView: TextView? = null
     private var automationStarted = false
+    private var taskOverlayFrame: FrameLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -192,10 +193,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun buildBrowserUi(email: String) {
-        // Account onboarding must display the real Google Flow page. Only an
-        // active Generate task uses the transparent WebView automation overlay.
+        // Account onboarding displays Google Flow. During Generate, keep the
+        // WebView attached and running underneath an opaque FLOWGEN task screen.
+        // This hides Google's UI without navigating away from the active project.
         val automationMode = taskPrompt.isNotBlank()
-        val background = if (automationMode) Color.TRANSPARENT else browserBgColor
+        val background = browserBgColor
         window.setBackgroundDrawable(ColorDrawable(background))
         val root = FrameLayout(this).apply { setBackgroundColor(background) }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -218,8 +220,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 4, Gravity.TOP
         ))
         if (automationMode) {
+            val overlay = FrameLayout(this).apply {
+                setBackgroundColor(browserBgColor)
+                isClickable = true
+                isFocusable = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
             buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
-                root.addView(panel, FrameLayout.LayoutParams(
+                overlay.addView(panel, FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP
@@ -229,6 +237,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     topMargin = 8
                 })
             }
+            taskOverlayFrame = overlay
+            root.addView(overlay, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
         }
         setContentView(root)
     }
@@ -331,13 +344,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun revealGoogleFlowPage() {
         runOnUiThread {
+            // Keep the Google Flow WebView alive and focused behind the FLOWGEN
+            // task surface. Only expose it for an interactive Google sign-in.
             window.setBackgroundDrawable(ColorDrawable(browserBgColor))
             webView.alpha = 1f
-            webView.isClickable = true
-            webView.isFocusable = true
-            webView.isFocusableInTouchMode = true
-            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            webView.requestFocus()
+            webView.isClickable = false
+            webView.isFocusable = false
+            webView.isFocusableInTouchMode = false
+            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            taskOverlayFrame?.visibility = View.VISIBLE
         }
     }
 
@@ -2129,9 +2144,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }.getOrDefault("")
                 if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
                     googleSignInStarted = true
+                    // Google sign-in requires direct user interaction; temporarily
+                    // uncover the same WebView, then restore the FLOWGEN task screen.
+                    taskOverlayFrame?.visibility = View.GONE
                     webView.alpha = 1f
                     webView.isClickable = true
                     webView.isFocusable = true
+                    webView.isFocusableInTouchMode = true
+                    webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     setTaskStatus("Akun Google memerlukan autentikasi", "Selesaikan login Google pada layar ini untuk melanjutkan tugas otomatis.", false)
                 }
             }
@@ -2236,6 +2256,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (taskPrompt.isNotBlank() && !historyFinalized && !isFinishing) {
+            Toast.makeText(
+                this,
+                "Generate masih berjalan. Tunggu sampai proses selesai agar Google Flow tetap aktif.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         setResult(RESULT_CANCELED)
         finish()
     }
