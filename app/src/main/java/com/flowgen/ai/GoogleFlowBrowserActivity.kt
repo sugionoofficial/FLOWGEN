@@ -72,6 +72,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var historyCreationStarted = false
     private var historyCreationReady = false
     private var completionMonitorRunning = false
+    private var historyFinalized = false
+    private val resultDownloadFailures = AtomicInteger(0)
     private val downloadedResultCount = AtomicInteger(0)
     private val activeResultDownloads = AtomicInteger(0)
     private val downloadedFlowUrls = Collections.synchronizedSet(mutableSetOf<String>())
@@ -963,6 +965,302 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun monitorGenerationCompletion() {
+        if (completionMonitorRunning || isFinishing || isDestroyed) return
+        completionMonitorRunning = true
+        var polls = 0
+        fun poll() {
+            if (!completionMonitorRunning || isFinishing || isDestroyed) return
+            if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
+                completionMonitorRunning = false
+                return
+            }
+            val script = """
+                (function() {
+                  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const norm=s=>(s||'').replace(/\\s+/g,' ').trim().toLowerCase();
+                  const candidates=Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(visible);
+                  const target=candidates.find(e=>{
+                    const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
+                    return /download|unduh/.test(label)
+                      && e.getAttribute('data-flowgen-old-download')!=='1'
+                      && e.getAttribute('data-flowgen-auto-download')!=='1';
+                  });
+                  if(target){
+                    target.setAttribute('data-flowgen-auto-download','1');
+                    target.click();
+                    return 'DOWNLOAD_CLICKED';
+                  }
+                  return 'WAITING';
+                })();
+            """.trimIndent()
+            webView.evaluateJavascript(script) { raw ->
+                when (raw?.trim('"')) {
+                    "DOWNLOAD_CLICKED" -> setTaskStatus(
+                        "Mengunduh hasil Google Flow",
+                        "Mengambil file hasil generasi dan menyiapkannya untuk diunggah ke Supabase…"
+                    )
+                    else -> if (polls % 10 == 0) setTaskStatus(
+                        "Menunggu hasil Google Flow",
+                        "Generasi masih dipantau. Hasil terunduh: " + downloadedResultCount.get() + "/" + taskOutputCount
+                    )
+                }
+                polls += 1
+                if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
+                    completionMonitorRunning = false
+                } else if (polls >= 900 && downloadedResultCount.get() < taskOutputCount) {
+                    completionMonitorRunning = false
+                    setTaskStatus(
+                        "Hasil belum berhasil diunduh",
+                        "Google Flow belum menyediakan semua tombol unduh setelah 30 menit. Riwayat ditandai gagal.",
+                        false
+                    )
+                    updateGenerationHistoryFailure("Hasil Google Flow tidak dapat diunduh dalam batas pemantauan.")
+                } else {
+                    handler.postDelayed({ poll() }, 2000L)
+                }
+            }
+        }
+        poll()
+    }
+
+    private fun handleFlowDownload(
+        downloadUrl: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (downloadUrl.isBlank() || !downloadedFlowUrls.add(downloadUrl)) return
+        if (appUserId.isBlank() || appAccessToken.isBlank() || historyRowId.isBlank()) {
+            setTaskStatus("Tidak dapat menyimpan hasil", "Sesi FLOWGEN atau riwayat Supabase tidak tersedia.", false)
+            return
+        }
+        activeResultDownloads.incrementAndGet()
+        setTaskStatus(
+            "Mengunduh hasil Google Flow",
+            "File hasil sedang diunduh. Selesai: " + downloadedResultCount.get() + "/" + taskOutputCount
+        )
+        Thread({
+            var downloadedFile: File? = null
+            try {
+                check(downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")) {
+                    "Google Flow memberikan URL unduhan yang tidak dapat diakses langsung."
+                }
+                val guessedName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                    .ifBlank { "flowgen-result-" + System.currentTimeMillis() }
+                val safeName = guessedName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+                val file = File(cacheDir, "flowgen_" + taskId + "_" + System.currentTimeMillis() + "_" + safeName)
+                val connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 30000
+                    readTimeout = 180000
+                    setRequestProperty("User-Agent", userAgent.orEmpty().ifBlank { WebSettings.getDefaultUserAgent(this@GoogleFlowBrowserActivity) })
+                    setRequestProperty("Referer", FLOW_URL)
+                    CookieManager.getInstance().getCookie(downloadUrl)?.takeIf { it.isNotBlank() }?.let {
+                        setRequestProperty("Cookie", it)
+                    }
+                }
+                val responseCode = connection.responseCode
+                check(responseCode in 200..299) { "Unduhan Google Flow gagal ($responseCode)." }
+                connection.inputStream.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                connection.disconnect()
+                check(file.exists() && file.length() > 0L) { "File hasil Google Flow kosong." }
+                downloadedFile = file
+                val finalMime = resolveResultMimeType(mimeType, safeName)
+                val index = downloadedResultCount.get() + 1
+                val storagePath = uploadResultToSupabase(file, safeName, finalMime, index)
+                val signedUrl = createResultSignedUrl(storagePath)
+                uploadedResultPaths.add(storagePath)
+                uploadedResultUrls.add(signedUrl)
+                downloadedResultCount.incrementAndGet()
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus(
+                            "Hasil tersimpan di Supabase",
+                            "Berhasil menyimpan " + downloadedResultCount.get() + "/" + taskOutputCount + " file. Masa simpan 24 jam."
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                resultDownloadFailures.incrementAndGet()
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus("Gagal mengunduh atau menyimpan hasil", error.message ?: "Terjadi kesalahan saat menyimpan hasil.", false)
+                    }
+                }
+            } finally {
+                downloadedFile?.delete()
+                val remaining = activeResultDownloads.decrementAndGet()
+                if (downloadedResultCount.get() >= taskOutputCount && remaining == 0) {
+                    finishGenerationSuccess()
+                } else if (resultDownloadFailures.get() > 0 && remaining == 0 && downloadedResultCount.get() == 0) {
+                    updateGenerationHistoryFailure("Unduhan atau penyimpanan hasil ke Supabase gagal.")
+                }
+            }
+        }, "FlowGen-Result-Download").start()
+    }
+
+    private fun resolveResultMimeType(provided: String?, fileName: String): String {
+        val mime = provided.orEmpty().substringBefore(';').trim().lowercase()
+        if (mime in setOf("image/png", "image/jpeg", "image/webp", "image/avif", "video/mp4", "video/webm", "video/quicktime")) return mime
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "avif" -> "image/avif"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            else -> throw IllegalStateException("Format hasil tidak didukung untuk penyimpanan Supabase: " + fileName)
+        }
+    }
+
+    private fun uploadResultToSupabase(file: File, fileName: String, mimeType: String, index: Int): String {
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+        val storagePath = appUserId + "/" + taskId + "/" + index.toString().padStart(2, '0') + "_" + safeName
+        val encodedPath = Uri.encode(storagePath, "/")
+        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/generation-results/" + encodedPath
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 180000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer " + appAccessToken)
+            setRequestProperty("Content-Type", mimeType)
+            setRequestProperty("x-upsert", "false")
+        }
+        file.inputStream().use { input ->
+            connection.outputStream.use { output -> input.copyTo(output) }
+        }
+        val code = connection.responseCode
+        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        check(code in 200..299) { "Upload Supabase gagal ($code): " + response.take(240) }
+        return storagePath
+    }
+
+    private fun createResultSignedUrl(storagePath: String): String {
+        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') +
+            "/storage/v1/object/sign/generation-results/" + Uri.encode(storagePath, "/")
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 30000
+            doOutput = true
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer " + appAccessToken)
+            setRequestProperty("Content-Type", "application/json")
+        }
+        connection.outputStream.use { it.write("""{"expiresIn":86400}""".toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        check(code in 200..299) { "Pembuatan tautan hasil Supabase gagal ($code): " + response.take(240) }
+        val signed = JSONObject(response).optString("signedURL")
+            .ifBlank { JSONObject(response).optString("signedUrl") }
+        check(signed.isNotBlank()) { "Supabase tidak mengembalikan signed URL." }
+        return if (signed.startsWith("http")) signed else BuildConfig.SUPABASE_URL.trimEnd('/') + signed
+    }
+
+    private fun finishGenerationSuccess() {
+        if (historyFinalized || isFinishing || isDestroyed) return
+        historyFinalized = true
+        completionMonitorRunning = false
+        failureMonitorRunning = false
+        val savedAt = java.time.Instant.now()
+        val expiresAt = savedAt.plusSeconds(86400)
+        val metadata = JSONObject()
+            .put("task_id", taskId)
+            .put("provider", "google_flow")
+            .put("model", taskModel)
+            .put("ratio", taskRatio)
+            .put("output_count", taskOutputCount)
+            .put("duration", taskDuration)
+            .put("account_slot", accountSlot)
+            .put("reference_count", taskReferenceUris.size)
+            .put("reference_names", JSONArray(taskReferenceNames))
+            .put("storage_paths", JSONArray(uploadedResultPaths.toList()))
+            .put("results_saved_at", savedAt.toString())
+            .put("expires_at", expiresAt.toString())
+        val body = JSONObject()
+            .put("status", "success")
+            .put("result_urls", JSONArray(uploadedResultUrls.toList()))
+            .put("metadata", metadata)
+        Thread({
+            try {
+                patchGenerationHistory(body)
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus(
+                            "GENERATE BERHASIL",
+                            uploadedResultUrls.size.toString() + " hasil sudah tersimpan di Supabase. File akan dihapus setelah 24 jam.",
+                            false
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus("Hasil tersimpan, pembaruan riwayat gagal", error.message ?: "Status riwayat Supabase gagal diperbarui.", false)
+                    }
+                }
+            }
+        }, "FlowGen-History-Success").start()
+    }
+
+    private fun updateGenerationHistoryFailure(message: String) {
+        if (historyRowId.isBlank() || historyFinalized) return
+        historyFinalized = true
+        val metadata = JSONObject()
+            .put("task_id", taskId)
+            .put("provider", "google_flow")
+            .put("model", taskModel)
+            .put("ratio", taskRatio)
+            .put("output_count", taskOutputCount)
+            .put("duration", taskDuration)
+            .put("account_slot", accountSlot)
+            .put("error", message.take(500))
+            .put("storage_paths", JSONArray(uploadedResultPaths.toList()))
+        Thread({
+            runCatching {
+                patchGenerationHistory(
+                    JSONObject()
+                        .put("status", "failed")
+                        .put("result_urls", JSONArray(uploadedResultUrls.toList()))
+                        .put("metadata", metadata)
+                )
+            }
+        }, "FlowGen-History-Failure").start()
+    }
+
+    private fun patchGenerationHistory(body: JSONObject) {
+        check(historyRowId.isNotBlank() && appAccessToken.isNotBlank()) { "ID riwayat atau sesi Supabase tidak tersedia." }
+        val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') +
+            "/rest/v1/generation_history?id=eq." + Uri.encode(historyRowId)
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PATCH"
+            connectTimeout = 20000
+            readTimeout = 30000
+            doOutput = true
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer " + appAccessToken)
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Prefer", "return=minimal")
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        check(code in 200..299) { "Pembaruan riwayat Supabase gagal ($code): " + response.take(240) }
     }
 
     /** Persist Generate submission state across page reloads and app backgrounding. */
