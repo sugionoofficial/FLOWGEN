@@ -1606,7 +1606,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     view.webViewClient = WebViewClient()
                     view.destroy()
                 }
-                webView = WebView(this@GoogleFlowBrowserActivity)
+                webView = WebView(this@GoogleFlowBrowserActivity).apply {
+                    alpha = 0f
+                    isClickable = false
+                    isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
                 parent.addView(webView, childIndex, layoutParams)
                 configureWebView()
                 webView.loadUrl(restoreUrl)
@@ -1630,6 +1635,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }.getOrDefault("")
                 if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
                     googleSignInStarted = true
+                    webView.alpha = 1f
+                    webView.isClickable = true
+                    webView.isFocusable = true
+                    setTaskStatus("Akun Google memerlukan autentikasi", "Selesaikan login Google pada layar ini untuk melanjutkan tugas otomatis.", false)
                 }
             }
 
@@ -1641,9 +1650,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }.getOrDefault("")
                 val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
 
-                if (returnedToFlow && !googleSignInStarted && taskPrompt.isNotBlank()) {
+                if (returnedToFlow && taskPrompt.isNotBlank()) {
+                    webView.alpha = 0f
+                    webView.isClickable = false
+                    webView.isFocusable = false
                     monitorGenerationFailure()
-                    if (generationSubmitted) monitorGenerationCompletion() else startTaskAutomation()
+                    if (historyFinalized) {
+                        setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
+                    } else if (generationSubmitted) {
+                        monitorGenerationCompletion()
+                    } else if (!googleSignInStarted) {
+                        startTaskAutomation()
+                    }
                 }
 
                 // Keep this task alive after a real Google sign-in redirect so the
