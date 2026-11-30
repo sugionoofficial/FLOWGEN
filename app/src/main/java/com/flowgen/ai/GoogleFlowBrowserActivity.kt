@@ -386,17 +386,69 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const r = el.getBoundingClientRect(), st = getComputedStyle(el);
                   return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
                 };
-                // First-time accounts can show a multi-step welcome dialog inside a new project.
-                const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
+                // New-account Flow wizard: the Continue button becomes enabled only
+                // after its legal/information text has been scrolled to the bottom.
+                const continueButton = buttons.find(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'lanjutkan');
+                const previousButton = buttons.find(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'sebelumnya');
+                if (continueButton && previousButton) {
+                  window.__flowgenOnboardingScrollPasses = window.__flowgenOnboardingScrollPasses || 0;
+                  const isScrollable = el => {
+                    if (!el || !visible(el)) return false;
+                    const style = getComputedStyle(el);
+                    return el.scrollHeight > el.clientHeight + 24
+                      && /(auto|scroll)/.test(style.overflowY || '');
+                  };
+                  // Locate the smallest visible dialog ancestor containing both wizard buttons.
+                  let dialog = continueButton.parentElement;
+                  let scrollAreas = [];
+                  for (let depth = 0; depth < 12 && dialog; depth++, dialog = dialog.parentElement) {
+                    if (!dialog.contains(previousButton)) continue;
+                    const candidates = [dialog, ...Array.from(dialog.querySelectorAll('*'))]
+                      .filter(isScrollable)
+                      .filter(el => el !== document.documentElement && el !== document.body);
+                    if (candidates.length) {
+                      scrollAreas = candidates.sort((a, b) =>
+                        (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+                      break;
+                    }
+                  }
+                  if (!scrollAreas.length) return 'ONBOARDING_SCROLL_WAIT';
+                  let moved = false;
+                  for (const area of scrollAreas) {
+                    const maxTop = Math.max(0, area.scrollHeight - area.clientHeight);
+                    if (area.scrollTop < maxTop - 3) {
+                      const nextTop = Math.min(maxTop, area.scrollTop + Math.max(120, Math.floor(area.clientHeight * 0.82)));
+                      area.scrollTop = nextTop;
+                      area.dispatchEvent(new Event('scroll', {bubbles:true}));
+                      moved = true;
+                      break;
+                    }
+                  }
+                  if (moved) {
+                    window.__flowgenOnboardingScrollPasses += 1;
+                    return 'ONBOARDING_SCROLL';
+                  }
+                  const continueEnabled = !continueButton.disabled
+                    && continueButton.getAttribute('aria-disabled') !== 'true'
+                    && !continueButton.classList.contains('mat-mdc-button-disabled');
+                  if (continueEnabled) {
+                    window.__flowgenOnboardingClicks = window.__flowgenOnboardingClicks || 0;
+                    if (window.__flowgenOnboardingClicks < 12) {
+                      window.__flowgenOnboardingClicks += 1;
+                      continueButton.click();
+                      return 'ONBOARDING_NEXT';
+                    }
+                  }
+                  return 'ONBOARDING_SCROLL_WAIT';
+                }
+
+                // Legacy welcome card variant used by some Flow accounts.
                 const hasLogout = buttons.some(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'logout');
                 const nextButton = buttons.find(el => {
                   const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
                   return label === 'berikutnya' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
                 });
                 const visibleCheckboxes = Array.from(document.querySelectorAll('input[type="checkbox"],[role="checkbox"]')).filter(visible);
-                // A visible Logout + onboarding checkbox identifies the first-time card.
-                // If its Next control is present, advance it; if not, wait instead of
-                // accidentally treating the covered editor as ready for prompt insertion.
                 const onboardingCardDetected = hasLogout && (visibleCheckboxes.length >= 1 || !!nextButton);
                 if (onboardingCardDetected) {
                   window.__flowgenOnboardingClicks = window.__flowgenOnboardingClicks || 0;
@@ -483,8 +535,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
+                "ONBOARDING_SCROLL" -> {
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 350L)
+                    else Toast.makeText(this, "Teks onboarding belum mencapai bagian akhir. Lanjutkan gulir secara manual.", Toast.LENGTH_LONG).show()
+                }
+                "ONBOARDING_SCROLL_WAIT" -> {
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Kartu onboarding masih menunggu tombol Lanjutkan aktif. Periksa kartu secara manual.", Toast.LENGTH_LONG).show()
+                }
                 "ONBOARDING_NEXT" -> {
-                    if (attempt < 12) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 900L)
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 900L)
                     else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
