@@ -1256,6 +1256,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val index = downloadedResultCount.get() + 1
                 val storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
                 uploadedResultPaths.add(storagePath)
+                persistTaskState()
                 val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultUrls.add(signedUrl)
                 downloadedResultCount.incrementAndGet()
