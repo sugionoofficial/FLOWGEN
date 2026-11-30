@@ -393,10 +393,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
                   return label === 'berikutnya' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
                 });
-                const visibleCheckboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(visible);
-                // Only advance when the exact onboarding signature is present: Logout + Berikutnya + onboarding checkboxes.
-                if (hasLogout && nextButton && visibleCheckboxes.length >= 1) {
-                  if (attempt < 12) {
+                const visibleCheckboxes = Array.from(document.querySelectorAll('input[type="checkbox"],[role="checkbox"]')).filter(visible);
+                // A visible Logout + onboarding checkbox identifies the first-time card.
+                // If its Next control is present, advance it; if not, wait instead of
+                // accidentally treating the covered editor as ready for prompt insertion.
+                const onboardingCardDetected = hasLogout && (visibleCheckboxes.length >= 1 || !!nextButton);
+                if (onboardingCardDetected) {
+                  window.__flowgenOnboardingClicks = window.__flowgenOnboardingClicks || 0;
+                  if (nextButton && window.__flowgenOnboardingClicks < 12) {
+                    window.__flowgenOnboardingClicks += 1;
                     nextButton.click();
                     return 'ONBOARDING_NEXT';
                   }
