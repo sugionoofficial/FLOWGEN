@@ -116,7 +116,6 @@ fun GoogleFlowGenerateScreen(
     var prompt by remember { mutableStateOf("") }
     val references = remember { mutableStateListOf<Uri>() }
     val referenceNames = remember { mutableStateListOf<String>() }
-    var showLaunchConfirmation by remember { mutableStateOf(false) }
 
     val referencePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -337,7 +336,23 @@ fun GoogleFlowGenerateScreen(
             }
 
             Button(
-                onClick = { showLaunchConfirmation = true },
+                onClick = {
+                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
+                    val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
+                    val taskJson = JSONObject()
+                        .put("taskId", java.util.UUID.randomUUID().toString())
+                        .put("type", type.name)
+                        .put("model", selectedModel)
+                        .put("ratio", selectedRatio)
+                        .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
+                        .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
+                        .put("prompt", prompt.trim())
+                        .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
+                        .put("accountSlot", selectedAccount?.slot ?: -1)
+                        .put("references", JSONArray(references.map { it.toString() }))
+                        .toString()
+                    onStartGoogleFlowGeneration(accountRef, taskJson)
+                },
                 enabled = selectedAccounts.isNotEmpty() && prompt.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(43.dp),
                 contentPadding = PaddingValues(8.dp),
@@ -346,7 +361,7 @@ fun GoogleFlowGenerateScreen(
             ) {
                 Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("SIAPKAN GENERATE DI GOOGLE FLOW", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
             Text(
                 "Konfigurasi dipilih di FLOWGEN. Integrasi upload dan pengisian kontrol Google Flow otomatis memerlukan pemetaan elemen halaman Flow yang aktual.",
@@ -355,50 +370,7 @@ fun GoogleFlowGenerateScreen(
         }
     }
 
-    if (showLaunchConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showLaunchConfirmation = false },
-            containerColor = GeneratePanel,
-            title = { Text("Konfirmasi Generate", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Jenis: ${if (type == FlowGenerateType.IMAGE) "Generate Image" else "Generate Video"}", color = Color.White, fontSize = 10.sp)
-                    Text("Model: $selectedModel", color = Color.White, fontSize = 10.sp)
-                    Text("Rasio: $selectedRatio", color = Color.White, fontSize = 10.sp)
-                    Text("Output: ${if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}", color = Color.White, fontSize = 10.sp)
-                    if (type == FlowGenerateType.VIDEO) Text(durationInfo, color = Color.White, fontSize = 10.sp)
-                    Text("Referensi: ${references.size} file", color = Color.White, fontSize = 10.sp)
-                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
-                    Text("Akun: ${selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } } ?: "—"}", color = Color.White, fontSize = 10.sp)
-                    Text("Prompt: ${prompt.length} karakter", color = Color.White, fontSize = 10.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLaunchConfirmation = false
-                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
-                    val accountEmail = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
-                    val taskJson = JSONObject()
-                        .put("taskId", java.util.UUID.randomUUID().toString())
-                        .put("type", type.name)
-                        .put("model", selectedModel)
-                        .put("ratio", selectedRatio)
-                        .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
-                        .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
-                        .put("prompt", prompt)
-                        .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
-                        .put("accountSlot", selectedAccount?.slot ?: -1)
-                        .put("references", JSONArray(references.map { it.toString() }))
-                        .toString()
-                    onStartGoogleFlowGeneration(accountEmail, taskJson)
-                }) { Text("LANJUT", color = GenerateAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLaunchConfirmation = false }) { Text("KEMBALI", color = GenerateMuted, fontSize = 11.sp) }
-            }
-        )
-    }
-}
+
 
 @Composable
 private fun ModelDropdown(
