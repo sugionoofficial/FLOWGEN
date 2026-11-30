@@ -1087,9 +1087,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             } catch (error: Exception) {
                 resultDownloadFailures.incrementAndGet()
+                downloadedFlowUrls.remove(downloadUrl)
                 handler.post {
                     if (!isFinishing && !isDestroyed) {
-                        setTaskStatus("Gagal mengunduh atau menyimpan hasil", error.message ?: "Terjadi kesalahan saat menyimpan hasil.", false)
+                        webView.evaluateJavascript(
+                            "document.querySelectorAll('[data-flowgen-auto-download=\\"1\\"]').forEach(e=>e.removeAttribute('data-flowgen-auto-download'));",
+                            null
+                        )
+                        setTaskStatus("Unduhan gagal, sistem mencoba kembali", error.message ?: "Terjadi kesalahan saat menyimpan hasil.", true)
                     }
                 }
             } finally {
@@ -1097,8 +1102,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val remaining = activeResultDownloads.decrementAndGet()
                 if (downloadedResultCount.get() >= taskOutputCount && remaining == 0) {
                     finishGenerationSuccess()
-                } else if (resultDownloadFailures.get() > 0 && remaining == 0 && downloadedResultCount.get() == 0) {
-                    updateGenerationHistoryFailure("Unduhan atau penyimpanan hasil ke Supabase gagal.")
                 }
             }
         }, "FlowGen-Result-Download").start()
