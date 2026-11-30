@@ -922,6 +922,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             return
         }
         val namesJson = JSONArray(taskReferenceNames).toString()
+        val promptJson = JSONObject.quote(taskPrompt)
         val script = """
             (function() {
               const expected = $namesJson;
@@ -953,7 +954,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="option"],mat-option'))
                 .filter(visible);
               if (!editor) return 'PROMPT_EDITOR_WAIT';
-              const expectedPrompt = ${JSON.stringify(taskPrompt)};
+              const expectedPrompt = $promptJson;
               const promptReady = norm(editor.innerText || editor.textContent || '') === norm(expectedPrompt);
               const composer = editor.closest('.base-prompt-box')
                 || editor.closest('flow-base-prompt-box')
