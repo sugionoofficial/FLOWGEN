@@ -475,6 +475,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return false;
                 });
                 if (onboardingVisible) return 'ONBOARDING_WAIT';
+
+                // Force the observed Flow Agent switch OFF before inserting the prompt.
+                // The control is a button with aria-label="Agen Flow" and aria-pressed state.
+                // Never touch Generate; only click when the switch is explicitly ON.
+                const agentSwitch = buttons.find(el =>
+                  normalize(el.getAttribute('aria-label')) === 'agen flow'
+                );
+                if (agentSwitch) {
+                  const agentIsOn = agentSwitch.getAttribute('aria-pressed') === 'true'
+                    || agentSwitch.classList.contains('checked');
+                  const agentIsOff = agentSwitch.getAttribute('aria-pressed') === 'false'
+                    || (!agentSwitch.classList.contains('checked')
+                      && agentSwitch.getAttribute('aria-pressed') !== 'true');
+                  if (agentIsOn) {
+                    agentSwitch.click();
+                    return 'AGENT_DISABLED_CLICKED';
+                  }
+                  if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
+                }
+
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                   || document.querySelector('[role="textbox"][contenteditable="true"]');
@@ -552,6 +572,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
+                "AGENT_DISABLED_CLICKED" -> {
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Agent Flow belum berhasil dinonaktifkan. Periksa tombol Agen Flow secara manual.", Toast.LENGTH_LONG).show()
+                }
+                "AGENT_TOGGLE_WAIT" -> {
+                    if (attempt < 20) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    else Toast.makeText(this, "Status Agent Flow belum dapat dipastikan. Prompt belum dimasukkan; periksa Setelan agen.", Toast.LENGTH_LONG).show()
+                }
                 "BUTTON_WAIT" -> {
                     if (attempt == 12 && !promptReloadAttempted) {
                         promptReloadAttempted = true
