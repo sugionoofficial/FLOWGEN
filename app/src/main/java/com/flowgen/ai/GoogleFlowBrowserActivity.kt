@@ -15,6 +15,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.URLUtil
+import android.webkit.JavascriptInterface
+import android.util.Base64
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.graphics.drawable.ColorDrawable
@@ -32,9 +34,11 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One Android process and one WebView data directory per account slot. */
@@ -80,6 +84,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val downloadedFlowUrls = Collections.synchronizedSet(mutableSetOf<String>())
     private val uploadedResultPaths = Collections.synchronizedList(mutableListOf<String>())
     private val uploadedResultUrls = Collections.synchronizedList(mutableListOf<String>())
+    private val blobTransferToken = UUID.randomUUID().toString()
+    private val blobTransferLock = Any()
+    private var blobTransferFile: File? = null
+    private var blobTransferStream: FileOutputStream? = null
+    private var blobTransferName = ""
+    private var blobTransferMime = ""
     private var taskStatusView: TextView? = null
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
@@ -1530,6 +1540,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = WebSettings.getDefaultUserAgent(this@GoogleFlowBrowserActivity)
         }
+        webView.addJavascriptInterface(FlowGenJavascriptBridge(), "FlowGenBridge")
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
