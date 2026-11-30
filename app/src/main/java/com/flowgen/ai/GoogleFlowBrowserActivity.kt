@@ -202,15 +202,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             visibility = View.GONE
             isIndeterminate = true
         }
+        // Keep the actual Google Flow page visible and interactive for the
+        // entire Generate task, starting from the initial page load.
         webView = WebView(this).apply {
-            alpha = if (automationMode) 0f else 1f
-            isClickable = !automationMode
-            isFocusable = !automationMode
-            importantForAccessibility = if (automationMode) {
-                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            } else {
-                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            }
+            alpha = 1f
+            isClickable = true
+            isFocusable = true
+            isFocusableInTouchMode = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
         root.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -2001,11 +2000,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     view.webViewClient = WebViewClient()
                     view.destroy()
                 }
+                // Renderer recovery must preserve the visible inspection mode.
                 webView = WebView(this@GoogleFlowBrowserActivity).apply {
-                    alpha = 0f
-                    isClickable = false
-                    isFocusable = false
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    alpha = 1f
+                    isClickable = true
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 }
                 parent.addView(webView, childIndex, layoutParams)
                 configureWebView()
@@ -2046,9 +2047,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
 
                 if (returnedToFlow && taskPrompt.isNotBlank()) {
-                    webView.alpha = 0f
-                    webView.isClickable = false
-                    webView.isFocusable = false
+                    // Do not hide Google Flow after navigation; keep the whole
+                    // automation sequence observable from start to completion.
+                    revealGoogleFlowPage()
                     monitorGenerationFailure()
                     if (historyFinalized) {
                         setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
