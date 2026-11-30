@@ -1217,8 +1217,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Blok prompt belum terverifikasi", "FLOWGEN tidak dapat memastikan teks prompt tetap terisi setelah memilih foto.", false)
                 }
-                "PROMPT_ADD_MENU_OPENED" -> {
-                    setTaskStatus("Membuka menu referensi prompt", "Membuka pilihan tambah bahan dari tombol + di dalam blok prompt…")
+                "PROMPT_ADD_MENU_OPENED", "PROMPT_ADD_MENU_ACTIVATION_SENT" -> {
+                    setTaskStatus(
+                        "Membuka menu referensi prompt",
+                        "Mengaktifkan tombol + di dalam blok prompt dan memverifikasi menu Upload…"
+                    )
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
                     else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                 }
