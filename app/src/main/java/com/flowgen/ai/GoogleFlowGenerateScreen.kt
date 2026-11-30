@@ -350,6 +350,7 @@ fun GoogleFlowGenerateScreen(
                         .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
                         .put("accountSlot", selectedAccount?.slot ?: -1)
                         .put("references", JSONArray(references.map { it.toString() }))
+                        .put("referenceNames", JSONArray(referenceNames))
                         .toString()
                     onStartGoogleFlowGeneration(accountRef, taskJson)
                 },
@@ -363,10 +364,6 @@ fun GoogleFlowGenerateScreen(
                 Spacer(Modifier.size(6.dp))
                 Text("GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
-            Text(
-                "Konfigurasi dipilih di FLOWGEN. Integrasi upload dan pengisian kontrol Google Flow otomatis memerlukan pemetaan elemen halaman Flow yang aktual.",
-                color = GenerateMuted, fontSize = 9.sp, lineHeight = 12.sp
-            )
         }
     }
 }
