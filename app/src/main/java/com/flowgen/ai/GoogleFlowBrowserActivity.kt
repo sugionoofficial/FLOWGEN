@@ -928,7 +928,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
               const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container'))
                 .find(dialog => norm(dialog.innerText || dialog.textContent).includes('hak untuk menggunakan gambar ini'));
-              if (uploadConsent) return 'UPLOAD_CONSENT_REQUIRED';
+              if (uploadConsent) {
+                const approve = Array.from(uploadConsent.querySelectorAll('button,[role="button"]'))
+                  .find(button => norm(button.innerText || button.textContent || button.getAttribute('aria-label')) === 'setujui'
+                    && !button.disabled && button.getAttribute('aria-disabled') !== 'true');
+                if (approve) {
+                  approve.click();
+                  return 'UPLOAD_CONSENT_CLICKED';
+                }
+                return 'UPLOAD_CONSENT_WAIT';
+              }
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
@@ -943,31 +952,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || document.querySelector('[contenteditable="true"]');
               const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="option"],mat-option'))
                 .filter(visible);
+              if (!editor) return 'PROMPT_EDITOR_WAIT';
+              const expectedPrompt = ${JSON.stringify(taskPrompt)};
+              const promptReady = norm(editor.innerText || editor.textContent || '') === norm(expectedPrompt);
+              const composer = editor.closest('.base-prompt-box')
+                || editor.closest('flow-base-prompt-box')
+                || editor.parentElement;
+              if (!composer) return 'PROMPT_COMPOSER_NOT_FOUND';
 
-              // A filename counts as attached only when its control is in the prompt
-              // composer subtree, not merely in the project asset library.
-              const isInsideComposer = candidate => {
-                if (!editor || !candidate) return false;
-                let node = editor;
-                for (let depth=0; node && depth<8; depth++, node=node.parentElement) {
-                  if (node.contains(candidate)) return true;
-                }
-                return false;
-              };
-              const attached = expected.every(name => controls.some(control =>
+              // The filename may not be exposed inside the editor after Flow inserts
+              // a thumbnail. Verify the prompt composer itself, not only filename chips.
+              const isInsideComposer = candidate => !!candidate && composer.contains(candidate);
+              const attachedByName = expected.every(name => controls.some(control =>
                 isInsideComposer(control) && labelOf(control).includes(norm(name))
               ));
-              if (attached) return 'REFERENCES_VERIFIED';
+              const mediaNodes = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
+                .filter(node => visible(node));
+              const clickKey = expected.map(norm).join('::');
+              window.__flowgenAssetClickDone = window.__flowgenAssetClickDone || {};
+              const clickAlreadyDone = !!window.__flowgenAssetClickDone[clickKey];
+              const composerChanged = clickAlreadyDone
+                && composer.innerHTML !== (window.__flowgenComposerBeforeAssetClick || '');
+              if (promptReady && (attachedByName || mediaNodes.length > 0 || composerChanged)) {
+                return 'REFERENCES_VERIFIED';
+              }
+              if (clickAlreadyDone) return 'ASSET_SELECTION_WAITING';
 
-              // Google Flow first uploads media to project assets. Select each matching
-              // asset so it is actually attached to the prompt before verification.
+              // Google Flow first uploads media to project assets. Clicking the
+              // matching uploaded photo automatically inserts it into the prompt.
+              // Record the composer state first so the next poll can verify that
+              // Flow changed the prompt block while preserving the prompt text.
               const assetOptions = controls.filter(control =>
                 expected.some(name => labelOf(control).includes(norm(name)))
                 && !isInsideComposer(control)
               );
               if (assetOptions.length) {
-                const option = assetOptions[0];
-                option.click();
+                window.__flowgenComposerBeforeAssetClick = composer.innerHTML;
+                window.__flowgenAssetClickDone[clickKey] = true;
+                assetOptions[0].click();
                 return 'ASSET_SELECTED';
               }
 
@@ -1023,9 +1045,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "ASSET_SELECTED" -> {
+                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus("Referensi belum terpasang", "Aset ditemukan, tetapi belum terdeteksi pada kotak prompt. Generate tidak dijalankan.", false)
+                    else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
+                }
+                "ASSET_SELECTION_WAITING" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Foto belum masuk ke prompt", "Foto sudah diklik, tetapi blok prompt belum menunjukkan perubahan yang terverifikasi. Teks prompt dipertahankan; Generate dihentikan.", false)
+                }
+                "UPLOAD_CONSENT_WAIT" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Kartu persetujuan belum siap", "Tombol Setujui belum terdeteksi pada kartu persetujuan upload. Generate dihentikan.", false)
+                }
+                "PROMPT_EDITOR_WAIT", "PROMPT_COMPOSER_NOT_FOUND" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Blok prompt belum terverifikasi", "FLOWGEN tidak dapat memastikan teks prompt tetap terisi setelah memilih foto.", false)
                 }
                 "PROMPT_ADD_MENU_OPENED" -> {
                     setTaskStatus("Membuka menu referensi prompt", "Membuka pilihan tambah bahan dari tombol + di dalam blok prompt…")
