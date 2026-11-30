@@ -562,11 +562,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
                 "INSERTED" -> {
-                    if (retryCount > 0) {
-                        Toast.makeText(this, "Prompt dipulihkan di project yang sama. Periksa pengaturan, lalu tekan Generate untuk percobaan ${retryCount + 1}/3.", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(this, "Project baru dibuat dan prompt berhasil dimasukkan.", Toast.LENGTH_LONG).show()
-                    }
+                    setTaskStatus("Prompt berhasil dimasukkan", "Menyiapkan file referensi dan parameter generate…")
+                    continueTaskAfterPrompt()
                 }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
                 "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
@@ -619,6 +616,265 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+
+    private fun continueTaskAfterPrompt() {
+        if (taskReferenceUris.isNotEmpty()) {
+            uploadFlowReferences(0)
+        } else {
+            configureFlowSettings(0)
+        }
+    }
+
+    private fun uploadFlowReferences(attempt: Int) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        if (taskReferenceUris.isEmpty()) {
+            configureFlowSettings(0)
+            return
+        }
+        if (taskReferenceNames.size != taskReferenceUris.size) {
+            setTaskStatus("Referensi tidak dapat diverifikasi", "Nama file referensi tidak lengkap. Generate dihentikan agar file yang salah tidak digunakan.", false)
+            return
+        }
+        val namesJson = JSONArray(taskReferenceNames).toString()
+        val script = """
+            (function() {
+              const expected = $namesJson;
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const visible = e => {
+                const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+              };
+              const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
+              const labels = buttons.map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||'')));
+              const attached = expected.every(name => labels.some(label => label.includes(norm(name))));
+              if (attached) return 'REFERENCES_VERIFIED';
+
+              const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+              const fileInput = fileInputs.find(e => !e.disabled && /image|video/i.test(e.accept||'')) || fileInputs.find(e => !e.disabled);
+              if (fileInput && fileInput.files && fileInput.files.length === expected.length) {
+                const names = Array.from(fileInput.files).map(f => norm(f.name));
+                if (expected.every(name => names.some(fileName => fileName.includes(norm(name)) || norm(name).includes(fileName)))) {
+                  return 'REFERENCE_UPLOAD_WAIT';
+                }
+              }
+
+              const uploadChoice = buttons.find(e => {
+                const label = norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||''));
+                return /upload|unggah|from device|dari perangkat|pilih file/.test(label);
+              });
+              if (uploadChoice) {
+                uploadChoice.click();
+                return 'UPLOAD_OPTION_CLICKED';
+              }
+
+              if (fileInput && !window.__flowgenReferencePickerOpened) {
+                window.__flowgenReferencePickerOpened = true;
+                fileInput.click();
+                return 'FILE_PICKER_OPENED';
+              }
+
+              const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
+                || buttons.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
+              if (addButton && !window.__flowgenMaterialMenuOpened) {
+                window.__flowgenMaterialMenuOpened = true;
+                addButton.click();
+                return 'MATERIAL_MENU_OPENED';
+              }
+              return 'REFERENCE_UPLOAD_WAIT';
+            })();
+        """.trimIndent()
+        setTaskStatus("Mengunggah referensi", "Mengirim " + taskReferenceUris.size + " file dan menunggu chip referensi terdeteksi di editor…")
+        webView.evaluateJavascript(script) { raw ->
+            when (raw?.trim('"')) {
+                "REFERENCES_VERIFIED" -> {
+                    setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada prompt Google Flow.")
+                    configureFlowSettings(0)
+                }
+                "MATERIAL_MENU_OPENED", "UPLOAD_OPTION_CLICKED", "FILE_PICKER_OPENED", "REFERENCE_UPLOAD_WAIT" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Upload referensi belum terverifikasi", "Google Flow belum menampilkan semua file sebagai referensi. Generate tidak dijalankan.", false)
+                }
+                else -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Upload referensi gagal", "Kontrol upload Google Flow tidak ditemukan atau file tidak dapat dipasang. Generate dihentikan.", false)
+                }
+            }
+        }
+    }
+
+    private fun configureFlowSettings(attempt: Int) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
+        val modelJson = JSONObject.quote(taskModel)
+        val ratioJson = JSONObject.quote(taskRatio)
+        val outputJson = taskOutputCount.coerceIn(1, 4).toString()
+        val script = """
+            (function() {
+              const wantedType = $typeJson;
+              const wantedModel = $modelJson;
+              const wantedRatio = $ratioJson;
+              const wantedOutput = 'x' + $outputJson;
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const visible = e => {
+                const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+              };
+              const radios = Array.from(document.querySelectorAll('button[role="radio"],[role="radio"]')).filter(visible);
+              const selected = e => e.getAttribute('aria-checked')==='true'
+                || e.getAttribute('aria-pressed')==='true'
+                || e.classList.contains('checked')
+                || e.classList.contains('mdc-radio--selected');
+              const radioLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||''));
+              const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
+              if (!radios.length) {
+                if (settings && !window.__flowgenSettingsOpened) {
+                  window.__flowgenSettingsOpened = true;
+                  settings.click();
+                  return 'SETTINGS_OPENED';
+                }
+                return 'SETTINGS_CONTROL_WAIT';
+              }
+
+              const typeRadio = radios.find(e => {
+                const label = radioLabel(e);
+                return wantedType==='video' ? label.includes('video') : label.includes('gambar');
+              });
+              if (!typeRadio) return 'TYPE_CONTROL_WAIT';
+              if (!selected(typeRadio)) {
+                typeRadio.click();
+                return 'TYPE_SET';
+              }
+
+              const ratioRadio = radios.find(e => radioLabel(e) === norm(wantedRatio));
+              if (!ratioRadio) return 'RATIO_CONTROL_WAIT';
+              if (!selected(ratioRadio)) {
+                ratioRadio.click();
+                return 'RATIO_SET';
+              }
+
+              const modelInSummary = settings && norm(settings.innerText||settings.textContent).includes(norm(wantedModel));
+              if (!modelInSummary) {
+                const menuItems = Array.from(document.querySelectorAll('[role="menuitem"],button,mat-option')).filter(visible);
+                const modelOption = menuItems.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
+                if (modelOption) {
+                  modelOption.click();
+                  return 'MODEL_SET';
+                }
+                const modelTrigger = document.querySelector('button[aria-label="Pilih rangkaian model"]');
+                if (modelTrigger && !window.__flowgenModelMenuOpened) {
+                  window.__flowgenModelMenuOpened = true;
+                  modelTrigger.click();
+                  return 'MODEL_MENU_OPENED';
+                }
+                return 'MODEL_CONTROL_WAIT';
+              }
+
+              const outputRadio = radios.find(e => radioLabel(e) === wantedOutput);
+              if (!outputRadio) return 'OUTPUT_CONTROL_WAIT';
+              if (!selected(outputRadio)) {
+                outputRadio.click();
+                return 'OUTPUT_SET';
+              }
+
+              const summary = norm(settings && (settings.innerText||settings.textContent));
+              const ratioToken = 'crop_' + wantedRatio.replace(/:/g, '_');
+              if (!summary.includes(norm(wantedModel))
+                || !summary.includes(ratioToken)
+                || !summary.includes(wantedOutput)) return 'SETTINGS_VERIFY_WAIT';
+              return 'SETTINGS_VERIFIED';
+            })();
+        """.trimIndent()
+        setTaskStatus("Mengatur parameter Google Flow", "Menerapkan jenis, model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
+        webView.evaluateJavascript(script) { raw ->
+            when (raw?.trim('"')) {
+                "SETTINGS_VERIFIED" -> {
+                    setTaskStatus("Parameter berhasil diverifikasi", "Jenis, model, rasio, dan jumlah output sesuai pilihan pengguna.")
+                    clickFlowGenerate(0)
+                }
+                "SETTINGS_OPENED", "TYPE_SET", "RATIO_SET", "MODEL_MENU_OPENED", "MODEL_SET", "OUTPUT_SET",
+                "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
+                "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT" -> {
+                    if (attempt < 60) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    else setTaskStatus("Parameter Google Flow belum terverifikasi", "Sistem tidak menekan Generate karena pengaturan belum cocok dengan pilihan pengguna.", false)
+                }
+                else -> {
+                    if (attempt < 60) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    else setTaskStatus("Pengaturan Google Flow gagal", "Kontrol jenis, model, rasio, atau output tidak ditemukan. Generate dihentikan.", false)
+                }
+            }
+        }
+    }
+
+    private fun clickFlowGenerate(attempt: Int) {
+        if (isFinishing || isDestroyed || generationSubmitted || !::webView.isInitialized) return
+        val promptJson = JSONObject.quote(taskPrompt)
+        val modelJson = JSONObject.quote(taskModel)
+        val ratioJson = JSONObject.quote(taskRatio)
+        val namesJson = JSONArray(taskReferenceNames).toString()
+        val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
+        val outputJson = taskOutputCount.coerceIn(1, 4).toString()
+        val script = """
+            (function() {
+              const expectedPrompt = $promptJson;
+              const expectedModel = $modelJson;
+              const expectedRatio = $ratioJson;
+              const expectedNames = $namesJson;
+              const expectedType = $typeJson;
+              const expectedOutput = 'x' + $outputJson;
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const visible = e => {
+                const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+              };
+              if (window.__flowgenAutoGenerateClicked) return 'ALREADY_CLICKED';
+              const prompt = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
+                || document.querySelector('[role="textbox"][contenteditable="true"]');
+              if (!prompt || norm(prompt.innerText||prompt.textContent) !== norm(expectedPrompt)) return 'PROMPT_VERIFY_WAIT';
+              const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
+              const labels = buttons.map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||'')));
+              if (!expectedNames.every(name => labels.some(label => label.includes(norm(name))))) return 'REFERENCES_VERIFY_WAIT';
+              const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
+              const summary = norm(settings && (settings.innerText||settings.textContent));
+              const ratioToken = 'crop_' + expectedRatio.replace(/:/g, '_');
+              if (!summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
+              const typeRadio = Array.from(document.querySelectorAll('button[role="radio"],[role="radio"]')).find(e => {
+                const label=norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||''));
+                return expectedType==='video' ? label.includes('video') : label.includes('gambar');
+              });
+              if (typeRadio && !(typeRadio.getAttribute('aria-checked')==='true'||typeRadio.getAttribute('aria-pressed')==='true'||typeRadio.classList.contains('checked')||typeRadio.classList.contains('mdc-radio--selected'))) return 'TYPE_VERIFY_WAIT';
+              const agent = buttons.find(e => norm(e.getAttribute('aria-label'))==='agen flow');
+              if (agent && !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
+              const generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]');
+              if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
+              window.__flowgenAutoGenerateClicked = true;
+              generate.click();
+              return 'GENERATE_CLICKED';
+            })();
+        """.trimIndent()
+        setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
+        webView.evaluateJavascript(script) { raw ->
+            when (raw?.trim('"')) {
+                "GENERATE_CLICKED" -> {
+                    generationSubmitted = true
+                    setTaskStatus("Google Flow sedang membuat hasil", "Generasi dimulai otomatis. FLOWGEN sedang memantau status dan menunggu hasil siap diunduh.")
+                }
+                "ALREADY_CLICKED" -> {
+                    generationSubmitted = true
+                    setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda.")
+                }
+                "PROMPT_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
+                "AGENT_VERIFY_WAIT", "GENERATE_BUTTON_WAIT" -> {
+                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
+                    else setTaskStatus("Validasi Generate gagal", "Prompt, referensi, mode Toggle, atau parameter belum sesuai. Generate tidak dikirim.", false)
+                }
+                else -> {
+                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
+                    else setTaskStatus("Tombol Generate belum siap", "Google Flow belum mengaktifkan tombol Mulai pembuatan.")
+                }
+            }
+        }
+    }
 
     /** Persist Generate submission state across page reloads and app backgrounding. */
     private fun monitorGenerationFailure() {
