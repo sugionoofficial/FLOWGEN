@@ -6,6 +6,7 @@ const allowedCallerKey = publishableKeys.default ?? Deno.env.get("SUPABASE_ANON_
 
 const adminHeaders: Record<string, string> = {
   apikey: adminKey,
+  Authorization: "Bearer " + adminKey,
   "Content-Type": "application/json",
 };
 
