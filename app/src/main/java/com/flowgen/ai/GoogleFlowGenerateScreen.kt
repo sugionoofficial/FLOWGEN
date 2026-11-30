@@ -3,6 +3,7 @@ package com.flowgen.ai
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -124,7 +125,7 @@ fun GoogleFlowGenerateScreen(
             if (!references.contains(uri)) {
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 references.add(uri)
-                referenceNames.add(uri.lastPathSegment?.substringAfterLast('/')?.take(48) ?: "File referensi")
+                referenceNames.add(resolveReferenceDisplayName(context, uri))
             }
         }
     }
@@ -369,6 +370,26 @@ fun GoogleFlowGenerateScreen(
 }
 
 @Composable
+private fun resolveReferenceDisplayName(context: Context, uri: Uri): String {
+    val displayName = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else null
+        }
+    }.getOrNull()
+    return displayName?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: "File referensi"
+}
+
 private fun ModelDropdown(
     selectedModel: String,
     models: List<String>,
