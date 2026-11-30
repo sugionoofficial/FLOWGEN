@@ -144,7 +144,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             for (index in 0 until savedPaths.length()) uploadedResultPaths.add(savedPaths.optString(index))
             val savedUrls = JSONArray(taskPrefs.getString("result_urls_${taskId}", "[]"))
             for (index in 0 until savedUrls.length()) uploadedResultUrls.add(savedUrls.optString(index))
-            downloadedResultCount.set(uploadedResultPaths.size)
+            downloadedResultCount.set(uploadedResultUrls.size)
         }
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         // Keep the attempt count when Android recreates this Activity or the WebView.
