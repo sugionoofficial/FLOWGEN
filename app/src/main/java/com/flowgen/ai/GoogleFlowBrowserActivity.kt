@@ -222,11 +222,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 root.addView(panel, FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
+                    Gravity.TOP
                 ).apply {
                     leftMargin = 12
                     rightMargin = 12
-                    bottomMargin = 18
+                    topMargin = 8
                 })
             }
         }
@@ -243,9 +243,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val refs = task.optJSONArray("references")?.length() ?: 0
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 14, 16, 14)
-            setBackgroundColor(Color.argb(238, 23, 23, 28))
-            elevation = 18f
+            setPadding(10, 7, 10, 7)
+            setBackgroundColor(Color.argb(232, 23, 23, 28))
+            elevation = 12f
         }
         panel.addView(TextView(this).apply {
             text = "FLOWGEN • GENERATE OTOMATIS"
