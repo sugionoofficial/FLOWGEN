@@ -375,12 +375,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return [el.innerText, el.textContent, el.getAttribute('aria-label'), el.getAttribute('title')]
                   .some(label => {
                     const n = normalize(label);
-                    return n === 'project baru' || n === 'add project baru' || n.includes('project baru');
+                    return n === 'project baru' || n === 'add project baru' || n.includes('project baru')
+                      || n === 'new project' || n === 'add new project' || n.includes('new project');
                   });
               });
               if (!target) {
                 const textNodes = Array.from(document.querySelectorAll('body *')).filter(el =>
-                  visible(el) && el.children.length <= 3 && normalize(el.textContent) === 'project baru'
+                  visible(el) && el.children.length <= 3
+                  && ['project baru', 'new project', 'add new project'].includes(normalize(el.textContent))
                 );
                 for (const el of textNodes) {
                   target = el.closest('button,[role="button"],a,[tabindex="0"]');
