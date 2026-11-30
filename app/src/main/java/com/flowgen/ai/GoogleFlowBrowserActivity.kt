@@ -816,6 +816,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     this@GoogleFlowBrowserActivity.fileChooserCallback = null
                     return false
                 }
+                // Feed the references already selected on FLOWGEN into Chromium's
+                // file input. No second Android picker interaction is required.
+                if (taskReferenceUris.isNotEmpty() && !taskReferencesDelivered) {
+                    taskReferencesDelivered = true
+                    this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                    setTaskStatus("Mengunggah referensi", "Mengirim ${taskReferenceUris.size} file pilihan pengguna ke Google Flow…")
+                    filePathCallback.onReceiveValue(taskReferenceUris.toTypedArray())
+                    return true
+                }
                 return try {
                     // Keep Chromium's picker intent and MIME filters unchanged for OEM compatibility.
                     val chooserIntent = fileChooserParams.createIntent()
