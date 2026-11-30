@@ -336,6 +336,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     .put("account_slot", accountSlot)
                     .put("reference_count", taskReferenceUris.size)
                     .put("reference_names", JSONArray(taskReferenceNames))
+                    .put("created_at", java.time.Instant.now().toString())
+                    .put("expires_at", java.time.Instant.now().plusSeconds(86400).toString())
                 val body = JSONObject()
                     .put("user_id", appUserId)
                     .put("generation_type", if (taskType.equals("VIDEO", true)) "video" else "image")
@@ -1257,6 +1259,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
                 uploadedResultPaths.add(storagePath)
                 persistTaskState()
+                persistUploadedPathsToHistory()
                 val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultUrls.add(signedUrl)
                 downloadedResultCount.incrementAndGet()
@@ -1367,6 +1370,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val relative = signed.trimStart('/')
         return if (relative.startsWith("storage/v1/")) base + "/" + relative
         else base + "/storage/v1/" + relative
+    }
+
+    private fun persistUploadedPathsToHistory() {
+        val metadata = JSONObject()
+            .put("task_id", taskId)
+            .put("provider", "google_flow")
+            .put("model", taskModel)
+            .put("ratio", taskRatio)
+            .put("output_count", taskOutputCount)
+            .put("duration", taskDuration)
+            .put("account_slot", accountSlot)
+            .put("reference_count", taskReferenceUris.size)
+            .put("reference_names", JSONArray(taskReferenceNames))
+            .put("storage_paths", JSONArray(uploadedResultPaths.toList()))
+            .put("results_saved_at", java.time.Instant.now().toString())
+            .put("expires_at", java.time.Instant.now().plusSeconds(86400).toString())
+        patchGenerationHistory(JSONObject().put("metadata", metadata))
     }
 
     private fun finishGenerationSuccess() {
