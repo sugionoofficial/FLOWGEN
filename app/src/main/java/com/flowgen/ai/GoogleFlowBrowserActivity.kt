@@ -971,9 +971,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'ASSET_SELECTED';
               }
 
-              // Google Flow's observed left-panel upload control has no aria-label.
-              // It is exposed as button.sidebar-upload-btn with visible text "Upload media".
-              // Keep aria-label and text fallbacks for other Flow UI variants.
+              // Close the prompt's "add material" popover first. It can remain
+              // expanded over the sidebar and interfere with the separate project
+              // asset uploader. Do not open this menu as an upload fallback.
+              const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
+                || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
+              if (addButton && addButton.getAttribute('aria-expanded') === 'true') {
+                addButton.click();
+                window.__flowgenMaterialMenuOpened = false;
+                window.__flowgenUploadMediaClicked = false;
+                window.__flowgenReferencePickerOpened = false;
+                return 'MATERIAL_MENU_CLOSED';
+              }
+
+              // Start upload only through the actual Google Flow "Upload media"
+              // button. Its native file-input activation is what reaches Android's
+              // WebChromeClient.onShowFileChooser and supplies the selected URIs.
               const uploadMedia = document.querySelector('button.sidebar-upload-btn')
                 || controls.find(e => norm(e.getAttribute('aria-label')) === 'upload media')
                 || controls.find(e => norm((e.innerText || e.textContent || '').trim()) === 'upload media');
@@ -983,23 +996,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'UPLOAD_MEDIA_CLICKED';
               }
 
-              const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
-              const fileInput = fileInputs.find(e => !e.disabled && /image|video/i.test(e.accept||''))
-                || fileInputs.find(e => !e.disabled);
-              if (fileInput && !window.__flowgenReferencePickerOpened) {
-                window.__flowgenReferencePickerOpened = true;
-                fileInput.click();
-                return 'FILE_PICKER_OPENED';
-              }
-
-              const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
-                || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
-              if (addButton && !window.__flowgenMaterialMenuOpened) {
-                window.__flowgenMaterialMenuOpened = true;
-                addButton.click();
-                return 'MATERIAL_MENU_OPENED';
-              }
-              return 'REFERENCE_UPLOAD_WAIT';
+              // A hidden input's presence does not mean it can be activated safely
+              // by evaluateJavascript. Wait for the real button's chooser callback.
+              return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
             })();
         """.trimIndent()
         setTaskStatus(
@@ -1025,11 +1024,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Referensi belum terpasang", "Aset ditemukan, tetapi belum terdeteksi pada kotak prompt. Generate tidak dijalankan.", false)
                 }
-                "UPLOAD_MEDIA_CLICKED", "FILE_PICKER_OPENED", "MATERIAL_MENU_OPENED", "REFERENCE_UPLOAD_WAIT" -> {
+                "MATERIAL_MENU_CLOSED" -> {
+                    setTaskStatus("Menutup menu bahan", "Menutup popover prompt agar tombol Upload media di panel aset dapat dijalankan…")
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    else setTaskStatus("Menu bahan tidak dapat ditutup", "Upload dihentikan; menu tambah bahan masih menghalangi alur upload.", false)
+                }
+                "UPLOAD_MEDIA_CLICKED", "WAITING_FOR_NATIVE_FILE_CHOOSER" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus(
-                        "Upload referensi belum terverifikasi",
-                        "File belum terdeteksi sebagai referensi pada kotak prompt. Periksa apakah file muncul di aset project dan terpasang pada prompt. Generate tidak dijalankan.",
+                        "Pemilih file Android tidak terbuka",
+                        "Tombol Upload media sudah dicoba, tetapi Android belum memanggil file chooser. Upload dihentikan dan Generate tidak dijalankan.",
                         false
                     )
                 }
