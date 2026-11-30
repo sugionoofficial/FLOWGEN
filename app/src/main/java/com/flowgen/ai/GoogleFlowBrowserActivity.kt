@@ -97,6 +97,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskCloseView: TextView? = null
     private var taskResumeUploadView: TextView? = null
     private var automationStarted = false
+    private var flowReadyMonitorRunning = false
     private var taskOverlayFrame: FrameLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -374,6 +375,93 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         automationStarted = true
         setTaskStatus("Menghubungkan ke Google Flow", "Memeriksa project, panel Agent, dan mode Toggle…")
         runPromptAutomation(taskPrompt, 0)
+    }
+
+    /**
+     * A WebView navigation callback does not mean Google's single-page app is ready.
+     * Wait for a real Flow UI landmark before starting DOM automation.
+     */
+    private fun waitForFlowReady(attempt: Int) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized || taskPrompt.isBlank()) return
+        if (flowReadyMonitorRunning && attempt == 0) return
+        flowReadyMonitorRunning = true
+        setTaskStatus(
+            "Memuat Google Flow",
+            "Menunggu aplikasi Flow selesai dirender dan memeriksa elemen halaman…"
+        )
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return 'NOT_FLOW';
+              if (document.readyState !== 'complete') return 'WAIT';
+              const visible = el => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && s.display !== 'none'
+                  && s.visibility !== 'hidden' && Number(s.opacity || 1) > 0;
+              };
+              const bodyText = (document.body?.innerText || '').trim();
+              if (!bodyText || bodyText.length < 20) return 'WAIT';
+              const controls = Array.from(document.querySelectorAll(
+                'button,[role="button"],a,[role="textbox"],input'
+              )).filter(visible);
+              if (!controls.length) return 'WAIT';
+              const path = location.pathname || '/';
+              if (path.startsWith('/project/')) {
+                const hasPrompt = !!document.querySelector(
+                  '[role="textbox"][aria-label="Apa yang ingin Anda buat?"],'
+                  + '[role="textbox"][aria-label="What do you want to create?"],'
+                  + '[role="textbox"][aria-label="Apa yang ingin Anda ubah?"],'
+                  + '[role="textbox"][contenteditable="true"]'
+                );
+                const hasOnboarding = controls.some(el =>
+                  /lanjutkan|berikutnya|get started|mulai/i.test(
+                    (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim()
+                  )
+                );
+                return hasPrompt || hasOnboarding ? 'READY' : 'WAIT';
+              }
+              const hasCreateProject = controls.some(el =>
+                /buat project|project baru|new project|create project/i.test(
+                  (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim()
+                )
+              );
+              return hasCreateProject || bodyText.length > 100 ? 'READY' : 'WAIT';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            when (raw?.trim('"')) {
+                "READY" -> {
+                    flowReadyMonitorRunning = false
+                    setTaskStatus("Google Flow siap", "Antarmuka Flow terdeteksi. Memulai pemeriksaan project dan konfigurasi tugas…")
+                    if (historyFinalized) {
+                        setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
+                    } else if (generationSubmitted) {
+                        monitorGenerationCompletion()
+                    } else if (!googleSignInStarted) {
+                        startTaskAutomation()
+                    }
+                }
+                "NOT_FLOW" -> {
+                    flowReadyMonitorRunning = false
+                    automationStarted = false
+                    setTaskStatus("Google Flow tidak terbuka", "WebView sedang berada di luar flow.google.com. Otomatisasi dihentikan agar tidak berjalan pada halaman yang salah.", false)
+                }
+                else -> {
+                    if (attempt < 40) {
+                        handler.postDelayed({ waitForFlowReady(attempt + 1) }, 750L)
+                    } else {
+                        flowReadyMonitorRunning = false
+                        automationStarted = false
+                        setTaskStatus(
+                            "Google Flow gagal dimuat",
+                            "Dalam 30 detik, elemen utama Google Flow belum terdeteksi. Periksa koneksi atau login akun; FLOWGEN menghentikan otomatisasi dan tidak mengirim Generate.",
+                            false
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun persistTaskState() {
@@ -2205,17 +2293,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
 
                 if (returnedToFlow && taskPrompt.isNotBlank()) {
-                    // Do not hide Google Flow after navigation; keep the whole
-                    // automation sequence observable from start to completion.
+                    // Wait for the Flow SPA to expose real UI landmarks before automation.
                     revealGoogleFlowPage()
                     monitorGenerationFailure()
-                    if (historyFinalized) {
-                        setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
-                    } else if (generationSubmitted) {
-                        monitorGenerationCompletion()
-                    } else if (!googleSignInStarted) {
-                        startTaskAutomation()
-                    }
+                    if (!googleSignInStarted) waitForFlowReady(0)
                 }
 
                 // Keep this task alive after a real Google sign-in redirect so the
@@ -2229,7 +2310,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         handler.postDelayed({
                             if (!isFinishing && !isDestroyed) {
                                 monitorGenerationFailure()
-                                startTaskAutomation()
+                                waitForFlowReady(0)
                             }
                         }, 900L)
                     } else {
