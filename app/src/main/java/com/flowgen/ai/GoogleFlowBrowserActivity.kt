@@ -386,20 +386,33 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const r = el.getBoundingClientRect(), st = getComputedStyle(el);
                   return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
                 };
-                // New accounts may show the Flow welcome/onboarding card over the editor.
-                const onboardingVisible = Array.from(document.querySelectorAll('button,[role="button"]'))
-                  .some(el => {
-                    if (!visible(el)) return false;
-                    const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
-                    if (label === 'get started') return true;
-                    if (label !== 'mulai') return false;
-                    let parent = el.parentElement;
-                    for (let depth = 0; depth < 5 && parent; depth++, parent = parent.parentElement) {
-                      const cardText = normalize(parent.innerText || parent.textContent);
-                      if (cardText.includes('lihat semua log perubahan') || cardText.includes('view all changelogs')) return true;
-                    }
-                    return false;
-                  });
+                // First-time accounts can show a multi-step welcome dialog inside a new project.
+                const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
+                const hasLogout = buttons.some(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'logout');
+                const nextButton = buttons.find(el => {
+                  const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                  return label === 'berikutnya' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+                });
+                const visibleCheckboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(visible);
+                // Only advance when the exact onboarding signature is present: Logout + Berikutnya + onboarding checkboxes.
+                if (hasLogout && nextButton && visibleCheckboxes.length >= 1) {
+                  if (attempt < 12) {
+                    nextButton.click();
+                    return 'ONBOARDING_NEXT';
+                  }
+                  return 'ONBOARDING_WAIT';
+                }
+                const onboardingVisible = buttons.some(el => {
+                  const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                  if (label === 'get started') return true;
+                  if (label !== 'mulai') return false;
+                  let parent = el.parentElement;
+                  for (let depth = 0; depth < 5 && parent; depth++, parent = parent.parentElement) {
+                    const cardText = normalize(parent.innerText || parent.textContent);
+                    if (cardText.includes('lihat semua log perubahan') || cardText.includes('view all changelogs')) return true;
+                  }
+                  return false;
+                });
                 if (onboardingVisible) return 'ONBOARDING_WAIT';
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
@@ -465,7 +478,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
-                "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi. Tekan ANALISIS UI FLOW untuk memetakan tombol panah.", Toast.LENGTH_LONG).show()
+                "ONBOARDING_NEXT" -> {
+                    if (attempt < 12) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 900L)
+                    else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
+                }
+                "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
                 "BUTTON_WAIT" -> {
                     if (attempt == 12 && !promptReloadAttempted) {
                         promptReloadAttempted = true
