@@ -95,6 +95,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
     private var taskCloseView: TextView? = null
+    private var taskResumeUploadView: TextView? = null
     private var automationStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -276,6 +277,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setBackgroundColor(Color.argb(255, 65, 35, 42))
             setOnClickListener { inspectFlowUploadDom() }
         })
+        taskResumeUploadView = TextView(this).apply {
+            text = "SAYA SUDAH MENYETUJUI — LANJUTKAN UPLOAD"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(10, 10, 10, 10)
+            setBackgroundColor(Color.argb(255, 35, 92, 58))
+            visibility = View.GONE
+            setOnClickListener {
+                visibility = View.GONE
+                webView.evaluateJavascript(
+                    "window.__flowgenUploadMediaClicked = false; window.__flowgenReferencePickerOpened = false; window.__flowgenMaterialMenuOpened = false; 'RESET';",
+                    null
+                )
+                uploadFlowReferences(0)
+            }
+        }
+        panel.addView(taskResumeUploadView)
         taskProgressView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
         }
@@ -308,6 +328,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         panel.addView(taskCloseView)
         return panel
+    }
+
+    private fun revealGoogleFlowPage() {
+        runOnUiThread {
+            window.setBackgroundDrawable(ColorDrawable(browserBgColor))
+            webView.alpha = 1f
+            webView.isClickable = true
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            webView.requestFocus()
+        }
     }
 
     private fun setTaskStatus(title: String, detail: String, running: Boolean = true) {
@@ -892,6 +924,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             (function() {
               const expected = $namesJson;
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container'))
+                .find(dialog => norm(dialog.innerText || dialog.textContent).includes('hak untuk menggunakan gambar ini'));
+              if (uploadConsent) return 'UPLOAD_CONSENT_REQUIRED';
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
@@ -971,7 +1006,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         )
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
+                "UPLOAD_CONSENT_REQUIRED" -> {
+                    revealGoogleFlowPage()
+                    taskResumeUploadView?.visibility = View.VISIBLE
+                    setTaskStatus(
+                        "Persetujuan upload diperlukan",
+                        "Google Flow menampilkan dialog hak penggunaan gambar. Klik “Saya setuju” langsung pada halaman Google Flow, lalu tekan tombol LANJUTKAN UPLOAD di panel FLOWGEN. Proses Generate tetap dijeda."
+                    )
+                }
                 "REFERENCES_VERIFIED" -> {
+                    taskResumeUploadView?.visibility = View.GONE
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
