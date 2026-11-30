@@ -304,15 +304,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 url: location.href.split('?')[0].split('#')[0],
                 title: document.title,
                 elements: nodes,
-                onboarding: Array.from(document.querySelectorAll('body *')).filter(e => {
+                onboarding: Array.from(document.querySelectorAll('button,[role="button"],body *')).filter(e => {
                   if (!visible(e)) return false;
                   const t = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-                  return (t === 'get started' || t === 'view all changelogs') && e.children.length < 8;
-                }).slice(0, 8).map(e => ({
-                  tag: e.tagName.toLowerCase(), text: (e.innerText || e.textContent || '').trim().slice(0, 180),
-                  className: (typeof e.className === 'string' ? e.className : '').slice(0, 180),
-                  outer: e.parentElement?.outerHTML.slice(0, 5000) || e.outerHTML.slice(0, 5000)
-                })),
+                  return (t === 'get started' || t === 'view all changelogs' ||
+                    t === 'mulai' || t === 'lihat semua log perubahan') && e.children.length < 8;
+                }).slice(0, 12).map(e => {
+                  let p = e;
+                  const ancestors = [];
+                  for (let n = 0; n < 5 && p; n++, p = p.parentElement) {
+                    const r = p.getBoundingClientRect();
+                    ancestors.push({
+                      tag: p.tagName.toLowerCase(),
+                      className: (typeof p.className === 'string' ? p.className : '').slice(0, 220),
+                      text: (p.innerText || p.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 700),
+                      rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
+                      outer: p.outerHTML.slice(0, 6500)
+                    });
+                  }
+                  return {
+                    tag: e.tagName.toLowerCase(),
+                    text: (e.innerText || e.textContent || '').trim().slice(0, 180),
+                    className: (typeof e.className === 'string' ? e.className : '').slice(0, 180),
+                    disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true',
+                    ancestors: ancestors
+                  };
+                }),
                 messages: uniqueMessages
               });
             })();
@@ -371,7 +388,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 };
                 // New accounts may show the Flow welcome/onboarding card over the editor.
                 const onboardingVisible = Array.from(document.querySelectorAll('button,[role="button"]'))
-                  .some(el => visible(el) && normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'get started');
+                  .some(el => {
+                    if (!visible(el)) return false;
+                    const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                    if (label === 'get started') return true;
+                    if (label !== 'mulai') return false;
+                    let parent = el.parentElement;
+                    for (let depth = 0; depth < 5 && parent; depth++, parent = parent.parentElement) {
+                      const cardText = normalize(parent.innerText || parent.textContent);
+                      if (cardText.includes('lihat semua log perubahan') || cardText.includes('view all changelogs')) return true;
+                    }
+                    return false;
+                  });
                 if (onboardingVisible) return 'ONBOARDING_WAIT';
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
