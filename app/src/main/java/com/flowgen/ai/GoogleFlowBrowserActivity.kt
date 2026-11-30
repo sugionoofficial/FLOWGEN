@@ -1002,6 +1002,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         const val EXTRA_EMAIL = "flowgen.google.email"
         const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
         const val EXTRA_TASK_JSON = "flowgen.google.generate_task"
+        const val EXTRA_APP_USER_ID = "flowgen.app.user_id"
+        const val EXTRA_APP_ACCESS_TOKEN = "flowgen.app.access_token"
         const val FLOW_URL = "https://flow.google.com/"
     }
 }
