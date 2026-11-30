@@ -369,8 +369,7 @@ fun GoogleFlowGenerateScreen(
             )
         }
     }
-
-
+}
 
 @Composable
 private fun ModelDropdown(
