@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.URLUtil
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.graphics.drawable.ColorDrawable
@@ -30,6 +31,11 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One Android process and one WebView data directory per account slot. */
 abstract class GoogleFlowBrowserActivity : Activity() {
@@ -63,6 +69,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var appUserId = ""
     private var appAccessToken = ""
     private var generationSubmitted = false
+    private var historyCreationStarted = false
+    private var historyCreationReady = false
+    private var completionMonitorRunning = false
+    private val downloadedResultCount = AtomicInteger(0)
+    private val activeResultDownloads = AtomicInteger(0)
+    private val downloadedFlowUrls = Collections.synchronizedSet(mutableSetOf<String>())
+    private val uploadedResultPaths = Collections.synchronizedList(mutableListOf<String>())
+    private val uploadedResultUrls = Collections.synchronizedList(mutableListOf<String>())
     private var taskStatusView: TextView? = null
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
@@ -151,6 +165,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun buildBrowserUi(email: String) {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
         webView = WebView(this).apply {
             // Keep WebView attached and laid out for DOM automation while the
             // translucent activity leaves the Generate screen visible underneath.
