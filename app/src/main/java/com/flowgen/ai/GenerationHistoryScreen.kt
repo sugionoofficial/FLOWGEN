@@ -2,6 +2,7 @@ package com.flowgen.ai
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalUriHandler
 import com.flowgen.ai.auth.AuthRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -124,6 +126,7 @@ private object GenerationHistoryRepository {
 
 @Composable
 fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingValues) {
+    val uriHandler = LocalUriHandler.current
     var category by remember { mutableStateOf("image") }
     var pageSize by remember { mutableIntStateOf(50) }
     var page by remember { mutableIntStateOf(1) }
@@ -254,7 +257,13 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                             Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
                             if (item.resultUrls.isNotEmpty()) {
                                 item.resultUrls.forEachIndexed { linkIndex, link ->
-                                    Text("Hasil ${linkIndex + 1}: $link", color = Color(0xFFFF858A), fontSize = 10.sp, maxLines = 2)
+                                    Text(
+                                        "BUKA HASIL ${linkIndex + 1}",
+                                        color = Color(0xFFFF858A),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { runCatching { uriHandler.openUri(link) } }
+                                    )
                                 }
                             }
                         }
