@@ -1420,15 +1420,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
         if (retryCount >= 3) {
             failureMonitorRunning = false
-            Toast.makeText(this, "Generate gagal 3/3 kali. FLOWGEN menghentikan percobaan otomatis. Log tersedia di LOG RETRY.", Toast.LENGTH_LONG).show()
+            completionMonitorRunning = false
+            updateGenerationHistoryFailure(detailedMessage)
+            setTaskStatus("GENERATE GAGAL 3/3", "Batas percobaan ulang tercapai. Riwayat kegagalan disimpan di Supabase.", false)
             return
         }
 
-        Toast.makeText(this, "Generate gagal ($retryCount/3). Memulihkan prompt di project yang sama untuk percobaan ${retryCount + 1}/3…", Toast.LENGTH_LONG).show()
-        // Do not leave the failed project: Flow may still retain its references and settings.
-        // Restore the prompt in the same editor, but never auto-submit another generation.
+        completionMonitorRunning = false
+        generationSubmitted = false
+        setTaskStatus("Mencoba ulang generate", "Memulihkan prompt, mempertahankan referensi dan parameter di project yang sama. Percobaan " + (retryCount + 1) + "/3…")
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;",
+                    null
+                )
                 runPromptAutomation(taskPrompt, 0)
             }
         }, 700L)
