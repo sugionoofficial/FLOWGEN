@@ -15,6 +15,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
+import android.widget.FrameLayout
+import android.graphics.drawable.ColorDrawable
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.graphics.Color
@@ -50,6 +52,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskPrompt = ""
     private var taskId = ""
     private var taskOutputCount = 1
+    private var taskStatusView: TextView? = null
+    private var taskDetailView: TextView? = null
+    private var taskProgressView: ProgressBar? = null
+    private var automationStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,137 +122,102 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun buildBrowserUi(email: String) {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(browserBgColor)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        webView = WebView(this).apply {
+            // Keep WebView attached and laid out for DOM automation while the
+            // translucent activity leaves the Generate screen visible underneath.
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(14, 10, 12, 10)
-            setBackgroundColor(Color.rgb(23, 23, 28))
-        }
-        val titleColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@GoogleFlowBrowserActivity).apply {
-                text = "GOOGLE FLOW"
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+        root.addView(webView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
+            root.addView(panel, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply {
+                leftMargin = 12
+                rightMargin = 12
+                bottomMargin = 18
             })
-            addView(TextView(this@GoogleFlowBrowserActivity).apply {
-                text = if (email.isBlank()) "Akun " + (accountSlot + 1) else email
-                setTextColor(muted)
-                textSize = 10f
-            })
         }
-        header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(TextView(this).apply {
-            text = "SELESAI"
-            setTextColor(accent)
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(12, 10, 4, 10)
-            setOnClickListener { finish() }
-        })
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            visibility = View.GONE
-        }
-        webView = WebView(this)
-        root.addView(header)
-        buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON))?.let { root.addView(it) }
-        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 3))
-        root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
 
-    private fun buildTaskPanel(taskJson: String?): View? {
+    private fun buildTaskPanel(taskJson: String?, email: String): View? {
         if (taskJson.isNullOrBlank()) return null
         val task = runCatching { JSONObject(taskJson) }.getOrNull() ?: return null
         val type = task.optString("type", "IMAGE")
         val model = task.optString("model", "Google Flow")
         val ratio = task.optString("ratio", "—")
         val output = task.optInt("output", 1)
-        val prompt = task.optString("prompt", "")
         val refs = task.optJSONArray("references")?.length() ?: 0
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(14, 9, 14, 9)
-            setBackgroundColor(Color.rgb(30, 25, 28))
+            setPadding(16, 14, 16, 14)
+            setBackgroundColor(Color.rgb(238, 23, 23, 28))
+            elevation = 18f
         }
         panel.addView(TextView(this).apply {
-            text = "TUGAS GENERATE SIAP • $type • $model • $ratio • $output output"
-            setTextColor(Color.WHITE)
-            textSize = 11f
+            text = "FLOWGEN • GENERATE OTOMATIS"
+            setTextColor(accent)
+            textSize = 10f
             setTypeface(null, Typeface.BOLD)
         })
         panel.addView(TextView(this).apply {
-            text = if (prompt.isBlank()) "Prompt kosong" else prompt
+            text = "$type • $model • $ratio • $output output"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 5, 0, 4)
+        })
+        panel.addView(TextView(this).apply {
+            text = "Akun: " + email.ifBlank { "Akun " + (accountSlot + 1) } + " • Referensi: $refs file"
             setTextColor(muted)
             textSize = 10f
-            maxLines = 2
-            setPadding(0, 5, 0, 3)
+            setPadding(0, 0, 0, 10)
         })
-        panel.addView(TextView(this).apply {
-            text = "Referensi: $refs file • upload dilakukan di Google Flow"
-            setTextColor(Color.rgb(255, 196, 198))
-            textSize = 9f
-        })
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        taskProgressView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
         }
-        actions.addView(TextView(this).apply {
-            text = "ANALISIS UI FLOW"
+        panel.addView(taskProgressView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 4
+        ))
+        taskStatusView = TextView(this).apply {
+            text = "Menyiapkan sesi Google Flow…"
             setTextColor(Color.WHITE)
-            textSize = 9f
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setPadding(8, 9, 12, 5)
-            setOnClickListener { inspectFlowDom() }
-        })
-        actions.addView(TextView(this).apply {
-            text = "ISI PROMPT"
-            setTextColor(accent)
+            setPadding(0, 10, 0, 3)
+        }
+        panel.addView(taskStatusView)
+        taskDetailView = TextView(this).apply {
+            text = "FLOWGEN sedang menjalankan tugas di balik layar. Jangan tutup aplikasi."
+            setTextColor(muted)
             textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(8, 9, 12, 5)
-            setOnClickListener { fillFlowPrompt(prompt) }
-        })
-        actions.addView(TextView(this).apply {
-            text = "LOG RETRY"
-            setTextColor(Color.WHITE)
-            textSize = 9f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(8, 9, 12, 5)
-            setOnClickListener {
-                val prefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
-                val count = prefs.getInt(retryLogKey, retryCount)
-                val message = prefs.getString("${retryLogKey}_message", "Belum ada kegagalan yang tertangkap.").orEmpty()
-                val timestamp = prefs.getString("${retryLogKey}_time", "—").orEmpty()
-                val failedOutputs = prefs.getInt("${retryLogKey}_failed_outputs", 0)
-                val totalOutputs = prefs.getInt("${retryLogKey}_total_outputs", taskOutputCount)
-                val outputSummary = if (count > 0) "Output gagal batch terakhir: $failedOutputs/$totalOutputs\nOutput berhasil batch terakhir: ${(totalOutputs - failedOutputs).coerceAtLeast(0)}/$totalOutputs" else "Output gagal: —\nOutput berhasil: —"
-                val log = "FLOWGEN RETRY LOG\nAkun: ${accountSlot + 1}\nPercobaan gagal: $count/3\n$outputSummary\nWaktu: $timestamp\nPesan: $message"
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN retry log", log))
-                Toast.makeText(this@GoogleFlowBrowserActivity, "Log retry disalin.", Toast.LENGTH_SHORT).show()
-            }
-        })
-        actions.addView(TextView(this).apply {
-            text = "SALIN PROMPT"
-            setTextColor(accent)
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(8, 9, 2, 5)
-            setOnClickListener {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN prompt", prompt))
-                Toast.makeText(this@GoogleFlowBrowserActivity, "Prompt disalin.", Toast.LENGTH_SHORT).show()
-            }
-        })
-        panel.addView(actions)
+        }
+        panel.addView(taskDetailView)
         return panel
+    }
+
+    private fun setTaskStatus(title: String, detail: String, running: Boolean = true) {
+        runOnUiThread {
+            taskStatusView?.text = title
+            taskDetailView?.text = detail
+            taskProgressView?.visibility = if (running) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun startTaskAutomation() {
+        if (automationStarted || taskPrompt.isBlank() || isFinishing || isDestroyed) return
+        automationStarted = true
+        setTaskStatus("Menghubungkan ke Google Flow", "Memeriksa project, panel Agent, dan mode Toggle…")
+        runPromptAutomation(taskPrompt, 0)
     }
 
     /**
@@ -365,7 +336,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             return
         }
         promptReloadAttempted = false
-        Toast.makeText(this, "Mencari tombol Project Baru…", Toast.LENGTH_SHORT).show()
+        setTaskStatus("Menyiapkan project Google Flow", "Mencari project baru dan editor prompt…")
         runPromptAutomation(prompt, 0)
     }
 
@@ -899,19 +870,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
                 if (returnedToFlow && !googleSignInStarted && taskPrompt.isNotBlank()) {
                     monitorGenerationFailure()
+                    startTaskAutomation()
                 }
 
-                // Close only after a real Google sign-in navigation returns to Flow.
-                // A normal Generate session never enters this branch.
+                // Keep this task alive after a real Google sign-in redirect so the
+                // same isolated account session can continue the pending automation.
                 if (googleSignInStarted && returnedToFlow && !returningAfterSignIn) {
                     returningAfterSignIn = true
-                    handler.postDelayed({
-                        if (!isFinishing && !isDestroyed) {
-                            CookieManager.getInstance().flush()
-                            setResult(RESULT_OK)
-                            finish()
-                        }
-                    }, 700L)
+                    CookieManager.getInstance().flush()
+                    if (taskPrompt.isNotBlank()) {
+                        googleSignInStarted = false
+                        returningAfterSignIn = false
+                        handler.postDelayed({
+                            if (!isFinishing && !isDestroyed) {
+                                monitorGenerationFailure()
+                                startTaskAutomation()
+                            }
+                        }, 900L)
+                    } else {
+                        handler.postDelayed({
+                            if (!isFinishing && !isDestroyed) {
+                                setResult(RESULT_OK)
+                                finish()
+                            }
+                        }, 700L)
+                    }
                 }
             }
         }
