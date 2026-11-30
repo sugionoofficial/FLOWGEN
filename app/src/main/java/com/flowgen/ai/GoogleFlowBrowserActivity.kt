@@ -82,6 +82,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskStatusView: TextView? = null
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
+    private var taskCloseView: TextView? = null
     private var automationStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -246,6 +247,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             textSize = 10f
         }
         panel.addView(taskDetailView)
+        taskCloseView = TextView(this).apply {
+            text = "KEMBALI KE GENERATE"
+            setTextColor(accent)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 2)
+            visibility = View.GONE
+            setOnClickListener { setResult(RESULT_OK); finish() }
+        }
+        panel.addView(taskCloseView)
         return panel
     }
 
@@ -254,6 +266,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             taskStatusView?.text = title
             taskDetailView?.text = detail
             taskProgressView?.visibility = if (running) View.VISIBLE else View.GONE
+            taskCloseView?.visibility = if (running) View.GONE else View.VISIBLE
         }
     }
 
