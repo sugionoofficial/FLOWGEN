@@ -266,6 +266,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             textSize = 10f
             setPadding(0, 0, 0, 10)
         })
+        panel.addView(TextView(this).apply {
+            text = "INSPEKSI UPLOAD / SALIN STRUKTUR HALAMAN"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(10, 10, 10, 10)
+            setBackgroundColor(Color.argb(255, 65, 35, 42))
+            setOnClickListener { inspectFlowUploadDom() }
+        })
         taskProgressView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
         }
@@ -394,6 +404,95 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             }
         }, "FlowGen-History-Insert").start()
+    }
+
+    /**
+     * Capture upload-related Google Flow DOM structure for debugging.
+     * Excludes cookies, storage, credentials, prompt text and input values.
+     */
+    private fun inspectFlowUploadDom() {
+        if (!::webView.isInitialized || webView.url.isNullOrBlank()) {
+            Toast.makeText(this, "Halaman Google Flow belum siap.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val script = """
+            (function() {
+              const visible = (e) => {
+                const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+              };
+              const attrs = (e) => ({
+                tag: e.tagName.toLowerCase(),
+                role: e.getAttribute('role') || '',
+                aria: e.getAttribute('aria-label') || '',
+                title: e.getAttribute('title') || '',
+                testid: e.getAttribute('data-testid') || '',
+                type: e.getAttribute('type') || '',
+                accept: e.getAttribute('accept') || '',
+                multiple: !!e.multiple,
+                disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true',
+                className: (typeof e.className === 'string' ? e.className : '').slice(0, 240),
+                rect: (() => { const r=e.getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)}; })()
+              });
+              const all = Array.from(document.querySelectorAll('button,[role="button"],input,[role="dialog"],[role="listbox"],[role="option"],[contenteditable="true"],[role="textbox"],[data-testid]'));
+              const controls = all.filter(e => {
+                const a = [e.innerText,e.getAttribute('aria-label'),e.getAttribute('title'),e.getAttribute('data-testid'),e.getAttribute('accept')].join(' ').toLowerCase();
+                return e.type === 'file' || /upload|media|image|video|attach|reference|referensi|add|tambah|asset|file|prompt|material|unggah|lampir|foto|gambar|video/.test(a) ||
+                  ['dialog','listbox','option'].includes(e.getAttribute('role')) ||
+                  e.isContentEditable || e.getAttribute('role') === 'textbox';
+              }).slice(0,120).map(e => {
+                const parent = e.parentElement;
+                return {
+                  ...attrs(e),
+                  text: e.type === 'file' ? '' : (e.innerText || '').replace(/\\s+/g,' ').trim().slice(0,160),
+                  parent: parent ? {...attrs(parent), text:(parent.innerText || '').replace(/\\s+/g,' ').trim().slice(0,220)} : null,
+                  outer: e.outerHTML.slice(0,1600)
+                };
+              });
+              const composers = Array.from(document.querySelectorAll('[contenteditable="true"],[role="textbox"],textarea'))
+                .filter(visible).slice(0,12).map(e => {
+                  let p=e; const ancestors=[];
+                  for(let n=0;n<5 && p;n++,p=p.parentElement) {
+                    const children=Array.from(p.children).slice(0,16).map(ch => ({
+                      ...attrs(ch),
+                      text: ch.matches('input,textarea,[contenteditable="true"]') ? '' : (ch.innerText || '').replace(/\\s+/g,' ').trim().slice(0,100)
+                    }));
+                    ancestors.push({...attrs(p), children});
+                  }
+                  return {editor:attrs(e), ancestors};
+                });
+              const dialogs = Array.from(document.querySelectorAll('[role="dialog"],[role="listbox"],[role="menu"],[role="option"]'))
+                .filter(visible).slice(0,40).map(e => ({
+                  ...attrs(e), text:(e.innerText || '').replace(/\\s+/g,' ').trim().slice(0,500),
+                  childCount:e.children.length, outer:e.outerHTML.slice(0,2200)
+                }));
+              const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).map(e => ({
+                ...attrs(e), connected: e.isConnected,
+                parent: e.parentElement ? attrs(e.parentElement) : null,
+                grandparent: e.parentElement?.parentElement ? attrs(e.parentElement.parentElement) : null
+              }));
+              return JSON.stringify({
+                url: location.href.split('?')[0].split('#')[0],
+                title: document.title,
+                captured_at: new Date().toISOString(),
+                viewport: {width:innerWidth,height:innerHeight},
+                fileInputs, controls, composers, dialogs
+              });
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val result = runCatching {
+                val decoded = org.json.JSONTokener("[$raw]").nextValue() as JSONArray
+                decoded.optString(0)
+            }.getOrDefault(raw.orEmpty())
+            if (result.isBlank() || result == "null") {
+                Toast.makeText(this, "Inspeksi upload gagal membaca DOM.", Toast.LENGTH_LONG).show()
+                return@evaluateJavascript
+            }
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN upload DOM inspection", result))
+            Toast.makeText(this, "Inspeksi upload disalin. Tempel hasilnya di chat.", Toast.LENGTH_LONG).show()
+        }
     }
 
     /**
