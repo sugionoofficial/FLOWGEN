@@ -386,6 +386,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const r = el.getBoundingClientRect(), st = getComputedStyle(el);
                   return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
                 };
+                // Rebuild the visible button list on every poll because Angular replaces
+                // onboarding controls between wizard steps.
+                const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
                 // New-account Flow wizard: the Continue button becomes enabled only
                 // after its legal/information text has been scrolled to the bottom.
                 const continueButton = buttons.find(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'lanjutkan');
@@ -394,9 +397,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenOnboardingScrollPasses = window.__flowgenOnboardingScrollPasses || 0;
                   const isScrollable = el => {
                     if (!el || !visible(el)) return false;
-                    const style = getComputedStyle(el);
-                    return el.scrollHeight > el.clientHeight + 24
-                      && /(auto|scroll)/.test(style.overflowY || '');
+                    // Flow sometimes uses custom Angular scroll containers whose
+                    // computed overflowY is "hidden"; scrollHeight/clientHeight is
+                    // the reliable signal that the onboarding text can be scrolled.
+                    return el.scrollHeight > el.clientHeight + 24;
                   };
                   // Locate the smallest visible dialog ancestor containing both wizard buttons.
                   let dialog = continueButton.parentElement;
