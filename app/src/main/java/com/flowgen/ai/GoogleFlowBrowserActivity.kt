@@ -977,6 +977,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
               if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
 
+              if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
+
               if (addButton.getAttribute('aria-expanded') !== 'true') {
                 addButton.click();
                 return 'PROMPT_ADD_MENU_OPENED';
@@ -989,11 +991,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const label = labelOf(e);
                 const role = norm(e.getAttribute('role'));
                 return (role === 'menuitem' || e.tagName === 'BUTTON' || role === 'button')
-                  && (label.includes('upload') || label.includes('unggah'))
-                  && (label.includes('media') || label.includes('file') || label.includes('gambar')
-                    || label.includes('video') || label.includes('image'));
+                  && (label.includes('upload') || label.includes('unggah'));
               });
               if (uploadOption) {
+                window.__flowgenPromptUploadOptionClicked = true;
                 uploadOption.click();
                 return 'PROMPT_UPLOAD_OPTION_CLICKED';
               }
@@ -1963,6 +1964,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (taskReferenceUris.isNotEmpty() && !taskReferencesDelivered) {
                     taskReferencesDelivered = true
                     this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                    webView?.evaluateJavascript("window.__flowgenPromptUploadOptionClicked = false;", null)
                     setTaskStatus("Mengunggah referensi", "Mengirim ${taskReferenceUris.size} file pilihan pengguna ke Google Flow…")
                     filePathCallback.onReceiveValue(taskReferenceUris.toTypedArray())
                     return true
