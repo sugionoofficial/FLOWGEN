@@ -1250,11 +1250,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         Thread({
             var lastError: Exception? = null
             var success = false
-            repeat(3) { attempt ->
+            for (attempt in 0..2) {
                 try {
                     patchGenerationHistory(body)
                     success = true
-                    return@repeat
+                    break
                 } catch (error: Exception) {
                     lastError = error
                     if (attempt < 2) Thread.sleep(1500L)
