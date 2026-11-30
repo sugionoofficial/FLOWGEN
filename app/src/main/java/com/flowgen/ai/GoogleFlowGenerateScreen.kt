@@ -369,7 +369,6 @@ fun GoogleFlowGenerateScreen(
     }
 }
 
-@Composable
 private fun resolveReferenceDisplayName(context: Context, uri: Uri): String {
     val displayName = runCatching {
         context.contentResolver.query(
@@ -390,6 +389,7 @@ private fun resolveReferenceDisplayName(context: Context, uri: Uri): String {
         ?: "File referensi"
 }
 
+@Composable
 private fun ModelDropdown(
     selectedModel: String,
     models: List<String>,
