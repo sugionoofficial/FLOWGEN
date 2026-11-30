@@ -448,6 +448,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const submittedKey = 'flowgen:' + taskKey + ':submitted';
                   const baselineKey = 'flowgen:' + taskKey + ':baseline';
                   const signaturesKey = 'flowgen:' + taskKey + ':signatures';
+                  const outputCountKey = 'flowgen:' + taskKey + ':outputCount';
                   const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
                   const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
                     const label=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();
@@ -464,6 +465,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     const saved=parseInt(localStorage.getItem(baselineKey)||'',10);
                     window.__flowgenRetryBaseline=Number.isFinite(saved)?saved:($baseline>=0?$baseline:retries().length);
                     try { window.__flowgenRetrySignatures=JSON.parse(localStorage.getItem(signaturesKey)||$baselineSignatures||'[]'); } catch(e) { window.__flowgenRetrySignatures=[]; }
+                    window.__flowgenOutputCount=parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
                     document.addEventListener("click",function(event){
                       const target=event.target&&event.target.closest?event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]'):null;
                       if(target){
@@ -471,6 +473,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         window.__flowgenFailureHandled=false;
                         window.__flowgenRetryBaseline=retries().length;
                         window.__flowgenRetrySignatures=signatures();
+                        const settings=document.querySelector('button[aria-label="Pemicu setelan"]');
+                        const settingsText=(settings&&(settings.innerText||settings.textContent)||'').replace(/\\s+/g,' ').trim();
+                        const outputMatch=settingsText.match(/(?:^|\\s)x\\s*(\\d+)(?:\\s|$)/i);
+                        window.__flowgenOutputCount=outputMatch?parseInt(outputMatch[1],10):0;
+                        if(window.__flowgenOutputCount>0)localStorage.setItem(outputCountKey,String(window.__flowgenOutputCount));
                         localStorage.setItem(submittedKey,"1");
                         localStorage.setItem(baselineKey,String(window.__flowgenRetryBaseline));
                         localStorage.setItem(signaturesKey,JSON.stringify(window.__flowgenRetrySignatures));
@@ -493,10 +500,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenFailureHandled=true;
                   window.__flowgenGenerateClicked=false;
                   localStorage.removeItem(submittedKey);
-                  const card=retry.closest("[data-testid],article,[role=\"listitem\"],section,div")||retry.parentElement;
-                  const detail=(card&&(card.innerText||card.textContent)||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim().slice(0,300);
+                  let card=retry;
+                  let detail='';
+                  for(let depth=0;card&&depth<7;depth++,card=card.parentElement){
+                    const text=((card.innerText||card.textContent)||'').replace(/\\s+/g,' ').trim();
+                    if(/maaf, gambar ini gagal dibuat|tidak perlu menggunakan kredit/i.test(text)){detail=text;break;}
+                  }
+                  if(!detail)detail=((retry.parentElement&&(retry.parentElement.innerText||retry.parentElement.textContent))||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim();
+                  detail=detail.slice(0,300);
+                  const outputCount=window.__flowgenOutputCount||parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
                   const message='Terdeteksi '+newFailureCount+' output gagal pada batch ini. '+detail;
-                  return JSON.stringify({failed:true,submitted:false,message:message,failureCount:newFailureCount});
+                  return JSON.stringify({failed:true,submitted:false,message:message,failureCount:newFailureCount,outputCount:outputCount});
                 })();
             """.trimIndent()
             webView.evaluateJavascript(script) { raw ->
@@ -511,6 +525,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         }
                         if(result.optBoolean("failed")) {
                             prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).putString(signaturesKey,"[]").apply()
+                            val observedOutputCount = result.optInt("outputCount", 0)
+                            if (observedOutputCount > 0) taskOutputCount = observedOutputCount
                             handleDetectedGenerationFailure(result.optString("message"), result.optInt("failureCount", 1))
                         }
                     }
