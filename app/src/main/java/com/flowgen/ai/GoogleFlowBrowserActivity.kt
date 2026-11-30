@@ -121,6 +121,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
         retryLogKey = "retry_${accountSlot}_${taskId}"
+        val taskPrefs = getSharedPreferences("flowgen_generation_tasks", Context.MODE_PRIVATE)
+        historyRowId = taskPrefs.getString("history_row_${taskId}", "").orEmpty()
+        historyCreationReady = historyRowId.isNotBlank()
+        historyCreationStarted = historyCreationReady
+        generationSubmitted = taskPrefs.getBoolean("submitted_${taskId}", false)
+        historyFinalized = taskPrefs.getBoolean("finalized_${taskId}", false)
+        runCatching {
+            val savedPaths = JSONArray(taskPrefs.getString("storage_paths_${taskId}", "[]"))
+            for (index in 0 until savedPaths.length()) uploadedResultPaths.add(savedPaths.optString(index))
+            val savedUrls = JSONArray(taskPrefs.getString("result_urls_${taskId}", "[]"))
+            for (index in 0 until savedUrls.length()) uploadedResultUrls.add(savedUrls.optString(index))
+            downloadedResultCount.set(uploadedResultPaths.size)
+        }
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         // Keep the attempt count when Android recreates this Activity or the WebView.
         // A fresh task receives a new taskId from the Generate screen.
@@ -281,6 +294,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         runPromptAutomation(taskPrompt, 0)
     }
 
+    private fun persistTaskState() {
+        val prefs = getSharedPreferences("flowgen_generation_tasks", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("history_row_${taskId}", historyRowId)
+            .putBoolean("submitted_${taskId}", generationSubmitted)
+            .putBoolean("finalized_${taskId}", historyFinalized)
+            .putString("storage_paths_${taskId}", JSONArray(uploadedResultPaths.toList()).toString())
+            .putString("result_urls_${taskId}", JSONArray(uploadedResultUrls.toList()).toString())
+            .apply()
+    }
+
     private fun createGenerationHistory() {
         if (historyCreationStarted) return
         historyCreationStarted = true
@@ -327,6 +351,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 historyRowId = row?.optString("id").orEmpty()
                 check(historyRowId.isNotBlank()) { "Supabase tidak mengembalikan ID riwayat generate." }
                 historyCreationReady = true
+                persistTaskState()
                 handler.post {
                     if (!isFinishing && !isDestroyed) {
                         setTaskStatus("Tugas tercatat", "Menjalankan otomatisasi Google Flow pada akun terpilih…")
@@ -964,11 +989,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             when (raw?.trim('"')) {
                 "GENERATE_CLICKED" -> {
                     generationSubmitted = true
+                    persistTaskState()
                     setTaskStatus("Google Flow sedang membuat hasil", "Generasi dimulai otomatis. FLOWGEN sedang memantau status dan menunggu hasil siap diunduh.")
                     monitorGenerationCompletion()
                 }
                 "ALREADY_CLICKED" -> {
                     generationSubmitted = true
+                    persistTaskState()
                     setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda.")
                 }
                 "PROMPT_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
@@ -1094,6 +1121,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultUrls.add(signedUrl)
                 downloadedResultCount.incrementAndGet()
+                persistTaskState()
                 handler.post {
                     if (!isFinishing && !isDestroyed) {
                         setTaskStatus(
@@ -1197,6 +1225,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun finishGenerationSuccess() {
         if (historyFinalized || isFinishing || isDestroyed) return
         historyFinalized = true
+        persistTaskState()
         completionMonitorRunning = false
         failureMonitorRunning = false
         val savedAt = java.time.Instant.now()
@@ -1243,6 +1272,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun updateGenerationHistoryFailure(message: String) {
         if (historyRowId.isBlank() || historyFinalized) return
         historyFinalized = true
+        persistTaskState()
         val metadata = JSONObject()
             .put("task_id", taskId)
             .put("provider", "google_flow")
@@ -1448,6 +1478,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
         completionMonitorRunning = false
         generationSubmitted = false
+        persistTaskState()
         setTaskStatus("Mencoba ulang generate", "Memulihkan prompt, mempertahankan referensi dan parameter di project yang sama. Percobaan " + (retryCount + 1) + "/3…")
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
@@ -1584,7 +1615,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
                 if (returnedToFlow && !googleSignInStarted && taskPrompt.isNotBlank()) {
                     monitorGenerationFailure()
-                    startTaskAutomation()
+                    if (generationSubmitted) monitorGenerationCompletion() else startTaskAutomation()
                 }
 
                 // Keep this task alive after a real Google sign-in redirect so the
