@@ -52,6 +52,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskPrompt = ""
     private var taskId = ""
     private var taskOutputCount = 1
+    private var taskType = "IMAGE"
+    private var taskModel = ""
+    private var taskRatio = ""
+    private var taskDuration = ""
+    private var taskReferenceUris: List<Uri> = emptyList()
+    private var taskReferenceNames: List<String> = emptyList()
+    private var taskReferencesDelivered = false
+    private var historyRowId = ""
+    private var appUserId = ""
+    private var appAccessToken = ""
+    private var generationSubmitted = false
     private var taskStatusView: TextView? = null
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
@@ -74,6 +85,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val taskJson = intent.getStringExtra(EXTRA_TASK_JSON).orEmpty()
         val task = runCatching { JSONObject(taskJson) }.getOrNull()
         taskPrompt = task?.optString("prompt").orEmpty()
+        taskType = task?.optString("type", "IMAGE") ?: "IMAGE"
+        taskModel = task?.optString("model").orEmpty()
+        taskRatio = task?.optString("ratio").orEmpty()
+        taskDuration = task?.optString("duration").orEmpty()
+        taskReferenceUris = task?.optJSONArray("references")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf { it.isNotBlank() }?.let(Uri::parse)
+            }
+        }.orEmpty()
+        taskReferenceNames = task?.optJSONArray("referenceNames")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf { it.isNotBlank() }
+            }
+        }.orEmpty()
+        appUserId = intent.getStringExtra(EXTRA_APP_USER_ID).orEmpty()
+        appAccessToken = intent.getStringExtra(EXTRA_APP_ACCESS_TOKEN).orEmpty()
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
         retryLogKey = "retry_${accountSlot}_${taskId}"
