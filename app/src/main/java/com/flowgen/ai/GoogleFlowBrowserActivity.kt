@@ -580,6 +580,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   outer: e.outerHTML.slice(0, 900)
                 };
               });
+              // Inspect the editor's top chrome independently from the generic
+              // control list. Flow may render the confirm/check icon as a custom
+              // element or icon-only node without an accessible button label.
+              const headerCandidates = Array.from(document.querySelectorAll(
+                'header, [role="toolbar"], button, [role="button"], [tabindex], mat-icon, svg, [class*="check"], [class*="done"]'
+              )).filter(e => {
+                const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                if (r.width <= 0 || r.height <= 0 || s.display === 'none' || s.visibility === 'hidden') return false;
+                return r.top < 240 && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+              }).slice(0, 180).map((e, i) => {
+                const r = e.getBoundingClientRect();
+                const icon = e.querySelector?.('mat-icon, svg, [data-mat-icon-type]') || (e.tagName === 'MAT-ICON' || e.tagName === 'SVG' ? e : null);
+                const iconText = (icon?.innerText || icon?.textContent || '').trim().slice(0, 80);
+                return {
+                  i, tag: e.tagName.toLowerCase(),
+                  role: e.getAttribute('role') || '',
+                  aria: e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || '',
+                  title: e.getAttribute('title') || e.getAttribute('mattooltip') || '',
+                  text: (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 100),
+                  icon: iconText,
+                  className: (typeof e.className === 'string' ? e.className : '').slice(0, 200),
+                  rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
+                  outer: e.outerHTML.slice(0, 1400)
+                };
+              });
               const failurePattern = /gagal|failed|failure|error|coba lagi|try again|retry|something went wrong|tidak dapat|tidak bisa|quota|limit|policy|safety|blocked|unsupported|unavailable|timeout/i;
               const messages = Array.from(document.querySelectorAll(
                 '[role="alert"],[role="status"],[aria-live],[data-testid],div,span,p'
@@ -596,6 +621,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 url: location.href.split('?')[0].split('#')[0],
                 title: document.title,
                 elements: nodes,
+                headerCandidates: headerCandidates,
                 onboarding: Array.from(document.querySelectorAll('button,[role="button"],body *')).filter(e => {
                   if (!visible(e)) return false;
                   const t = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
