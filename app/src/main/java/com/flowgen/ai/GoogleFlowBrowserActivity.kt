@@ -267,16 +267,27 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               };
               const nodes = Array.from(document.querySelectorAll(
                 'button,[role="button"],input,textarea,[contenteditable="true"],[role="combobox"],[role="radio"],[role="tab"]'
-              )).filter(visible).slice(0, 120).map((e, i) => ({
-                i: i,
-                tag: e.tagName.toLowerCase(),
-                role: e.getAttribute('role') || '',
-                text: (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0, 100),
-                aria: e.getAttribute('aria-label') || '',
-                placeholder: e.getAttribute('placeholder') || '',
-                testid: e.getAttribute('data-testid') || '',
-                type: e.getAttribute('type') || ''
-              }));
+              )).filter(visible).slice(0, 160).map((e, i) => {
+                const r = e.getBoundingClientRect();
+                const svg = e.querySelector('svg');
+                const paths = svg ? Array.from(svg.querySelectorAll('path')).slice(0, 4).map(p => p.getAttribute('d') || '').join('|') : '';
+                return {
+                  i: i,
+                  tag: e.tagName.toLowerCase(),
+                  role: e.getAttribute('role') || '',
+                  text: (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0, 120),
+                  aria: e.getAttribute('aria-label') || '',
+                  title: e.getAttribute('title') || '',
+                  placeholder: e.getAttribute('placeholder') || '',
+                  testid: e.getAttribute('data-testid') || '',
+                  type: e.getAttribute('type') || '',
+                  className: (typeof e.className === 'string' ? e.className : '').slice(0, 180),
+                  rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
+                  svg: svg ? {aria: svg.getAttribute('aria-label') || '', viewBox: svg.getAttribute('viewBox') || '', paths: paths} : null,
+                  parentText: (e.parentElement?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 220),
+                  outer: e.outerHTML.slice(0, 900)
+                };
+              });
               const failurePattern = /gagal|failed|failure|error|coba lagi|try again|retry|something went wrong|tidak dapat|tidak bisa|quota|limit|policy|safety|blocked|unsupported|unavailable|timeout/i;
               const messages = Array.from(document.querySelectorAll(
                 '[role="alert"],[role="status"],[aria-live],[data-testid],div,span,p'
@@ -293,6 +304,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 url: location.href.split('?')[0].split('#')[0],
                 title: document.title,
                 elements: nodes,
+                onboarding: Array.from(document.querySelectorAll('body *')).filter(e => {
+                  if (!visible(e)) return false;
+                  const t = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  return (t === 'get started' || t === 'view all changelogs') && e.children.length < 8;
+                }).slice(0, 8).map(e => ({
+                  tag: e.tagName.toLowerCase(), text: (e.innerText || e.textContent || '').trim().slice(0, 180),
+                  className: (typeof e.className === 'string' ? e.className : '').slice(0, 180),
+                  outer: e.parentElement?.outerHTML.slice(0, 5000) || e.outerHTML.slice(0, 5000)
+                })),
                 messages: uniqueMessages
               });
             })();
@@ -350,12 +370,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
                 };
                 // New accounts may show the Flow welcome/onboarding card over the editor.
-                const getStarted = Array.from(document.querySelectorAll('button,[role="button"]'))
-                  .find(el => visible(el) && normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'get started');
-                if (getStarted) {
-                  getStarted.click();
-                  return 'ONBOARDING_DISMISSED';
-                }
+                const onboardingVisible = Array.from(document.querySelectorAll('button,[role="button"]'))
+                  .some(el => visible(el) && normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'get started');
+                if (onboardingVisible) return 'ONBOARDING_WAIT';
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                   || document.querySelector('[role="textbox"][contenteditable="true"]');
@@ -416,10 +433,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
-                "CLICKED", "EDITOR_TEXTBOX_WAIT", "ONBOARDING_DISMISSED" -> {
+                "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
+                "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi. Tekan ANALISIS UI FLOW untuk memetakan tombol panah.", Toast.LENGTH_LONG).show()
                 "BUTTON_WAIT" -> {
                     if (attempt == 12 && !promptReloadAttempted) {
                         promptReloadAttempted = true
