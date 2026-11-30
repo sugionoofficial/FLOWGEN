@@ -446,8 +446,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     /**
-     * Insert the prepared prompt into the observed Google Flow prompt textbox.
-     * This deliberately does not click Generate; the user reviews the prompt and settings first.
+     * Insert the prepared prompt into the observed Google Flow editor.
+     * After insertion, the task pipeline uploads references, applies settings,
+     * validates the editor state, and submits Generate automatically.
      */
     private fun fillFlowPrompt(prompt: String) {
         if (!::webView.isInitialized || webView.url.isNullOrBlank()) {
@@ -663,6 +664,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
                 "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
+                    if (raw?.trim('"') == "CLICKED") setTaskStatus("Membuka project Google Flow", "Menunggu editor project baru siap…")
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
@@ -680,10 +682,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
                 "AGENT_PANEL_CLOSE_CLICKED" -> {
+                    setTaskStatus("Menutup panel Agent", "Menutup panel chat di sisi kanan sebelum mengubah mode Agent…")
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Panel chat Agent belum berhasil ditutup. Tutup panel kanan secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "AGENT_DISABLED_CLICKED" -> {
+                    setTaskStatus("Mengaktifkan mode Toggle", "Agent Flow sudah dimatikan. Sistem memverifikasi status OFF…")
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Agent Flow belum berhasil dinonaktifkan. Periksa tombol Agen Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
@@ -1661,7 +1665,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else finish()
+        setResult(RESULT_CANCELED)
+        finish()
     }
 
     override fun onDestroy() {
