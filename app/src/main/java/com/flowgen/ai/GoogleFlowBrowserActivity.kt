@@ -160,7 +160,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 14, 16, 14)
-            setBackgroundColor(Color.rgb(238, 23, 23, 28))
+            setBackgroundColor(Color.argb(238, 23, 23, 28))
             elevation = 18f
         }
         panel.addView(TextView(this).apply {
