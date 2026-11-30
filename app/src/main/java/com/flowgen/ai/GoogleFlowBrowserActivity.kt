@@ -430,35 +430,61 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val prefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         val submittedKey = "${retryLogKey}_submitted"
         val baselineKey = "${retryLogKey}_retry_baseline"
+        val signaturesKey = "${retryLogKey}_retry_signatures"
         fun poll() {
             if (!failureMonitorRunning || isFinishing || isDestroyed || !::webView.isInitialized) return
             val submitted = prefs.getBoolean(submittedKey, false)
             val baseline = prefs.getInt(baselineKey, -1)
+            val baselineSignatures = JSONObject.quote(prefs.getString(signaturesKey, "[]").orEmpty())
             val safeTaskId = JSONObject.quote(taskId)
             val script = """
                 (function() {
                   const taskKey = $safeTaskId;
                   const submittedKey = 'flowgen:' + taskKey + ':submitted';
                   const baselineKey = 'flowgen:' + taskKey + ':baseline';
+                  const signaturesKey = 'flowgen:' + taskKey + ':signatures';
                   const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
                   const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
                     const label=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();
                     return label==='coba lagi'||(e.getAttribute('aria-label')||'').trim().toLowerCase()==='coba lagi';
+                  });
+                  const signatures = () => retries().map(e => {
+                    const card=e.closest('article,[role="listitem"],[data-testid]')||e.parentElement?.parentElement||e.parentElement;
+                    const body=((card&&(card.innerText||card.textContent))||(e.innerText||e.textContent)||'').replace(/\\s+/g,' ').trim().toLowerCase().slice(0,500);
+                    return ((e.getAttribute('aria-label')||'coba lagi').trim().toLowerCase()+'|'+body);
                   });
                   if (!window.__flowgenFailureListener) {
                     window.__flowgenFailureListener=true;
                     window.__flowgenGenerateClicked=localStorage.getItem(submittedKey)==="1"||$submitted;
                     const saved=parseInt(localStorage.getItem(baselineKey)||'',10);
                     window.__flowgenRetryBaseline=Number.isFinite(saved)?saved:($baseline>=0?$baseline:retries().length);
+                    try { window.__flowgenRetrySignatures=JSON.parse(localStorage.getItem(signaturesKey)||$baselineSignatures||'[]'); } catch(e) { window.__flowgenRetrySignatures=[]; }
                     document.addEventListener("click",function(event){
                       const target=event.target&&event.target.closest?event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]'):null;
-                      if(target){window.__flowgenGenerateClicked=true;window.__flowgenFailureHandled=false;window.__flowgenRetryBaseline=retries().length;localStorage.setItem(submittedKey,"1");localStorage.setItem(baselineKey,String(window.__flowgenRetryBaseline));}
+                      if(target){
+                        window.__flowgenGenerateClicked=true;
+                        window.__flowgenFailureHandled=false;
+                        window.__flowgenRetryBaseline=retries().length;
+                        window.__flowgenRetrySignatures=signatures();
+                        localStorage.setItem(submittedKey,"1");
+                        localStorage.setItem(baselineKey,String(window.__flowgenRetryBaseline));
+                        localStorage.setItem(signaturesKey,JSON.stringify(window.__flowgenRetrySignatures));
+                      }
                     },true);
                   }
                   if(!window.__flowgenGenerateClicked||window.__flowgenFailureHandled)return JSON.stringify({submitted:!!window.__flowgenGenerateClicked});
                   const current=retries();
-                  if(current.length<=window.__flowgenRetryBaseline)return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline});
-                  const retry=current[current.length-1];window.__flowgenFailureHandled=true;window.__flowgenGenerateClicked=false;localStorage.removeItem(submittedKey);
+                  const currentSignatures=signatures();
+                  const previous=Array.isArray(window.__flowgenRetrySignatures)?window.__flowgenRetrySignatures:[];
+                  const changed=currentSignatures.findIndex(sig=>!previous.includes(sig));
+                  if(current.length<=window.__flowgenRetryBaseline&&changed<0)
+                    return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline,signatures:JSON.stringify(previous)});
+                  if(changed<0&&current.length<=previous.length)
+                    return JSON.stringify({submitted:true,baseline:window.__flowgenRetryBaseline,signatures:JSON.stringify(previous)});
+                  const retry=current[Math.max(0,changed<0?current.length-1:changed)];
+                  window.__flowgenFailureHandled=true;
+                  window.__flowgenGenerateClicked=false;
+                  localStorage.removeItem(submittedKey);
                   const card=retry.closest("[data-testid],article,[role=\"listitem\"],section,div")||retry.parentElement;
                   const message=(card&&(card.innerText||card.textContent)||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim().slice(0,350);
                   return JSON.stringify({failed:true,submitted:false,message:message});
@@ -469,9 +495,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if(decoded.startsWith("{")) {
                     val result=runCatching { JSONObject(decoded) }.getOrNull()
                     if(result!=null) {
-                        if(result.optBoolean("submitted")) prefs.edit().putBoolean(submittedKey,true).putInt(baselineKey,result.optInt("baseline",baseline)).apply()
+                        if(result.optBoolean("submitted")) {
+                            val edit=prefs.edit().putBoolean(submittedKey,true).putInt(baselineKey,result.optInt("baseline",baseline))
+                            result.optString("signatures").takeIf { it.isNotBlank() }?.let { edit.putString(signaturesKey,it) }
+                            edit.apply()
+                        }
                         if(result.optBoolean("failed")) {
-                            prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).apply()
+                            prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).putString(signaturesKey,"[]").apply()
                             handleDetectedGenerationFailure(result.optString("message"))
                         }
                     }
