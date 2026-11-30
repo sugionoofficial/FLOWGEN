@@ -19,7 +19,8 @@ val releaseSigningProps = Properties().apply {
         rootProject.file("keystore.properties"),
         rootProject.file(".github/signing/keystore.properties")
     )
-    candidates.firstOrNull { it.exists() }?.inputStream().use { load(it) }
+    val propsFile = candidates.firstOrNull { it.exists() }
+    if (propsFile != null) propsFile.inputStream().use { load(it) }
 }
 val releaseStoreFile: String? = releaseSigningProps.getProperty("storeFile")
     ?.takeIf { rootProject.file(it).exists() }
