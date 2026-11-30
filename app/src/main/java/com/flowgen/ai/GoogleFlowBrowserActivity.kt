@@ -971,34 +971,36 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'ASSET_SELECTED';
               }
 
-              // Close the prompt's "add material" popover first. It can remain
-              // expanded over the sidebar and interfere with the separate project
-              // asset uploader. Do not open this menu as an upload fallback.
+              // Reference upload starts from the plus button INSIDE the prompt
+              // composer, not the separate media/library button at the top or sidebar.
               const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
                 || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
-              if (addButton && addButton.getAttribute('aria-expanded') === 'true') {
+              if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+
+              if (addButton.getAttribute('aria-expanded') !== 'true') {
                 addButton.click();
-                window.__flowgenMaterialMenuOpened = false;
-                window.__flowgenUploadMediaClicked = false;
-                window.__flowgenReferencePickerOpened = false;
-                return 'MATERIAL_MENU_CLOSED';
+                return 'PROMPT_ADD_MENU_OPENED';
               }
 
-              // Start upload only through the actual Google Flow "Upload media"
-              // button. Its native file-input activation is what reaches Android's
-              // WebChromeClient.onShowFileChooser and supplies the selected URIs.
-              const uploadMedia = document.querySelector('button.sidebar-upload-btn')
-                || controls.find(e => norm(e.getAttribute('aria-label')) === 'upload media')
-                || controls.find(e => norm((e.innerText || e.textContent || '').trim()) === 'upload media');
-              if (uploadMedia && !window.__flowgenUploadMediaClicked) {
-                window.__flowgenUploadMediaClicked = true;
-                uploadMedia.click();
-                return 'UPLOAD_MEDIA_CLICKED';
+              // Once the prompt menu is expanded, choose its visible upload action.
+              // Do not click the top toolbar's "Menu tambahkan media" or sidebar uploader.
+              const uploadOption = controls.find(e => {
+                if (e === addButton || !visible(e)) return false;
+                const label = labelOf(e);
+                const role = norm(e.getAttribute('role'));
+                return (role === 'menuitem' || e.tagName === 'BUTTON' || role === 'button')
+                  && (label.includes('upload') || label.includes('unggah'))
+                  && (label.includes('media') || label.includes('file') || label.includes('gambar')
+                    || label.includes('video') || label.includes('image'));
+              });
+              if (uploadOption) {
+                uploadOption.click();
+                return 'PROMPT_UPLOAD_OPTION_CLICKED';
               }
 
-              // A hidden input's presence does not mean it can be activated safely
-              // by evaluateJavascript. Wait for the real button's chooser callback.
-              return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
+              // The menu may animate/render asynchronously; keep it open and inspect
+              // again on the next poll. Android's chooser callback is handled natively.
+              return 'PROMPT_ADD_MENU_WAITING';
             })();
         """.trimIndent()
         setTaskStatus(
@@ -1024,18 +1026,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Referensi belum terpasang", "Aset ditemukan, tetapi belum terdeteksi pada kotak prompt. Generate tidak dijalankan.", false)
                 }
-                "MATERIAL_MENU_CLOSED" -> {
-                    setTaskStatus("Menutup menu bahan", "Menutup popover prompt agar tombol Upload media di panel aset dapat dijalankan…")
+                "PROMPT_ADD_MENU_OPENED" -> {
+                    setTaskStatus("Membuka menu referensi prompt", "Membuka pilihan tambah bahan dari tombol + di dalam blok prompt…")
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
-                    else setTaskStatus("Menu bahan tidak dapat ditutup", "Upload dihentikan; menu tambah bahan masih menghalangi alur upload.", false)
+                    else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                 }
-                "UPLOAD_MEDIA_CLICKED", "WAITING_FOR_NATIVE_FILE_CHOOSER" -> {
+                "PROMPT_ADD_MENU_WAITING" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
+                }
+                "PROMPT_UPLOAD_OPTION_CLICKED" -> {
+                    setTaskStatus("Membuka pemilih file", "Opsi upload dari menu + prompt dipilih. Menunggu pemilih file Android…")
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus(
-                        "Pemilih file Android tidak terbuka",
-                        "Tombol Upload media sudah dicoba, tetapi Android belum memanggil file chooser. Upload dihentikan dan Generate tidak dijalankan.",
-                        false
-                    )
+                    else setTaskStatus("Pemilih file Android tidak terbuka", "Opsi upload prompt sudah dipilih, tetapi Android tidak memanggil file chooser. Generate dihentikan.", false)
+                }
+                "PROMPT_ADD_BUTTON_NOT_FOUND" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Tombol + prompt tidak ditemukan", "Google Flow belum menampilkan tombol Tambahkan bahan ke kotak perintah.", false)
                 }
                 else -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
