@@ -1143,6 +1143,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+            handleFlowDownload(url, userAgent, contentDisposition, mimeType)
+        }
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progress.progress = newProgress
