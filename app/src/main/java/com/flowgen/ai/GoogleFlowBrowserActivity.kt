@@ -1035,6 +1035,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 completionMonitorRunning = false
                 return
             }
+            if (activeResultDownloads.get() > 0) {
+                polls += 1
+                handler.postDelayed({ poll() }, 2000L)
+                return
+            }
             val script = """
                 (function() {
                   const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
@@ -1182,6 +1187,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             })();
         """.trimIndent()
         webView.evaluateJavascript(script, null)
+        handler.postDelayed({
+            val timedOut = synchronized(blobTransferLock) {
+                if (blobTransferSourceUrl != downloadUrl) {
+                    false
+                } else {
+                    runCatching { blobTransferStream?.close() }
+                    runCatching { blobTransferFile?.delete() }
+                    blobTransferStream = null
+                    blobTransferFile = null
+                    blobTransferName = ""
+                    blobTransferMime = ""
+                    blobTransferSourceUrl = ""
+                    true
+                }
+            }
+            if (timedOut) {
+                recordResultDownloadFailure(downloadUrl, "Transfer file hasil Google Flow melewati batas waktu 10 menit.")
+                finishActiveResultDownload()
+            }
+        }, 600000L)
     }
 
     private inner class FlowGenJavascriptBridge {
@@ -1257,7 +1282,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val finalMime = resolveResultMimeType(mimeType, fileName)
                 val index = downloadedResultCount.get() + 1
                 val storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
-                uploadedResultPaths.add(storagePath)
+                if (!uploadedResultPaths.contains(storagePath)) uploadedResultPaths.add(storagePath)
                 persistTaskState()
                 persistUploadedPathsToHistory()
                 val signedUrl = createResultSignedUrl(storagePath)
