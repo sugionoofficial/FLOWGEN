@@ -25,7 +25,7 @@ Deno.serve(async (req: Request) => {
   const cutoff = now.toISOString();
   const query = new URLSearchParams({
     select: "id,user_id,metadata",
-    status: "in.(success,failed)",
+    status: "in.(success,failed,processing)",
     limit: "100",
   });
   query.set("metadata->>expires_at", "lt." + cutoff);
