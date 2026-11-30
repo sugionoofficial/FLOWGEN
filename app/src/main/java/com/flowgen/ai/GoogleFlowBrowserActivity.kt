@@ -222,7 +222,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         ))
         if (automationMode) {
             val overlay = FrameLayout(this).apply {
-                setBackgroundColor(browserBgColor)
+                // The overlay hosts only FLOWGEN's monitoring panel. A full-screen
+                // opaque background hid the already-loaded Google Flow WebView,
+                // making the project appear as a blank black page.
+                setBackgroundColor(Color.TRANSPARENT)
                 isClickable = true
                 isFocusable = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
