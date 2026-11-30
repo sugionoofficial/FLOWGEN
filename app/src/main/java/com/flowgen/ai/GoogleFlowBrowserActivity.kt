@@ -826,7 +826,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'TYPE_SET';
               }
 
-              const ratioRadio = radios.find(e => radioLabel(e) === norm(wantedRatio));
+              const ratioRadio = radios.find(e => radioLabel(e).includes(norm(wantedRatio)));
               if (!ratioRadio) return 'RATIO_CONTROL_WAIT';
               if (!selected(ratioRadio)) {
                 ratioRadio.click();
@@ -839,6 +839,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const modelOption = menuItems.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
                 if (modelOption) {
                   modelOption.click();
+                  window.__flowgenSettingsOpened = false;
                   return 'MODEL_SET';
                 }
                 const modelTrigger = document.querySelector('button[aria-label="Pilih rangkaian model"]');
@@ -862,6 +863,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (!summary.includes(norm(wantedModel))
                 || !summary.includes(ratioToken)
                 || !summary.includes(wantedOutput)) return 'SETTINGS_VERIFY_WAIT';
+              window.__flowgenTaskSettingsVerified = {
+                type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
+              };
+              settings.click();
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
@@ -918,16 +923,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
               const summary = norm(settings && (settings.innerText||settings.textContent));
               const ratioToken = 'crop_' + expectedRatio.replace(/:/g, '_');
-              if (!summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
-              const typeRadio = Array.from(document.querySelectorAll('button[role="radio"],[role="radio"]')).find(e => {
-                const label=norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||''));
-                return expectedType==='video' ? label.includes('video') : label.includes('gambar');
-              });
-              if (typeRadio && !(typeRadio.getAttribute('aria-checked')==='true'||typeRadio.getAttribute('aria-pressed')==='true'||typeRadio.classList.contains('checked')||typeRadio.classList.contains('mdc-radio--selected'))) return 'TYPE_VERIFY_WAIT';
+              const configured = window.__flowgenTaskSettingsVerified;
+              if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)
+                || configured.ratio!==expectedRatio || configured.output!==expectedOutput
+                || !summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
               const agent = buttons.find(e => norm(e.getAttribute('aria-label'))==='agen flow');
-              if (agent && !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
+              if (!agent || !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
               const generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]');
               if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
+              Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(visible).forEach(e => {
+                const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
+                if (/download|unduh/.test(label)) e.setAttribute('data-flowgen-old-download', '1');
+              });
               window.__flowgenAutoGenerateClicked = true;
               generate.click();
               return 'GENERATE_CLICKED';
@@ -939,6 +946,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "GENERATE_CLICKED" -> {
                     generationSubmitted = true
                     setTaskStatus("Google Flow sedang membuat hasil", "Generasi dimulai otomatis. FLOWGEN sedang memantau status dan menunggu hasil siap diunduh.")
+                    monitorGenerationCompletion()
                 }
                 "ALREADY_CLICKED" -> {
                     generationSubmitted = true
