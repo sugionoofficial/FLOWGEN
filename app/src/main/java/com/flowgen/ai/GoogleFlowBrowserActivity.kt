@@ -1073,8 +1073,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val finalMime = resolveResultMimeType(mimeType, safeName)
                 val index = downloadedResultCount.get() + 1
                 val storagePath = uploadResultToSupabase(file, safeName, finalMime, index)
-                val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultPaths.add(storagePath)
+                val signedUrl = createResultSignedUrl(storagePath)
                 uploadedResultUrls.add(signedUrl)
                 downloadedResultCount.incrementAndGet()
                 handler.post {
@@ -1167,7 +1167,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val signed = JSONObject(response).optString("signedURL")
             .ifBlank { JSONObject(response).optString("signedUrl") }
         check(signed.isNotBlank()) { "Supabase tidak mengembalikan signed URL." }
-        return if (signed.startsWith("http")) signed else BuildConfig.SUPABASE_URL.trimEnd('/') + signed
+        if (signed.startsWith("http")) return signed
+        val base = BuildConfig.SUPABASE_URL.trimEnd('/')
+        val relative = signed.trimStart('/')
+        return if (relative.startsWith("storage/v1/")) base + "/" + relative
+        else base + "/storage/v1/" + relative
     }
 
     private fun finishGenerationSuccess() {
@@ -1229,6 +1233,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             .put("account_slot", accountSlot)
             .put("error", message.take(500))
             .put("storage_paths", JSONArray(uploadedResultPaths.toList()))
+            .put("results_saved_at", java.time.Instant.now().toString())
+            .put("expires_at", java.time.Instant.now().plusSeconds(86400).toString())
         Thread({
             runCatching {
                 patchGenerationHistory(
