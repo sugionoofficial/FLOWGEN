@@ -58,7 +58,32 @@ jobs:
           EOF
 
       - name: Compile debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:assembleDebug 2>&1 | tee gradle-debug.log
+
+      - name: Surface Gradle errors
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### Gradle debug build failure"
+            echo '```'
+            grep -E "^e: |error:|FAILURE:|What went wrong|Caused by:|> Could not|> A problem" gradle-debug.log | head -n 80 || true
+            echo '--- tail ---'
+            tail -n 60 gradle-debug.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Gradle log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-debug-log
+          path: gradle-debug.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
