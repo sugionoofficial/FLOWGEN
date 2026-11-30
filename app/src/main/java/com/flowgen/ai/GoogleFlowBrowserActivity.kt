@@ -73,6 +73,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var historyCreationReady = false
     private var completionMonitorRunning = false
     private var historyFinalized = false
+    private var historyFinalizeInProgress = false
     private val resultDownloadFailures = AtomicInteger(0)
     private val downloadedResultCount = AtomicInteger(0)
     private val activeResultDownloads = AtomicInteger(0)
@@ -1223,9 +1224,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun finishGenerationSuccess() {
-        if (historyFinalized || isFinishing || isDestroyed) return
-        historyFinalized = true
-        persistTaskState()
+        if (historyFinalized || historyFinalizeInProgress || isFinishing || isDestroyed) return
+        historyFinalizeInProgress = true
         completionMonitorRunning = false
         failureMonitorRunning = false
         val savedAt = java.time.Instant.now()
@@ -1248,9 +1248,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             .put("result_urls", JSONArray(uploadedResultUrls.toList()))
             .put("metadata", metadata)
         Thread({
-            try {
-                patchGenerationHistory(body)
-                handler.post {
+            var lastError: Exception? = null
+            var success = false
+            repeat(3) { attempt ->
+                try {
+                    patchGenerationHistory(body)
+                    success = true
+                    return@repeat
+                } catch (error: Exception) {
+                    lastError = error
+                    if (attempt < 2) Thread.sleep(1500L)
+                }
+            }
+            handler.post {
+                historyFinalizeInProgress = false
+                if (success) {
+                    historyFinalized = true
+                    persistTaskState()
                     if (!isFinishing && !isDestroyed) {
                         setTaskStatus(
                             "GENERATE BERHASIL",
@@ -1258,21 +1272,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             false
                         )
                     }
-                }
-            } catch (error: Exception) {
-                handler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        setTaskStatus("Hasil tersimpan, pembaruan riwayat gagal", error.message ?: "Status riwayat Supabase gagal diperbarui.", false)
-                    }
+                } else if (!isFinishing && !isDestroyed) {
+                    setTaskStatus("Hasil tersimpan, riwayat sedang dicoba ulang", lastError?.message ?: "Pembaruan riwayat Supabase gagal.", true)
+                    handler.postDelayed({ finishGenerationSuccess() }, 5000L)
                 }
             }
         }, "FlowGen-History-Success").start()
     }
 
     private fun updateGenerationHistoryFailure(message: String) {
-        if (historyRowId.isBlank() || historyFinalized) return
-        historyFinalized = true
-        persistTaskState()
+        if (historyRowId.isBlank() || historyFinalized || historyFinalizeInProgress) return
+        historyFinalizeInProgress = true
         val metadata = JSONObject()
             .put("task_id", taskId)
             .put("provider", "google_flow")
@@ -1285,14 +1295,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             .put("storage_paths", JSONArray(uploadedResultPaths.toList()))
             .put("results_saved_at", java.time.Instant.now().toString())
             .put("expires_at", java.time.Instant.now().plusSeconds(86400).toString())
+        val body = JSONObject()
+            .put("status", "failed")
+            .put("result_urls", JSONArray(uploadedResultUrls.toList()))
+            .put("metadata", metadata)
         Thread({
-            runCatching {
-                patchGenerationHistory(
-                    JSONObject()
-                        .put("status", "failed")
-                        .put("result_urls", JSONArray(uploadedResultUrls.toList()))
-                        .put("metadata", metadata)
-                )
+            var lastError: Exception? = null
+            var success = false
+            repeat(3) { attempt ->
+                try {
+                    patchGenerationHistory(body)
+                    success = true
+                    return@repeat
+                } catch (error: Exception) {
+                    lastError = error
+                    if (attempt < 2) Thread.sleep(1500L)
+                }
+            }
+            handler.post {
+                historyFinalizeInProgress = false
+                if (success) {
+                    historyFinalized = true
+                    persistTaskState()
+                } else if (!isFinishing && !isDestroyed) {
+                    setTaskStatus("Riwayat gagal diperbarui", lastError?.message ?: "Pembaruan status Supabase gagal.", false)
+                }
             }
         }, "FlowGen-History-Failure").start()
     }
