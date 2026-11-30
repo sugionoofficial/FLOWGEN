@@ -1328,7 +1328,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
             setRequestProperty("Authorization", "Bearer " + appAccessToken)
             setRequestProperty("Content-Type", mimeType)
-            setRequestProperty("x-upsert", "false")
+            setRequestProperty("x-upsert", "true")
         }
         file.inputStream().use { input ->
             connection.outputStream.use { output -> input.copyTo(output) }
