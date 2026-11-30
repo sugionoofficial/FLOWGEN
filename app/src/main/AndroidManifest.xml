@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -33,5 +34,15 @@
         <activity android:name=".GoogleFlowBrowserSlot5Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_5" android:exported="false" android:hardwareAccelerated="true" />
         <activity android:name=".GoogleFlowBrowserSlot6Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_6" android:exported="false" android:hardwareAccelerated="true" />
         <activity android:name=".GoogleFlowBrowserSlot7Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_7" android:exported="false" android:hardwareAccelerated="true" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.flowgen.ai.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
     </application>
 </manifest>

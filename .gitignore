@@ -14,10 +14,17 @@ captures/
 # Signing and secrets
 *.jks
 *.keystore
+*.p12
 keystore.properties
 .env
 .env.*
 !.env.example
+# Stable release signing material is intentionally committed so CI can
+# produce updatable release APKs. Prefer repository secrets when available
+# (the workflow checks secrets first and only falls back to these files).
+!/.github/signing/*.p12
+!/.github/signing/keystore.properties
+.secrets/
 
 # OS
 .DS_Store

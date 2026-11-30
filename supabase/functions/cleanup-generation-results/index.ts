@@ -3,6 +3,9 @@ const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
 const adminKey = secretKeys.default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const allowedCallerKey = publishableKeys.default ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+// Dedicated scheduler token (vault: flowgen_cleanup_token). When configured,
+// the public publishable key alone can no longer invoke this function.
+const cleanupToken = Deno.env.get("CLEANUP_TOKEN") ?? "";
 
 const adminHeaders: Record<string, string> = {
   apikey: adminKey,
@@ -17,7 +20,12 @@ Deno.serve(async (req: Request) => {
   if (!SUPABASE_URL || !adminKey || !allowedCallerKey) {
     return Response.json({ error: "Supabase function secrets are unavailable" }, { status: 500 });
   }
-  if (req.headers.get("apikey") !== allowedCallerKey) {
+  const providedToken = req.headers.get("x-flowgen-cleanup-token") ?? "";
+  const providedKey = req.headers.get("apikey") ?? "";
+  const authorized = cleanupToken
+    ? providedToken === cleanupToken
+    : providedKey === allowedCallerKey;
+  if (!authorized) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -25,7 +33,7 @@ Deno.serve(async (req: Request) => {
   const cutoff = now.toISOString();
   const query = new URLSearchParams({
     select: "id,user_id,metadata",
-    status: "in.(success,failed,processing)",
+    status: "in.(success,failed,processing,cancelled)",
     limit: "100",
   });
   query.set("metadata->>expires_at", "lt." + cutoff);

@@ -107,7 +107,7 @@ private object GenerationHistoryRepository {
             val urls = item.optJSONArray("result_urls") ?: JSONArray()
             val resultLinks = (0 until urls.length()).mapNotNull { urlIndex ->
                 when (val value = urls.opt(urlIndex)) {
-                    is String -> value.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    is String -> value.takeIf { it.startsWith("https://") }
                     else -> null
                 }
             }

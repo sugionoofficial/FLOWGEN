@@ -67,3 +67,116 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+  publish-release:
+    name: Sign and publish release APK
+    needs: assemble-debug
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate preinstalled Android SDK tools
+        shell: bash
+        run: |
+          test -n "$ANDROID_HOME"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Configure Supabase build values
+        run: |
+          cat > local.properties <<EOF
+          sdk.dir=$ANDROID_HOME
+          FLOWGEN_SUPABASE_URL=https://oipycbtmsvundgkxqmuk.supabase.co
+          FLOWGEN_SUPABASE_PUBLISHABLE_KEY=sb_publishable_IItLu3syRLUL_PAGapdt2A_mT6N4_7l
+          EOF
+
+      # Repository secrets take precedence when present; otherwise the
+      # committed .github/signing material is used so release APKs always
+      # share one stable signing key (required for in-app OTA updates).
+      - name: Configure release signing
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.FLOWGEN_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.FLOWGEN_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.FLOWGEN_KEY_ALIAS }}
+          KS_KEY_PASSWORD: ${{ secrets.FLOWGEN_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            printf '%s' "$KS_B64" | base64 -d > flowgen-release.p12
+            cat > keystore.properties <<EOF
+          storeFile=flowgen-release.p12
+          storePassword=$KS_PASSWORD
+          keyAlias=$KS_ALIAS
+          keyPassword=$KS_KEY_PASSWORD
+          EOF
+            echo "Using repository-secret signing key."
+          else
+            cp .github/signing/flowgen-release.p12 flowgen-release.p12
+            sed 's|storeFile=.github/signing/flowgen-release.p12|storeFile=flowgen-release.p12|' \
+              .github/signing/keystore.properties > keystore.properties
+            echo "Using committed fallback signing key."
+          fi
+          cat keystore.properties | sed 's/Password=.*/Password=***/'
+
+      - name: Compile release APK
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -n1)"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          ASSET="flowgen-${VERSION}.apk"
+          cp "$APK" "$ASSET"
+          SHA256="$(sha256sum "$ASSET" | cut -d' ' -f1)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT" 2>/dev/null || true
+          echo "FLOWGEN v${VERSION} sha256=${SHA256}"
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --notes "FLOWGEN v${VERSION} — SHA-256: ${SHA256}"
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "FLOWGEN v${VERSION}" \
+              --notes "FLOWGEN v${VERSION} — SHA-256: ${SHA256}"
+          fi
+          echo "Published $TAG ($ASSET)"
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FLOWGEN-release-apk
+          path: flowgen-*.apk
+          if-no-files-found: error
+          retention-days: 30
