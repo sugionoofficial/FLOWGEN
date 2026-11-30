@@ -1,0 +1,1 @@
+grant select, update on table public.generation_history to service_role;
