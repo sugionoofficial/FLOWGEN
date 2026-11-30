@@ -61,29 +61,18 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          gradle --no-daemon :app:assembleDebug 2>&1 | tee gradle-debug.log
-
-      - name: Surface Gradle errors
-        if: failure()
-        shell: bash
-        run: |
-          {
-            echo "### Gradle debug build failure"
-            echo '```'
-            grep -E "^e: |error:|FAILURE:|What went wrong|Caused by:|> Could not|> A problem" gradle-debug.log | head -n 80 || true
-            echo '--- tail ---'
-            tail -n 60 gradle-debug.log || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Gradle log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-debug-log
-          path: gradle-debug.log
-          if-no-files-found: ignore
-          retention-days: 7
+          if gradle --no-daemon :app:assembleDebug 2>&1 | tee gradle-debug.log; then
+            exit 0
+          fi
+          echo "::error::assembleDebug failed — compiler/Gradle errors follow"
+          grep -E "^e: |^w: error|error: |FAILURE:|What went wrong|Caused by:|> Could not|> A problem|Unresolved reference|Type mismatch|expected" gradle-debug.log \
+            | head -n 60 \
+            | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done
+          echo '--- log tail ---'
+          tail -n 40 gradle-debug.log
+          exit 1
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
