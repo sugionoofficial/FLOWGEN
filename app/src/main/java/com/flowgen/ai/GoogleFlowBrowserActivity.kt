@@ -90,6 +90,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var blobTransferStream: FileOutputStream? = null
     private var blobTransferName = ""
     private var blobTransferMime = ""
+    private var blobTransferSourceUrl = ""
     private var taskStatusView: TextView? = null
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
@@ -1130,16 +1131,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 connection.disconnect()
                 check(file.exists() && file.length() > 0L) { "File hasil Google Flow kosong." }
-                uploadDownloadedResultInBackground(file, safeName, responseMime)
+                uploadDownloadedResultInBackground(file, safeName, responseMime, downloadUrl)
                 file = null
             } catch (error: Exception) {
                 file?.delete()
                 recordResultDownloadFailure(downloadUrl, error.message ?: "Unduhan Google Flow gagal.")
+                finishActiveResultDownload()
             }
         }, "FlowGen-Result-Download").start()
     }
 
     private fun streamBlobResultFromWebView(downloadUrl: String, contentDisposition: String?, mimeType: String?) {
+        synchronized(blobTransferLock) { blobTransferSourceUrl = downloadUrl }
         val urlJson = JSONObject.quote(downloadUrl)
         val tokenJson = JSONObject.quote(blobTransferToken)
         val nameJson = JSONObject.quote(URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType).ifBlank { "flowgen-result" })
@@ -1209,6 +1212,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             val file: File?
             val name: String
             val mime: String
+            val sourceUrl: String
             synchronized(blobTransferLock) {
                 runCatching { blobTransferStream?.flush() }
                 runCatching { blobTransferStream?.close() }
@@ -1216,14 +1220,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 file = blobTransferFile
                 name = blobTransferName
                 mime = blobTransferMime
+                sourceUrl = blobTransferSourceUrl
                 blobTransferFile = null
                 blobTransferName = ""
                 blobTransferMime = ""
+                blobTransferSourceUrl = ""
             }
             if (file != null && file.exists() && file.length() > 0L) {
-                uploadDownloadedResultInBackground(file, name, mime)
+                uploadDownloadedResultInBackground(file, name, mime, sourceUrl)
             } else {
-                recordResultDownloadFailure(null, "File hasil Google Flow kosong setelah dibaca.")
+                recordResultDownloadFailure(sourceUrl, "File hasil Google Flow kosong setelah dibaca.")
+                finishActiveResultDownload()
             }
         }
 
@@ -1236,11 +1243,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 blobTransferStream = null
                 blobTransferFile = null
             }
-            recordResultDownloadFailure(null, message.take(300))
+            val sourceUrl = synchronized(blobTransferLock) { blobTransferSourceUrl.also { blobTransferSourceUrl = "" } }
+            recordResultDownloadFailure(sourceUrl, message.take(300))
+            finishActiveResultDownload()
         }
     }
 
-    private fun uploadDownloadedResultInBackground(file: File, fileName: String, mimeType: String?) {
+    private fun uploadDownloadedResultInBackground(file: File, fileName: String, mimeType: String?, sourceUrl: String? = null) {
         Thread({
             try {
                 val finalMime = resolveResultMimeType(mimeType, fileName)
@@ -1260,7 +1269,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             } catch (error: Exception) {
-                recordResultDownloadFailure(null, error.message ?: "Upload hasil ke Supabase gagal.")
+                recordResultDownloadFailure(sourceUrl, error.message ?: "Upload hasil ke Supabase gagal.")
             } finally {
                 file.delete()
                 finishActiveResultDownload()
@@ -1280,7 +1289,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 setTaskStatus("Unduhan gagal, sistem mencoba kembali", message, true)
             }
         }
-        finishActiveResultDownload()
     }
 
     private fun finishActiveResultDownload() {
