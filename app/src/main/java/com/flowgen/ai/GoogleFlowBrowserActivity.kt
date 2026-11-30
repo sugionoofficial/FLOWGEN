@@ -7,6 +7,7 @@ import android.net.Uri
 import android.content.Intent
 import android.webkit.ValueCallback
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -1135,31 +1136,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
               if (addButton.getAttribute('aria-expanded') !== 'true') {
-                // Angular Material's menu trigger can ignore a synthetic HTMLElement.click()
-                // in some WebView states. Dispatch a complete pointer/mouse activation
-                // sequence on the exact prompt-composer + button, never the top toolbar +.
-                addButton.focus();
+                // Request a trusted Android/WebView touch on the exact prompt + control.
+                // Angular Material may ignore synthetic DOM events in embedded WebViews.
                 const rect = addButton.getBoundingClientRect();
-                const x = rect.left + rect.width / 2;
-                const y = rect.top + rect.height / 2;
-                const pointerOptions = {
-                  bubbles: true, cancelable: true, composed: true,
-                  view: window, clientX: x, clientY: y, pointerId: 1,
-                  pointerType: 'touch', isPrimary: true
-                };
-                try {
-                  addButton.dispatchEvent(new PointerEvent('pointerdown', pointerOptions));
-                  addButton.dispatchEvent(new MouseEvent('mousedown', pointerOptions));
-                  addButton.dispatchEvent(new PointerEvent('pointerup', pointerOptions));
-                  addButton.dispatchEvent(new MouseEvent('mouseup', pointerOptions));
-                } catch (e) {}
-                addButton.dispatchEvent(new MouseEvent('click', {
-                  bubbles: true, cancelable: true, composed: true, view: window,
-                  clientX: x, clientY: y
-                }));
-                // Read state after the event dispatch instead of assuming the menu opened.
-                return addButton.getAttribute('aria-expanded') === 'true'
-                  ? 'PROMPT_ADD_MENU_OPENED' : 'PROMPT_ADD_MENU_ACTIVATION_SENT';
+                return 'PROMPT_ADD_NATIVE_TAP|' + (rect.left + rect.width / 2)
+                  + '|' + (rect.top + rect.height / 2);
               }
 
               // Once the prompt menu is expanded, choose its visible upload action.
@@ -1217,13 +1198,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Blok prompt belum terverifikasi", "FLOWGEN tidak dapat memastikan teks prompt tetap terisi setelah memilih foto.", false)
                 }
-                "PROMPT_ADD_MENU_OPENED", "PROMPT_ADD_MENU_ACTIVATION_SENT" -> {
-                    setTaskStatus(
-                        "Membuka menu referensi prompt",
-                        "Mengaktifkan tombol + di dalam blok prompt dan memverifikasi menu Upload…"
-                    )
+                "PROMPT_ADD_MENU_OPENED" -> {
+                    setTaskStatus("Menu referensi terbuka", "Memeriksa pilihan Upload pada menu tombol + prompt…")
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
                     else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
+                }
+                else -> if (raw?.trim('"')?.startsWith("PROMPT_ADD_NATIVE_TAP|") == true) {
+                    val parts = raw.trim('"').split("|")
+                    val x = parts.getOrNull(1)?.toFloatOrNull()
+                    val y = parts.getOrNull(2)?.toFloatOrNull()
+                    if (x != null && y != null) {
+                        setTaskStatus("Menekan tombol + referensi", "Mengirim sentuhan Android langsung ke tombol + di dalam blok prompt…")
+                        dispatchNativeFlowTap(x, y)
+                        if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 550L)
+                        else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
+                    } else {
+                        setTaskStatus("Koordinat tombol + tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
+                    }
                 }
                 "PROMPT_ADD_MENU_WAITING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
@@ -1242,6 +1233,42 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Upload referensi gagal", "Kontrol upload Google Flow tidak ditemukan atau file tidak dapat dipasang. Generate dihentikan.", false)
                 }
+            }
+        }
+    }
+
+    /**
+     * Sends a real Android touch sequence to a DOM-confirmed Google Flow control.
+     * Coordinates are CSS viewport pixels returned by getBoundingClientRect().
+     * This bypasses Angular Material's occasional rejection of synthetic DOM clicks.
+     */
+    private fun dispatchNativeFlowTap(cssX: Float, cssY: Float) {
+        if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        runOnUiThread {
+            val density = resources.displayMetrics.density
+            val scale = webView.scale.takeIf { it > 0f } ?: 1f
+            val x = cssX * density * scale
+            val y = cssY * density * scale
+            val wasClickable = webView.isClickable
+            val wasFocusable = webView.isFocusable
+            val wasFocusableInTouchMode = webView.isFocusableInTouchMode
+            webView.isClickable = true
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.requestFocus()
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+            val upTime = android.os.SystemClock.uptimeMillis() + 70L
+            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0)
+            try {
+                webView.dispatchTouchEvent(down)
+                webView.dispatchTouchEvent(up)
+            } finally {
+                down.recycle()
+                up.recycle()
+                webView.isClickable = wasClickable
+                webView.isFocusable = wasFocusable
+                webView.isFocusableInTouchMode = wasFocusableInTouchMode
             }
         }
     }
