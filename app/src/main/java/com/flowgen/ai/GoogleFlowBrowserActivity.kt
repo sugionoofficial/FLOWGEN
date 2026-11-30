@@ -345,7 +345,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const path = location.pathname || '/';
               if (location.hostname !== 'flow.google.com') return 'NOT_FLOW';
               if (path.startsWith('/project/')) {
+                const visible = el => {
+                  const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                  return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+                };
+                // New accounts may show the Flow welcome/onboarding card over the editor.
+                const getStarted = Array.from(document.querySelectorAll('button,[role="button"]'))
+                  .find(el => visible(el) && normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'get started');
+                if (getStarted) {
+                  getStarted.click();
+                  return 'ONBOARDING_DISMISSED';
+                }
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                  || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                   || document.querySelector('[role="textbox"][contenteditable="true"]');
                 if (!el) return 'EDITOR_TEXTBOX_WAIT';
                 el.focus();
@@ -404,7 +416,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
-                "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
+                "CLICKED", "EDITOR_TEXTBOX_WAIT", "ONBOARDING_DISMISSED" -> {
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
