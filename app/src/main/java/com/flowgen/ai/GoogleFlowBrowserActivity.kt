@@ -1253,6 +1253,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 blobTransferMime = ""
                 blobTransferSourceUrl = ""
             }
+            if (sourceUrl.isBlank()) return
             if (file != null && file.exists() && file.length() > 0L) {
                 uploadDownloadedResultInBackground(file, name, mime, sourceUrl)
             } else {
@@ -1271,6 +1272,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 blobTransferFile = null
             }
             val sourceUrl = synchronized(blobTransferLock) { blobTransferSourceUrl.also { blobTransferSourceUrl = "" } }
+            if (sourceUrl.isBlank()) return
             recordResultDownloadFailure(sourceUrl, message.take(300))
             finishActiveResultDownload()
         }
@@ -1321,7 +1323,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun finishActiveResultDownload() {
-        val remaining = activeResultDownloads.decrementAndGet().coerceAtLeast(0)
+        val remaining = activeResultDownloads.updateAndGet { (it - 1).coerceAtLeast(0) }
         if (downloadedResultCount.get() >= taskOutputCount && remaining == 0) {
             finishGenerationSuccess()
         }
