@@ -352,7 +352,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         panel.addView(taskCloseView)
         taskCancelView = TextView(this).apply {
             text = "BATALKAN TUGAS"
-            setTextColor(Color(0xFFFF777D))
+            setTextColor(Color.rgb(255, 119, 125))
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
