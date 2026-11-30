@@ -598,7 +598,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   role: e.getAttribute('role') || '',
                   aria: e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || '',
                   title: e.getAttribute('title') || e.getAttribute('mattooltip') || '',
-                  text: (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 100),
+                  text: (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100),
                   icon: iconText,
                   className: (typeof e.className === 'string' ? e.className : '').slice(0, 200),
                   rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
