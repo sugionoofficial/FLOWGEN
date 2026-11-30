@@ -482,18 +482,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const agentSwitch = buttons.find(el =>
                   normalize(el.getAttribute('aria-label')) === 'agen flow'
                 );
-                if (agentSwitch) {
-                  const agentIsOn = agentSwitch.getAttribute('aria-pressed') === 'true'
-                    || agentSwitch.classList.contains('checked');
-                  const agentIsOff = agentSwitch.getAttribute('aria-pressed') === 'false'
-                    || (!agentSwitch.classList.contains('checked')
-                      && agentSwitch.getAttribute('aria-pressed') !== 'true');
-                  if (agentIsOn) {
-                    agentSwitch.click();
-                    return 'AGENT_DISABLED_CLICKED';
-                  }
-                  if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
+                if (!agentSwitch) return 'AGENT_TOGGLE_WAIT';
+                const agentIsOn = agentSwitch.getAttribute('aria-pressed') === 'true'
+                  || agentSwitch.classList.contains('checked');
+                const agentIsOff = agentSwitch.getAttribute('aria-pressed') === 'false'
+                  || (!agentSwitch.classList.contains('checked')
+                    && agentSwitch.getAttribute('aria-pressed') !== 'true');
+                if (agentIsOn) {
+                  agentSwitch.click();
+                  return 'AGENT_DISABLED_CLICKED';
                 }
+                if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
 
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
