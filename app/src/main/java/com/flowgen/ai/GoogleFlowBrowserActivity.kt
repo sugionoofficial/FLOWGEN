@@ -1112,15 +1112,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || e.classList.contains('mdc-radio--selected');
               const radioLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||''));
               const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
-              if (!radios.length) {
-                if (settings && !window.__flowgenSettingsOpened) {
-                  window.__flowgenSettingsOpened = true;
-                  settings.click();
-                  return 'SETTINGS_OPENED';
-                }
-                return 'SETTINGS_CONTROL_WAIT';
-              }
-
+              const inlineControls = document.querySelector('.base-prompt-box .bottom-controls');
+              const inlineButtons = inlineControls
+                ? Array.from(inlineControls.querySelectorAll('button,[role="button"]')).filter(visible) : [];
+              const inlineLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||'')+' '+Array.from(e.querySelectorAll('mat-icon')).map(i=>i.textContent||'').join(' '));
+              const inlineSummary = norm(inlineControls && (inlineControls.innerText||inlineControls.textContent));
+              const ratioTokenInline = 'crop_' + wantedRatio.replace(/:/g, '_');
+              const modelReadyInline = inlineSummary.includes(norm(wantedModel));
+              const ratioReadyInline = inlineSummary.includes(norm(ratioTokenInline)) || inlineSummary.includes(norm(wantedRatio));
+              const outputReadyInline = inlineSummary.includes(wantedOutput);
               const typeRadio = radios.find(e => {
                 const label = radioLabel(e);
                 return wantedType==='video' ? label.includes('video') : label.includes('gambar');
@@ -1131,6 +1131,40 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'TYPE_SET';
               }
 
+              // New mobile Flow composer exposes model, aspect ratio and output
+              // count directly in .bottom-controls instead of the settings drawer.
+              if (inlineControls && !settings) {
+                const menuOptions = Array.from(document.querySelectorAll('[role="menuitem"],[role="option"],button,mat-option'))
+                  .filter(visible);
+                if (!modelReadyInline) {
+                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
+                  if (option) { option.click(); return 'INLINE_MODEL_SET'; }
+                  const trigger = inlineButtons.find(e => /banana|veo|model|model/.test(inlineLabel(e)));
+                  if (trigger) { trigger.click(); return 'INLINE_MODEL_MENU_OPENED'; }
+                  return 'INLINE_MODEL_WAIT';
+                }
+                if (!ratioReadyInline) {
+                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedRatio)
+                    || norm(e.innerText||e.textContent).includes(norm(ratioTokenInline)));
+                  if (option) { option.click(); return 'INLINE_RATIO_SET'; }
+                  const trigger = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)));
+                  if (trigger) { trigger.click(); return 'INLINE_RATIO_MENU_OPENED'; }
+                  return 'INLINE_RATIO_WAIT';
+                }
+                if (!outputReadyInline) {
+                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedOutput));
+                  if (option) { option.click(); return 'INLINE_OUTPUT_SET'; }
+                  const trigger = inlineButtons.find(e => /^x[1-4]$/.test(inlineLabel(e)));
+                  if (trigger) { trigger.click(); return 'INLINE_OUTPUT_MENU_OPENED'; }
+                  return 'INLINE_OUTPUT_WAIT';
+                }
+                window.__flowgenTaskSettingsVerified = {
+                  type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
+                };
+                return 'SETTINGS_VERIFIED_INLINE';
+              }
+
+              if (!settings && !inlineControls) return 'SETTINGS_CONTROL_WAIT';
               const ratioRadio = radios.find(e => radioLabel(e).includes(norm(wantedRatio)));
               if (!ratioRadio) return 'RATIO_CONTROL_WAIT';
               if (!selected(ratioRadio)) {
@@ -1178,11 +1212,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         setTaskStatus("Mengatur parameter Google Flow", "Menerapkan jenis, model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
-                "SETTINGS_VERIFIED" -> {
-                    setTaskStatus("Parameter berhasil diverifikasi", "Jenis, model, rasio, dan jumlah output sesuai pilihan pengguna.")
+                "SETTINGS_VERIFIED", "SETTINGS_VERIFIED_INLINE" -> {
+                    setTaskStatus("Parameter berhasil diverifikasi", "Jenis generate, model, rasio, dan jumlah output sesuai pilihan pengguna.")
                     clickFlowGenerate(0)
                 }
-                "SETTINGS_OPENED", "TYPE_SET", "RATIO_SET", "MODEL_MENU_OPENED", "MODEL_SET", "OUTPUT_SET",
+                "INLINE_MODEL_MENU_OPENED", "INLINE_MODEL_SET", "INLINE_RATIO_MENU_OPENED", "INLINE_RATIO_SET",
+                "INLINE_OUTPUT_MENU_OPENED", "INLINE_OUTPUT_SET", "INLINE_MODEL_WAIT", "INLINE_RATIO_WAIT",
+                "INLINE_OUTPUT_WAIT", "SETTINGS_OPENED", "TYPE_SET", "RATIO_SET", "MODEL_MENU_OPENED", "MODEL_SET", "OUTPUT_SET",
                 "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
                 "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT" -> {
                     if (attempt < 60) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
@@ -1223,10 +1259,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || document.querySelector('[role="textbox"][contenteditable="true"]');
               if (!prompt || norm(prompt.innerText||prompt.textContent) !== norm(expectedPrompt)) return 'PROMPT_VERIFY_WAIT';
               const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
-              const labels = buttons.map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||'')));
-              if (!expectedNames.every(name => labels.some(label => label.includes(norm(name))))) return 'REFERENCES_VERIFY_WAIT';
+              const composer = document.querySelector('.base-prompt-box');
+              if (!composer || !composer.contains(prompt)) return 'PROMPT_COMPOSER_VERIFY_WAIT';
+              const composerLabels = Array.from(composer.querySelectorAll('button,[role="button"],[aria-label],[title]'))
+                .map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||'')));
+              const attachedByName = expectedNames.every(name => composerLabels.some(label => label.includes(norm(name))));
+              const attachedMedia = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
+                .filter(visible).length;
+              if (!attachedByName && attachedMedia < expectedNames.length) return 'REFERENCES_VERIFY_WAIT';
               const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
-              const summary = norm(settings && (settings.innerText||settings.textContent));
+              const inlineControls = composer.querySelector('.bottom-controls');
+              const summary = norm((settings && (settings.innerText||settings.textContent)) || (inlineControls && (inlineControls.innerText||inlineControls.textContent)));
               const ratioToken = 'crop_' + expectedRatio.replace(/:/g, '_');
               const configured = window.__flowgenTaskSettingsVerified;
               if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)
@@ -1234,7 +1277,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || !summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
               const agent = buttons.find(e => norm(e.getAttribute('aria-label'))==='agen flow');
               if (!agent || !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
-              const generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]');
+              let generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]');
+              if (!generate && inlineControls) {
+                generate = Array.from(inlineControls.querySelectorAll('button,[role="button"]')).find(e => {
+                  const iconText = Array.from(e.querySelectorAll('mat-icon')).map(i=>norm(i.textContent)).join(' ');
+                  const label = norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||''));
+                  return iconText.includes('arrow_forward') || label.includes('mulai pembuatan') || label === 'generate';
+                });
+              }
               if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
               Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(visible).forEach(e => {
                 const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
@@ -1259,7 +1309,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     persistTaskState()
                     setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda.")
                 }
-                "PROMPT_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
+                "PROMPT_VERIFY_WAIT", "PROMPT_COMPOSER_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
                 "AGENT_VERIFY_WAIT", "GENERATE_BUTTON_WAIT" -> {
                     if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
                     else setTaskStatus("Validasi Generate gagal", "Prompt, referensi, mode Toggle, atau parameter belum sesuai. Generate tidak dikirim.", false)
