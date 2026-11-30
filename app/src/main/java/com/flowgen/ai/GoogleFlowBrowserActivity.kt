@@ -484,6 +484,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       }
                     },true);
                   }
+                  // Refresh output count on every monitor poll; Flow may update the
+                  // settings control after the click listener has been installed.
+                  const readOutputCount=()=>{
+                    const candidates=Array.from(document.querySelectorAll('button,[role="button"]'))
+                      .filter(visible)
+                      .map(e=>(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim());
+                    const settings=document.querySelector('button[aria-label="Pemicu setelan"]');
+                    if(settings)candidates.unshift((settings.innerText||settings.textContent||'').replace(/\\s+/g,' ').trim());
+                    for(const candidate of candidates){
+                      const match=candidate.match(/(?:^|\\s)x\\s*(\\d+)(?:\\s|$)/i);
+                      if(match){const count=parseInt(match[1],10);if(count>=1&&count<=4)return count;}
+                    }
+                    return window.__flowgenOutputCount||0;
+                  };
+                  const liveOutputCount=readOutputCount();
+                  if(liveOutputCount>0){
+                    window.__flowgenOutputCount=liveOutputCount;
+                    localStorage.setItem(outputCountKey,String(liveOutputCount));
+                  }
                   if(!window.__flowgenGenerateClicked||window.__flowgenFailureHandled)return JSON.stringify({submitted:!!window.__flowgenGenerateClicked});
                   const current=retries();
                   const currentSignatures=signatures();
@@ -508,7 +527,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   }
                   if(!detail)detail=((retry.parentElement&&(retry.parentElement.innerText||retry.parentElement.textContent))||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim();
                   detail=detail.slice(0,300);
-                  const outputCount=window.__flowgenOutputCount||parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
+                  const outputCount=liveOutputCount||window.__flowgenOutputCount||parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
                   const message='Terdeteksi '+newFailureCount+' output gagal pada batch ini. '+detail;
                   return JSON.stringify({failed:true,submitted:false,message:message,failureCount:newFailureCount,outputCount:outputCount});
                 })();
@@ -525,9 +544,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         }
                         if(result.optBoolean("failed")) {
                             prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).putString(signaturesKey,"[]").apply()
+                            val detectedFailures = result.optInt("failureCount", 1).coerceAtLeast(1)
                             val observedOutputCount = result.optInt("outputCount", 0)
+                            // Never report fewer total outputs than confirmed failed cards.
+                            // If Flow's settings control cannot be read, mark the total as
+                            // unknown instead of inventing successful outputs.
                             if (observedOutputCount > 0) taskOutputCount = observedOutputCount
-                            handleDetectedGenerationFailure(result.optString("message"), result.optInt("failureCount", 1))
+                            else if (detectedFailures > taskOutputCount) taskOutputCount = detectedFailures
+                            handleDetectedGenerationFailure(result.optString("message"), detectedFailures)
                         }
                     }
                 }
@@ -539,14 +563,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun handleDetectedGenerationFailure(message: String, detectedFailures: Int) {
         if (isFinishing || isDestroyed) return
         retryCount = (retryCount + 1).coerceAtMost(3)
-        val failedOutputs = detectedFailures.coerceIn(1, taskOutputCount)
-        val successfulOutputs = (taskOutputCount - failedOutputs).coerceAtLeast(0)
+        val failedOutputs = detectedFailures.coerceAtLeast(1)
+        val totalKnown = taskOutputCount >= failedOutputs
+        val totalOutputs = if (totalKnown) taskOutputCount else failedOutputs
+        val successfulOutputs = if (totalKnown) (totalOutputs - failedOutputs).coerceAtLeast(0) else 0
         val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
-        val detailedMessage = "Batch $retryCount/3: $failedOutputs dari $taskOutputCount output gagal, $successfulOutputs berhasil. $message"
+        val detailedMessage = if (totalKnown) "Batch $retryCount/3: $failedOutputs dari $totalOutputs output gagal, $successfulOutputs berhasil. $message" else "Batch $retryCount/3: $failedOutputs output gagal; total output tidak terbaca. $message"
         getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE).edit()
             .putInt(retryLogKey, retryCount)
             .putInt("${retryLogKey}_failed_outputs", failedOutputs)
-            .putInt("${retryLogKey}_total_outputs", taskOutputCount)
+            .putInt("${retryLogKey}_total_outputs", if (totalKnown) totalOutputs else 0)
             .putString("${retryLogKey}_message", detailedMessage)
             .putString("${retryLogKey}_time", timestamp)
             .apply()
