@@ -934,9 +934,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'ASSET_SELECTED';
               }
 
-              // The observed Google Flow asset panel exposes this exact control.
-              const uploadMedia = document.querySelector('button[aria-label="Upload media"]')
-                || controls.find(e => norm(e.getAttribute('aria-label')) === 'upload media');
+              // Google Flow's observed left-panel upload control has no aria-label.
+              // It is exposed as button.sidebar-upload-btn with visible text "Upload media".
+              // Keep aria-label and text fallbacks for other Flow UI variants.
+              const uploadMedia = document.querySelector('button.sidebar-upload-btn')
+                || controls.find(e => norm(e.getAttribute('aria-label')) === 'upload media')
+                || controls.find(e => norm((e.innerText || e.textContent || '').trim()) === 'upload media');
               if (uploadMedia && !window.__flowgenUploadMediaClicked) {
                 window.__flowgenUploadMediaClicked = true;
                 uploadMedia.click();
