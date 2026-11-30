@@ -911,6 +911,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun uploadFlowReferences(attempt: Int) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        // Keep the real Google Flow page visible throughout reference upload so the
+        // user can watch the exact UI state and inspect where automation is waiting.
+        if (taskReferenceUris.isNotEmpty()) revealGoogleFlowPage()
         if (taskReferenceUris.isEmpty()) {
             configureFlowSettings(0)
             return
