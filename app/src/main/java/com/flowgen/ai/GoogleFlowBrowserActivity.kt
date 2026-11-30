@@ -1203,19 +1203,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
                     else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                 }
-                else -> if (raw?.trim('"')?.startsWith("PROMPT_ADD_NATIVE_TAP|") == true) {
-                    val parts = raw.trim('"').split("|")
-                    val x = parts.getOrNull(1)?.toFloatOrNull()
-                    val y = parts.getOrNull(2)?.toFloatOrNull()
-                    if (x != null && y != null) {
-                        setTaskStatus("Menekan tombol + referensi", "Mengirim sentuhan Android langsung ke tombol + di dalam blok prompt…")
-                        dispatchNativeFlowTap(x, y)
-                        if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 550L)
-                        else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
-                    } else {
-                        setTaskStatus("Koordinat tombol + tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
-                    }
-                }
                 "PROMPT_ADD_MENU_WAITING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
                     else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
@@ -1230,8 +1217,24 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     else setTaskStatus("Tombol + prompt tidak ditemukan", "Google Flow belum menampilkan tombol Tambahkan bahan ke kotak perintah.", false)
                 }
                 else -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus("Upload referensi gagal", "Kontrol upload Google Flow tidak ditemukan atau file tidak dapat dipasang. Generate dihentikan.", false)
+                    val response = raw?.trim('"').orEmpty()
+                    if (response.startsWith("PROMPT_ADD_NATIVE_TAP|")) {
+                        val parts = response.split("|")
+                        val x = parts.getOrNull(1)?.toFloatOrNull()
+                        val y = parts.getOrNull(2)?.toFloatOrNull()
+                        if (x != null && y != null) {
+                            setTaskStatus("Menekan tombol + referensi", "Mengirim sentuhan Android langsung ke tombol + di dalam blok prompt…")
+                            dispatchNativeFlowTap(x, y)
+                            if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 550L)
+                            else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
+                        } else {
+                            setTaskStatus("Koordinat tombol + tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
+                        }
+                    } else if (attempt < 120) {
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    } else {
+                        setTaskStatus("Upload referensi gagal", "Kontrol upload Google Flow tidak ditemukan atau file tidak dapat dipasang. Generate dihentikan.", false)
+                    }
                 }
             }
         }
