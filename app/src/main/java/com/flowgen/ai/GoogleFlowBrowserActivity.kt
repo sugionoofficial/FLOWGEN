@@ -49,6 +49,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var retryLogKey = ""
     private var taskPrompt = ""
     private var taskId = ""
+    private var taskOutputCount = 1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +69,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val task = runCatching { JSONObject(taskJson) }.getOrNull()
         taskPrompt = task?.optString("prompt").orEmpty()
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
+        taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
         retryLogKey = "retry_${accountSlot}_${taskId}"
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         // Keep the attempt count when Android recreates this Activity or the WebView.
@@ -222,7 +224,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val count = prefs.getInt(retryLogKey, retryCount)
                 val message = prefs.getString("${retryLogKey}_message", "Belum ada kegagalan yang tertangkap.").orEmpty()
                 val timestamp = prefs.getString("${retryLogKey}_time", "—").orEmpty()
-                val log = "FLOWGEN RETRY LOG\nAkun: ${accountSlot + 1}\nPercobaan gagal: $count/3\nWaktu: $timestamp\nPesan: $message"
+                val failedOutputs = prefs.getInt("${retryLogKey}_failed_outputs", 0)
+                val totalOutputs = prefs.getInt("${retryLogKey}_total_outputs", taskOutputCount)
+                val outputSummary = if (count > 0) "Output gagal batch terakhir: $failedOutputs/$totalOutputs\nOutput berhasil batch terakhir: ${(totalOutputs - failedOutputs).coerceAtLeast(0)}/$totalOutputs" else "Output gagal: —\nOutput berhasil: —"
+                val log = "FLOWGEN RETRY LOG\nAkun: ${accountSlot + 1}\nPercobaan gagal: $count/3\n$outputSummary\nWaktu: $timestamp\nPesan: $message"
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("FLOWGEN retry log", log))
                 Toast.makeText(this@GoogleFlowBrowserActivity, "Log retry disalin.", Toast.LENGTH_SHORT).show()
@@ -506,7 +511,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         }
                         if(result.optBoolean("failed")) {
                             prefs.edit().putBoolean(submittedKey,false).putInt(baselineKey,-1).putString(signaturesKey,"[]").apply()
-                            handleDetectedGenerationFailure(result.optString("message"))
+                            handleDetectedGenerationFailure(result.optString("message"), result.optInt("failureCount", 1))
                         }
                     }
                 }
@@ -515,13 +520,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         poll()
     }
-    private fun handleDetectedGenerationFailure(message: String) {
+    private fun handleDetectedGenerationFailure(message: String, detectedFailures: Int) {
         if (isFinishing || isDestroyed) return
         retryCount = (retryCount + 1).coerceAtMost(3)
+        val failedOutputs = detectedFailures.coerceIn(1, taskOutputCount)
+        val successfulOutputs = (taskOutputCount - failedOutputs).coerceAtLeast(0)
         val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        val detailedMessage = "Batch $retryCount/3: $failedOutputs dari $taskOutputCount output gagal, $successfulOutputs berhasil. $message"
         getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE).edit()
             .putInt(retryLogKey, retryCount)
-            .putString("${retryLogKey}_message", message)
+            .putInt("${retryLogKey}_failed_outputs", failedOutputs)
+            .putInt("${retryLogKey}_total_outputs", taskOutputCount)
+            .putString("${retryLogKey}_message", detailedMessage)
             .putString("${retryLogKey}_time", timestamp)
             .apply()
 
