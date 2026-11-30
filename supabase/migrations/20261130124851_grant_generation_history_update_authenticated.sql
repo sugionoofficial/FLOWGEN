@@ -1,0 +1,1 @@
+grant update on table public.generation_history to authenticated;
