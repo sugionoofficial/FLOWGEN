@@ -1091,7 +1091,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 handler.post {
                     if (!isFinishing && !isDestroyed) {
                         webView.evaluateJavascript(
-                            "document.querySelectorAll('[data-flowgen-auto-download=\\"1\\"]').forEach(e=>e.removeAttribute('data-flowgen-auto-download'));",
+                            "document.querySelectorAll('[data-flowgen-auto-download]').forEach(e=>e.removeAttribute('data-flowgen-auto-download'));",
                             null
                         )
                         setTaskStatus("Unduhan gagal, sistem mencoba kembali", error.message ?: "Terjadi kesalahan saat menyimpan hasil.", true)
