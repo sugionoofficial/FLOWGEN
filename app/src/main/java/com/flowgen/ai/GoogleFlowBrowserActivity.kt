@@ -1135,8 +1135,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
               if (addButton.getAttribute('aria-expanded') !== 'true') {
-                addButton.click();
-                return 'PROMPT_ADD_MENU_OPENED';
+                // Angular Material's menu trigger can ignore a synthetic HTMLElement.click()
+                // in some WebView states. Dispatch a complete pointer/mouse activation
+                // sequence on the exact prompt-composer + button, never the top toolbar +.
+                addButton.focus();
+                const rect = addButton.getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                const pointerOptions = {
+                  bubbles: true, cancelable: true, composed: true,
+                  view: window, clientX: x, clientY: y, pointerId: 1,
+                  pointerType: 'touch', isPrimary: true
+                };
+                try {
+                  addButton.dispatchEvent(new PointerEvent('pointerdown', pointerOptions));
+                  addButton.dispatchEvent(new MouseEvent('mousedown', pointerOptions));
+                  addButton.dispatchEvent(new PointerEvent('pointerup', pointerOptions));
+                  addButton.dispatchEvent(new MouseEvent('mouseup', pointerOptions));
+                } catch (e) {}
+                addButton.dispatchEvent(new MouseEvent('click', {
+                  bubbles: true, cancelable: true, composed: true, view: window,
+                  clientX: x, clientY: y
+                }));
+                // Read state after the event dispatch instead of assuming the menu opened.
+                return addButton.getAttribute('aria-expanded') === 'true'
+                  ? 'PROMPT_ADD_MENU_OPENED' : 'PROMPT_ADD_MENU_ACTIVATION_SENT';
               }
 
               // Once the prompt menu is expanded, choose its visible upload action.
