@@ -1352,34 +1352,48 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 handler.postDelayed({ poll() }, 2000L)
                 return
             }
+            // Google Flow's confirmed image-download path is:
+            // open a successful image -> three-dot menu -> Download media -> 1K.
+            // Never click a generic "download" control elsewhere in the project.
             val script = """
                 (function() {
-                  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const visible=e=>{
+                    if(!e) return false;
+                    const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                    return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+                  };
                   const norm=s=>(s||'').replace(/\\s+/g,' ').trim().toLowerCase();
-                  const candidates=Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(visible);
-                  const target=candidates.find(e=>{
-                    const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
-                    return /download|unduh/.test(label)
-                      && e.getAttribute('data-flowgen-old-download')!=='1'
-                      && e.getAttribute('data-flowgen-auto-download')!=='1';
-                  });
-                  if(target){
-                    target.setAttribute('data-flowgen-auto-download','1');
-                    target.click();
-                    return 'DOWNLOAD_CLICKED';
+                  const menus=Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
+                  const items=menus.flatMap(m=>Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
+                  const oneK=items.find(e=>/^1k(?:\\s|$)/i.test(norm(e.innerText||e.textContent)));
+                  if(oneK && oneK.getAttribute('data-flowgen-1k-clicked')!=='1') {
+                    oneK.setAttribute('data-flowgen-1k-clicked','1');
+                    oneK.click();
+                    return 'DOWNLOAD_1K_SELECTED';
                   }
-                  return 'WAITING';
+                  const downloadMedia=items.find(e=>/download media|unduh media/i.test(norm(e.innerText||e.textContent)));
+                  if(downloadMedia && downloadMedia.getAttribute('data-flowgen-download-menu-clicked')!=='1') {
+                    downloadMedia.setAttribute('data-flowgen-download-menu-clicked','1');
+                    downloadMedia.click();
+                    return 'DOWNLOAD_MENU_OPENED';
+                  }
+                  return location.pathname.includes('/edit/') ? 'WAITING_FOR_DOWNLOAD_MENU' : 'WAITING_FOR_RESULT_EDITOR';
                 })();
             """.trimIndent()
             webView.evaluateJavascript(script) { raw ->
                 when (raw?.trim('"')) {
-                    "DOWNLOAD_CLICKED" -> setTaskStatus(
-                        "Mengunduh hasil Google Flow",
-                        "Mengambil file hasil generasi dan menyiapkannya untuk diunggah ke Supabase…"
+                    "DOWNLOAD_1K_SELECTED" -> setTaskStatus(
+                        "Mengunduh hasil resolusi 1K",
+                        "Opsi 1K dipilih pada menu Download media. FLOWGEN menunggu file unduhan dari Google Flow."
+                    )
+                    "DOWNLOAD_MENU_OPENED" -> setTaskStatus(
+                        "Memilih kualitas unduhan",
+                        "Menu Download media terbuka. Sistem memilih resolusi 1K."
                     )
                     else -> if (polls % 10 == 0) setTaskStatus(
                         "Menunggu hasil Google Flow",
-                        "Generasi masih dipantau. Hasil terunduh: " + downloadedResultCount.get() + "/" + taskOutputCount
+                        "Menunggu gambar hasil dibuka dan menu Download media tersedia. Tersimpan: " +
+                            downloadedResultCount.get() + "/" + taskOutputCount
                     )
                 }
                 polls += 1
@@ -1389,10 +1403,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     completionMonitorRunning = false
                     setTaskStatus(
                         "Hasil belum berhasil diunduh",
-                        "Google Flow belum menyediakan semua tombol unduh setelah 30 menit. Riwayat ditandai gagal.",
+                        "Google Flow belum mengirim file unduhan 1K dalam batas pemantauan 30 menit.",
                         false
                     )
-                    updateGenerationHistoryFailure("Hasil Google Flow tidak dapat diunduh dalam batas pemantauan.")
+                    updateGenerationHistoryFailure("Hasil Google Flow tidak dapat diunduh dalam resolusi 1K.")
                 } else {
                     handler.postDelayed({ poll() }, 2000L)
                 }
