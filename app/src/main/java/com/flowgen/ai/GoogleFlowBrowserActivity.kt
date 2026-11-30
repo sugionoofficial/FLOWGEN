@@ -783,29 +783,56 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
               };
-              const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
-              const labels = buttons.map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||'')));
-              const attached = expected.every(name => labels.some(label => label.includes(norm(name))));
+              const labelOf = e => norm([
+                e.getAttribute('aria-label'), e.getAttribute('title'),
+                e.getAttribute('alt'), e.getAttribute('data-tooltip'),
+                e.innerText, e.textContent
+              ].filter(Boolean).join(' '));
+              const editor = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                || document.querySelector('[role="textbox"][contenteditable="true"]')
+                || document.querySelector('[contenteditable="true"]');
+              const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="option"],mat-option'))
+                .filter(visible);
+
+              // A filename counts as attached only when its control is in the prompt
+              // composer subtree, not merely in the project asset library.
+              const isInsideComposer = candidate => {
+                if (!editor || !candidate) return false;
+                let node = editor;
+                for (let depth=0; node && depth<8; depth++, node=node.parentElement) {
+                  if (node.contains(candidate)) return true;
+                }
+                return false;
+              };
+              const attached = expected.every(name => controls.some(control =>
+                isInsideComposer(control) && labelOf(control).includes(norm(name))
+              ));
               if (attached) return 'REFERENCES_VERIFIED';
 
+              // Google Flow first uploads media to project assets. Select each matching
+              // asset so it is actually attached to the prompt before verification.
+              const assetOptions = controls.filter(control =>
+                expected.some(name => labelOf(control).includes(norm(name)))
+                && !isInsideComposer(control)
+              );
+              if (assetOptions.length) {
+                const option = assetOptions[0];
+                option.click();
+                return 'ASSET_SELECTED';
+              }
+
+              // The observed Google Flow asset panel exposes this exact control.
+              const uploadMedia = document.querySelector('button[aria-label="Upload media"]')
+                || controls.find(e => norm(e.getAttribute('aria-label')) === 'upload media');
+              if (uploadMedia && !window.__flowgenUploadMediaClicked) {
+                window.__flowgenUploadMediaClicked = true;
+                uploadMedia.click();
+                return 'UPLOAD_MEDIA_CLICKED';
+              }
+
               const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
-              const fileInput = fileInputs.find(e => !e.disabled && /image|video/i.test(e.accept||'')) || fileInputs.find(e => !e.disabled);
-              if (fileInput && fileInput.files && fileInput.files.length === expected.length) {
-                const names = Array.from(fileInput.files).map(f => norm(f.name));
-                if (expected.every(name => names.some(fileName => fileName.includes(norm(name)) || norm(name).includes(fileName)))) {
-                  return 'REFERENCE_UPLOAD_WAIT';
-                }
-              }
-
-              const uploadChoice = buttons.find(e => {
-                const label = norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||''));
-                return /upload|unggah|from device|dari perangkat|pilih file/.test(label);
-              });
-              if (uploadChoice) {
-                uploadChoice.click();
-                return 'UPLOAD_OPTION_CLICKED';
-              }
-
+              const fileInput = fileInputs.find(e => !e.disabled && /image|video/i.test(e.accept||''))
+                || fileInputs.find(e => !e.disabled);
               if (fileInput && !window.__flowgenReferencePickerOpened) {
                 window.__flowgenReferencePickerOpened = true;
                 fileInput.click();
@@ -813,7 +840,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               }
 
               const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
-                || buttons.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
+                || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
               if (addButton && !window.__flowgenMaterialMenuOpened) {
                 window.__flowgenMaterialMenuOpened = true;
                 addButton.click();
@@ -822,16 +849,27 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               return 'REFERENCE_UPLOAD_WAIT';
             })();
         """.trimIndent()
-        setTaskStatus("Mengunggah referensi", "Mengirim " + taskReferenceUris.size + " file dan menunggu chip referensi terdeteksi di editor…")
+        setTaskStatus(
+            "Mengunggah referensi",
+            "Mengunggah file ke aset Google Flow, memilih aset, lalu memverifikasi pemasangannya pada kotak prompt…"
+        )
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
                 "REFERENCES_VERIFIED" -> {
-                    setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada prompt Google Flow.")
+                    setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "MATERIAL_MENU_OPENED", "UPLOAD_OPTION_CLICKED", "FILE_PICKER_OPENED", "REFERENCE_UPLOAD_WAIT" -> {
+                "ASSET_SELECTED" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus("Upload referensi belum terverifikasi", "Google Flow belum menampilkan semua file sebagai referensi. Generate tidak dijalankan.", false)
+                    else setTaskStatus("Referensi belum terpasang", "Aset ditemukan, tetapi belum terdeteksi pada kotak prompt. Generate tidak dijalankan.", false)
+                }
+                "UPLOAD_MEDIA_CLICKED", "FILE_PICKER_OPENED", "MATERIAL_MENU_OPENED", "REFERENCE_UPLOAD_WAIT" -> {
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus(
+                        "Upload referensi belum terverifikasi",
+                        "File belum terdeteksi sebagai referensi pada kotak prompt. Periksa apakah file muncul di aset project dan terpasang pada prompt. Generate tidak dijalankan.",
+                        false
+                    )
                 }
                 else -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
@@ -1704,7 +1742,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
