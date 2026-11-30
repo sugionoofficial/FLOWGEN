@@ -47,7 +47,8 @@ object RemoteConfigRepository {
                 imageGenerator = flags.optBoolean("image_generator", false),
                 videoGenerator = flags.optBoolean("video_generator", false),
                 history = flags.optBoolean("history", true),
-                adminCenter = flags.optBoolean("admin_center", true)
+                adminCenter = flags.optBoolean("admin_center", true),
+                announcement = flags.optString("announcement", "").orEmpty()
             )
         } catch (_: Exception) {
             RemoteFeatureConfig()

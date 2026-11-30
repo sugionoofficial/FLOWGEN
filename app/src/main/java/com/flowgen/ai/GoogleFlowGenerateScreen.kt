@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
@@ -71,7 +72,9 @@ private enum class FlowGenerateType { IMAGE, VIDEO }
 fun GoogleFlowGenerateScreen(
     padding: PaddingValues,
     onStartGoogleFlowGeneration: (String, String) -> Unit,
-    enabled: Boolean
+    enabled: Boolean,
+    updateAvailable: Boolean = false,
+    onUpdateClick: () -> Unit = {}
 ) {
     var showFlowWorkspace by remember { mutableStateOf(false) }
 
@@ -81,7 +84,27 @@ fun GoogleFlowGenerateScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("GENERATE", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("GENERATE", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (updateAvailable) {
+                    Text(
+                        text = "Pembaruan tersedia",
+                        color = Color(0xFFFFC46B),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable { onUpdateClick() }
+                            .background(Color(0x33FFC46B), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
             Text("Pilih jenis generasi Google Flow.", color = GenerateMuted, fontSize = 11.sp)
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },

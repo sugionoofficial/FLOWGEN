@@ -12,6 +12,18 @@ val localSecrets = Properties().apply {
 val supabaseUrl = localSecrets.getProperty("FLOWGEN_SUPABASE_URL", "")
 val supabasePublishableKey = localSecrets.getProperty("FLOWGEN_SUPABASE_PUBLISHABLE_KEY", "")
 
+// Release signing: keystore.properties at the repo root (CI writes it from
+// repository secrets when available) or the committed .github/signing files.
+val releaseSigningProps = Properties().apply {
+    val candidates = listOf(
+        rootProject.file("keystore.properties"),
+        rootProject.file(".github/signing/keystore.properties")
+    )
+    candidates.firstOrNull { it.exists() }?.inputStream().use { load(it) }
+}
+val releaseStoreFile: String? = releaseSigningProps.getProperty("storeFile")
+    ?.takeIf { rootProject.file(it).exists() }
+
 android {
     namespace = "com.flowgen.ai"
     compileSdk = 36
@@ -20,10 +32,31 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKey\"")
+    }
+
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseSigningProps.getProperty("storePassword")
+                keyAlias = releaseSigningProps.getProperty("keyAlias")
+                keyPassword = releaseSigningProps.getProperty("keyPassword")
+                storeType = "PKCS12"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
+        }
     }
 
     buildFeatures {

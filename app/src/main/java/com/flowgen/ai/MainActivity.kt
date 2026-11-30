@@ -86,6 +86,8 @@ import com.flowgen.ai.config.RemoteConfigRepository
 import com.flowgen.ai.config.RemoteFeatureConfig
 import com.flowgen.ai.update.AppUpdate
 import com.flowgen.ai.update.UpdateChecker
+import com.flowgen.ai.update.UpdateInstaller
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -182,10 +184,14 @@ private fun FlowGenRoot(
     var signedIn by remember { mutableStateOf(false) }
     var checkingSession by remember { mutableStateOf(true) }
     var update by remember { mutableStateOf<AppUpdate?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<Int?>(null) }
+    var updateNote by remember { mutableStateOf<String?>(null) }
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
     var accountError by remember { mutableStateOf<String?>(null) }
     val rootScope = rememberCoroutineScope()
+    val appContext = LocalContext.current
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
@@ -197,6 +203,7 @@ private fun FlowGenRoot(
         remoteConfig = RemoteConfigRepository.fetch()
         checkingSession = false
         update = runCatching { UpdateChecker.check() }.getOrNull()
+        showUpdateDialog = update != null
     }
 
     if (!recoveryAccessToken.isNullOrBlank()) {
@@ -213,6 +220,8 @@ private fun FlowGenRoot(
             profile = profile,
             remoteConfig = remoteConfig,
             accountError = accountError,
+            updateAvailable = update != null,
+            onUpdateClick = { showUpdateDialog = true },
             onOpenGoogleFlow = onOpenGoogleFlow,
             onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
             onRefreshProfile = {
@@ -240,27 +249,79 @@ private fun FlowGenRoot(
         )
     }
 
-    update?.let { available ->
+    if (showUpdateDialog) update?.let { available ->
+        val installing = updateProgress != null
         AlertDialog(
             onDismissRequest = {
-                if (!available.forceUpdate) update = null
+                if (!available.forceUpdate && !installing) {
+                    showUpdateDialog = false
+                    updateNote = null
+                }
             },
             containerColor = Panel,
             title = {
                 Text("${available.title} ${available.versionName}", color = Color.White, fontWeight = FontWeight.Bold)
             },
             text = {
-                Text(available.message, color = Muted)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(available.message, color = Muted, fontSize = 13.sp)
+                    val progress = updateProgress
+                    if (progress != null) {
+                        Text(
+                            if (progress < 0) "Menyiapkan pemasangan…" else "Mengunduh pembaruan… $progress%",
+                            color = Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    updateNote?.let {
+                        Text(it, color = Color(0xFFFFC46B), fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { onOpenRelease(available.releaseUrl) }) {
-                    Text("Lihat pembaruan", color = Accent, fontWeight = FontWeight.Bold)
+                TextButton(
+                    onClick = {
+                        if (installing) return@TextButton
+                        updateNote = null
+                        updateProgress = 0
+                        UpdateInstaller.downloadAndInstall(
+                            context = appContext,
+                            update = available,
+                            onProgress = { value -> updateProgress = value },
+                            onDone = { error ->
+                                updateProgress = null
+                                if (error == null) {
+                                    updateNote = "Installer sistem terbuka. Ikuti untuk menyelesaikan pembaruan."
+                                } else {
+                                    updateNote = error
+                                }
+                            }
+                        )
+                    },
+                    enabled = !installing
+                ) {
+                    Text(
+                        if (installing) "Memperbarui…" else "Perbarui sekarang",
+                        color = Accent,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
-                if (!available.forceUpdate) {
-                    TextButton(onClick = { update = null }) {
-                        Text("Nanti", color = Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (updateNote != null && available.apkUrl.isNotBlank()) {
+                        TextButton(onClick = { onOpenRelease(available.releaseUrl) }) {
+                            Text("Buka lewat browser", color = Muted)
+                        }
+                    }
+                    if (!available.forceUpdate && !installing) {
+                        TextButton(onClick = {
+                            showUpdateDialog = false
+                            updateNote = null
+                        }) {
+                            Text("Nanti", color = Muted)
+                        }
                     }
                 }
             }
@@ -670,6 +731,8 @@ private fun FlowGenApp(
     profile: UserProfile?,
     remoteConfig: RemoteFeatureConfig,
     accountError: String?,
+    updateAvailable: Boolean,
+    onUpdateClick: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
     onStartGoogleFlowGeneration: (String, String) -> Unit,
     onRefreshProfile: () -> Unit,
@@ -827,7 +890,13 @@ private fun FlowGenApp(
             } else {
                 when (selectedTab) {
                     Tab.Dashboard -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
-                    Tab.Generate -> CreateScreen(padding, onStartGoogleFlowGeneration, remoteConfig)
+                    Tab.Generate -> CreateScreen(
+                        padding,
+                        onStartGoogleFlowGeneration,
+                        remoteConfig,
+                        updateAvailable = updateAvailable,
+                        onUpdateClick = onUpdateClick
+                    )
                     Tab.History -> if (remoteConfig.history) {
                         GenerationHistoryScreen(padding)
                     } else {
@@ -986,11 +1055,19 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
 }
 
 @Composable
-private fun CreateScreen(padding: PaddingValues, onStartGoogleFlowGeneration: (String, String) -> Unit, config: RemoteFeatureConfig) {
+private fun CreateScreen(
+    padding: PaddingValues,
+    onStartGoogleFlowGeneration: (String, String) -> Unit,
+    config: RemoteFeatureConfig,
+    updateAvailable: Boolean = false,
+    onUpdateClick: () -> Unit = {}
+) {
     GoogleFlowGenerateScreen(
         padding = padding,
         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
-        enabled = config.googleFlow
+        enabled = config.googleFlow,
+        updateAvailable = updateAvailable,
+        onUpdateClick = onUpdateClick
     )
 }
 

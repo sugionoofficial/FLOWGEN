@@ -47,6 +47,8 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Subscription changes are performed through the secured Supabase RPC functions `admin_list_subscription_accounts()` and `admin_manage_subscription(...)`.
 - Staff authorization is checked in the database; hiding a staff screen in the Android UI is not a security boundary.
 - Subscription runtime is calculated from the stored expiry timestamp. The displayed countdown is informational; server-side authorization must independently verify expiry before any protected generation or provider operation.
+- Server-side gate: a restrictive RLS policy on `generation_history` (INSERT) and on `storage.objects` for the `generation-results` bucket requires `private.has_active_subscription()` — an active, unexpired subscription. Modified clients cannot bypass this.
+- The baseline schema and RLS policies live in `supabase/migrations/` so a fresh project can be provisioned from the repository alone.
 
 ## Roles and authorization
 
@@ -76,25 +78,26 @@ The app checks this public manifest:
 
 `https://raw.githubusercontent.com/sugionoofficial/FLOWGEN/main/update/update.json`
 
-When the manifest `versionCode` is higher than the installed app version, FLOWGEN displays an update prompt and opens the configured release URL. A native APK update still requires the Android package installer or Google Play; the app cannot silently replace itself.
+When the manifest `versionCode` is higher than the installed app version, FLOWGEN shows an update dialog (plus a badge on the Create screen). From 0.3.0 the dialog downloads the APK in-app (`apkUrl` must be under `https://github.com/sugionoofficial/FLOWGEN/releases/download/`), verifies the optional SHA-256 (`sha256`), and hands the file to the system package installer via `FileProvider` (`REQUEST_INSTALL_PACKAGES`). Android still shows its own install confirmation; the app cannot silently replace itself. The browser release URL remains as a fallback.
+
+Installs built by early CI runs used ephemeral keystores, so the first transition to a release signed with the committed stable key (`.github/signing/`) may require one manual package replace (uninstall/reinstall or "app not installed" fix). Every update after that installs in-app over the previous version.
 
 For a release:
-1. Build and sign the APK/AAB using the same application ID and signing identity.
-2. Increase `versionCode` and update `versionName` in `app/build.gradle.kts`.
-3. Publish the artifact through GitHub Releases or Google Play.
-4. Update `update/update.json` with the release metadata and HTTPS URL.
+1. Increase `versionCode` and update `versionName` in `app/build.gradle.kts`.
+2. Merge to `main`: the `publish-release` job signs with the stable keystore, creates tag `v<versionName>`, and publishes `flowgen-<versionName>.apk`.
+3. Update `update/update.json` with `versionCode`, `apkUrl` pointing at that release asset, optional `sha256`, and `forceUpdate`.
 
 ## Build and CI
 
-The GitHub Actions workflow at `.github/workflows/android-build.yml` runs a debug APK compilation on pushes and pull requests to `main`, and can also be started manually. It builds with JDK 17 and Android SDK API 36, then uploads the debug APK as the `FLOWGEN-debug-apk` artifact for seven days.
-
-Build #30 completed successfully on 2026-11-29 for commit `95f2eb5e4d4e5e6dfa179a93192822c88a4055a8`. This confirms source compilation and APK packaging; it does not confirm end-to-end behavior on a physical Android device.
+The GitHub Actions workflow at `.github/workflows/android-build.yml` runs a debug APK compilation on pushes and pull requests to `main`. On pushes to `main` (outside pull requests) the `publish-release` job additionally assembles a release APK signed with the keystore from `.github/signing/` (overridable via `FLOWGEN_KEYSTORE_*` repository secrets), creates or updates the GitHub release for tag `v<versionName>`, and attaches `flowgen-<versionName>.apk` plus its SHA-256.
 
 The repository does not currently include the Gradle Wrapper. The CI workflow installs the configured Gradle version directly. A successful CI compilation is not a substitute for testing authentication, password recovery, subscriptions, or UI behavior on a physical Android device.
 
 ## Security boundaries
 
-- Never commit `local.properties`, Supabase service-role keys, secret API keys, Google credentials, provider API keys, signing keys, or other secrets.
+- Never commit `local.properties`, Supabase service_role keys, secret API keys, Google credentials, or provider API keys.
+- The release keystore under `.github/signing/` is intentionally committed so CI can produce a stable signing identity for in-app updates; it is not a "secret" in the same class as server keys, but repository access must still be restricted. Optional `FLOWGEN_KEYSTORE_*` Actions secrets override it if you prefer not to keep it in the repo.
+- The cleanup edge function requires the `x-flowgen-cleanup-token` header matching the `CLEANUP_TOKEN` secret (mirrored in Supabase vault `flowgen_cleanup_token`); the publishable key alone no longer authorizes it.
 - FLOWGEN authentication and Google Flow authentication are separate systems.
 - Google sign-in must use Google's supported authentication surfaces.
 - Any FLOWGEN-owned generation endpoint must independently validate the authenticated user and active subscription before processing a request.

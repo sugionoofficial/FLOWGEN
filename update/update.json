@@ -1,9 +1,10 @@
 {
-  "versionCode": 1,
-  "versionName": "0.1.0",
-  "title": "FLOWGEN",
-  "message": "You are using the latest available version.",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/latest",
-  "forceUpdate": false,
-  "publishedAt": "2026-11-29T00:00:00Z"
+  "versionCode": 3,
+  "versionName": "0.3.0",
+  "title": "Pembaruan FlowGen",
+  "message": "Versi baru tersedia: perbaikan proses generate, tombol batal tugas, dan pembaruan otomatis di dalam aplikasi.",
+  "forceUpdate": true,
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.0/flowgen-0.3.0.apk",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.0/flowgen-0.3.0.apk",
+  "sha256": ""
 }

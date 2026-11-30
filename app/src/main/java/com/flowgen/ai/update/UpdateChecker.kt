@@ -13,12 +13,20 @@ data class AppUpdate(
     val title: String,
     val message: String,
     val releaseUrl: String,
-    val forceUpdate: Boolean
+    val forceUpdate: Boolean,
+    /** Direct APK download for in-app install; blank falls back to releaseUrl. */
+    val apkUrl: String,
+    /** Optional SHA-256 (hex) of the APK; verified before install when present. */
+    val sha256: String
 )
 
 object UpdateChecker {
     private const val MANIFEST_URL =
         "https://raw.githubusercontent.com/sugionoofficial/FLOWGEN/main/update/update.json"
+
+    /** Updates may only point at this repository's own release assets. */
+    private const val ALLOWED_RELEASE_PREFIX =
+        "https://github.com/sugionoofficial/FLOWGEN/"
 
     suspend fun check(): AppUpdate? = withContext(Dispatchers.IO) {
         val connection = (URL(MANIFEST_URL).openConnection() as HttpURLConnection).apply {
@@ -39,7 +47,13 @@ object UpdateChecker {
                 "releaseUrl",
                 "https://github.com/sugionoofficial/FLOWGEN/releases/latest"
             )
-            if (!releaseUrl.startsWith("https://github.com/")) return@withContext null
+            if (!releaseUrl.startsWith(ALLOWED_RELEASE_PREFIX)) return@withContext null
+
+            val apkUrl = json.optString("apkUrl").trim()
+                .takeIf {
+                    it.startsWith("https://github.com/sugionoofficial/FLOWGEN/releases/download/")
+                }
+                .orEmpty()
 
             AppUpdate(
                 versionCode = latestCode,
@@ -47,7 +61,11 @@ object UpdateChecker {
                 title = json.optString("title", "FLOWGEN update"),
                 message = json.optString("message", "A new version is available."),
                 releaseUrl = releaseUrl,
-                forceUpdate = json.optBoolean("forceUpdate", false)
+                forceUpdate = json.optBoolean("forceUpdate", false),
+                apkUrl = apkUrl,
+                sha256 = json.optString("sha256").trim().lowercase()
+                    .takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
+                    .orEmpty()
             )
         } finally {
             connection.disconnect()

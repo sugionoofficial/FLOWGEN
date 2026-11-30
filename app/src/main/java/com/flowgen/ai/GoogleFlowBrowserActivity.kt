@@ -96,6 +96,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
     private var taskCloseView: TextView? = null
+    private var taskCancelView: TextView? = null
     private var taskResumeUploadView: TextView? = null
     private var automationStarted = false
     private var flowReadyMonitorRunning = false
@@ -103,6 +104,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Block screenshots/recording of the embedded Google session.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE
+        )
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             showUnsupportedVersion()
             return
@@ -344,7 +350,36 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setOnClickListener { setResult(RESULT_OK); finish() }
         }
         panel.addView(taskCloseView)
+        taskCancelView = TextView(this).apply {
+            text = "BATALKAN TUGAS"
+            setTextColor(Color(0xFFFF777D))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 2)
+            visibility = View.VISIBLE
+            setOnClickListener { cancelActiveTask() }
+        }
+        panel.addView(taskCancelView)
         return panel
+    }
+
+    /** Stop every monitor, mark the history row cancelled, and leave the task screen. */
+    private fun cancelActiveTask() {
+        if (isFinishing || isDestroyed) return
+        completionMonitorRunning = false
+        failureMonitorRunning = false
+        flowReadyMonitorRunning = false
+        automationStarted = false
+        Thread({
+            runCatching {
+                if (historyRowId.isNotBlank() && appAccessToken.isNotBlank()) {
+                    patchGenerationHistory(JSONObject().put("status", "cancelled"))
+                }
+            }
+        }, "FlowGen-History-Cancel").start()
+        setResult(RESULT_CANCELED)
+        finish()
     }
 
     private fun revealGoogleFlowPage() {
@@ -358,6 +393,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             webView.isFocusableInTouchMode = false
             webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             taskOverlayFrame?.visibility = View.VISIBLE
+            taskOverlayFrame?.isClickable = true
+        }
+    }
+
+    /**
+     * Make the Flow WebView touchable for a required manual action (onboarding
+     * consent, image-usage agreement, Google sign-in). Touches pass through the
+     * transparent overlay everywhere except on the FLOWGEN panel itself.
+     */
+    private fun revealFlowForManualTouch() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            window.setBackgroundDrawable(ColorDrawable(browserBgColor))
+            webView.alpha = 1f
+            webView.isClickable = true
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            taskOverlayFrame?.visibility = View.VISIBLE
+            taskOverlayFrame?.isClickable = false
         }
     }
 
@@ -367,6 +422,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             taskDetailView?.text = detail
             taskProgressView?.visibility = if (running) View.VISIBLE else View.GONE
             taskCloseView?.visibility = if (running) View.GONE else View.VISIBLE
+            taskCancelView?.visibility = if (running) View.VISIBLE else View.GONE
         }
     }
 
@@ -535,9 +591,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             } catch (error: Exception) {
+                val raw = error.message.orEmpty()
+                val friendly = when {
+                    raw.contains("row-level security", ignoreCase = true) ||
+                        raw.contains("42501") ||
+                        raw.contains("403") ->
+                        "Langganan tidak aktif atau kedaluwarsa. Server menolak pencatatan generate. Perpanjang langganan di Profile, lalu coba lagi."
+                    else -> raw.ifBlank { "Tidak dapat menyimpan riwayat di Supabase. Generate dihentikan." }
+                }
                 handler.post {
                     if (!isFinishing && !isDestroyed) {
-                        setTaskStatus("Gagal mencatat tugas", error.message ?: "Tidak dapat menyimpan riwayat di Supabase. Generate dihentikan.", false)
+                        setTaskStatus("Gagal mencatat tugas", friendly, false)
                     }
                 }
             }
@@ -781,6 +845,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private var promptReloadAttempted = false
+    private var onboardingManualWaits = 0
+    private var awaitingManualAction = false
+    private var consentManualWaits = 0
 
     /** Poll from Android because Flow navigation may replace the JavaScript context. */
     private fun runPromptAutomation(prompt: String, attempt: Int) {
@@ -802,8 +869,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
                 // New-account Flow wizard: the Continue button becomes enabled only
                 // after its legal/information text has been scrolled to the bottom.
-                const continueButton = buttons.find(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'lanjutkan');
-                const previousButton = buttons.find(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'sebelumnya');
+                const wizardLabel = el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                const continueButton = buttons.find(el => ['lanjutkan','continue','next','berikutnya'].includes(wizardLabel(el)));
+                const previousButton = buttons.find(el => ['sebelumnya','previous','back','kembali'].includes(wizardLabel(el)));
                 if (continueButton && previousButton) {
                   window.__flowgenOnboardingScrollPasses = window.__flowgenOnboardingScrollPasses || 0;
                   const isScrollable = el => {
@@ -847,12 +915,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     && continueButton.getAttribute('aria-disabled') !== 'true'
                     && !continueButton.classList.contains('mat-mdc-button-disabled');
                   if (continueEnabled) {
-                    window.__flowgenOnboardingClicks = window.__flowgenOnboardingClicks || 0;
-                    if (window.__flowgenOnboardingClicks < 12) {
-                      window.__flowgenOnboardingClicks += 1;
-                      continueButton.click();
-                      return 'ONBOARDING_NEXT';
-                    }
+                    // Legal/onboarding consent is never accepted automatically;
+                    // the user taps Continue on the Flow page itself.
+                    return 'ONBOARDING_MANUAL';
                   }
                   return 'ONBOARDING_SCROLL_WAIT';
                 }
@@ -861,18 +926,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const hasLogout = buttons.some(el => normalize(el.innerText || el.textContent || el.getAttribute('aria-label')) === 'logout');
                 const nextButton = buttons.find(el => {
                   const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
-                  return label === 'berikutnya' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+                  return ['berikutnya','next','continue'].includes(label) && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
                 });
                 const visibleCheckboxes = Array.from(document.querySelectorAll('input[type="checkbox"],[role="checkbox"]')).filter(visible);
                 const onboardingCardDetected = hasLogout && (visibleCheckboxes.length >= 1 || !!nextButton);
                 if (onboardingCardDetected) {
-                  window.__flowgenOnboardingClicks = window.__flowgenOnboardingClicks || 0;
-                  if (nextButton && window.__flowgenOnboardingClicks < 12) {
-                    window.__flowgenOnboardingClicks += 1;
-                    nextButton.click();
-                    return 'ONBOARDING_NEXT';
-                  }
-                  return 'ONBOARDING_WAIT';
+                    if (nextButton) return 'ONBOARDING_MANUAL';
+                    return 'ONBOARDING_WAIT';
                 }
                 const onboardingVisible = buttons.some(el => {
                   const label = normalize(el.innerText || el.textContent || el.getAttribute('aria-label'));
@@ -892,11 +952,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // header siblings (session history + Agent settings), not by a generic
                 // close button elsewhere on the page.
                 const rightPanelClose = buttons.find(el => {
-                  if (normalize(el.getAttribute('aria-label')) !== 'tutup') return false;
+                  const closeLabel = normalize(el.getAttribute('aria-label'));
+                  if (!['tutup','close','tutup panel','close panel'].includes(closeLabel)) return false;
                   let header = el.parentElement;
                   for (let depth = 0; depth < 5 && header; depth++, header = header.parentElement) {
                     const labels = Array.from(header.querySelectorAll('button,[role="button"]'))
                       .map(btn => normalize(btn.getAttribute('aria-label') || btn.innerText || btn.textContent));
+                    const hasHistory = labels.some(l => l.includes('histori sesi') || l.includes('session history') || l === 'history');
+                    const hasAgentSettings = labels.some(l => l.includes('setelan agen') || l.includes('agent settings'));
+                    if (hasHistory && hasAgentSettings) return true;
                     if (labels.includes('buka histori sesi') && labels.includes('setelan agen')) return true;
                   }
                   return false;
@@ -907,20 +971,24 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 // The panel is now closed. Only now inspect and operate the Agent
                 // mode switch; this ordering is required by the current Flow UI.
-                const agentSwitch = buttons.find(el =>
-                  normalize(el.getAttribute('aria-label')) === 'agen flow'
-                );
-                if (!agentSwitch) return 'AGENT_TOGGLE_WAIT';
-                const agentIsOn = agentSwitch.getAttribute('aria-pressed') === 'true'
-                  || agentSwitch.classList.contains('checked');
-                const agentIsOff = agentSwitch.getAttribute('aria-pressed') === 'false'
-                  || (!agentSwitch.classList.contains('checked')
-                    && agentSwitch.getAttribute('aria-pressed') !== 'true');
-                if (agentIsOn) {
-                  agentSwitch.click();
-                  return 'AGENT_DISABLED_CLICKED';
+                // When the switch does not exist (locale/UI variant), treat Agent
+                // mode as absent and continue — never block prompt insertion.
+                const agentSwitch = buttons.find(el => {
+                  const l = normalize(el.getAttribute('aria-label'));
+                  return l === 'agen flow' || l === 'flow agent' || l === 'agent flow' || l === 'agent';
+                });
+                if (agentSwitch) {
+                  const agentIsOn = agentSwitch.getAttribute('aria-pressed') === 'true'
+                    || agentSwitch.classList.contains('checked');
+                  const agentIsOff = agentSwitch.getAttribute('aria-pressed') === 'false'
+                    || (!agentSwitch.classList.contains('checked')
+                      && agentSwitch.getAttribute('aria-pressed') !== 'true');
+                  if (agentIsOn) {
+                    agentSwitch.click();
+                    return 'AGENT_DISABLED_CLICKED';
+                  }
+                  if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
                 }
-                if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
 
                 const el = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                   || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
@@ -975,12 +1043,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(script) { raw ->
             when (raw?.trim('"')) {
                 "INSERTED" -> {
+                    // Re-block touches: any manual onboarding/consent step is over.
+                    revealGoogleFlowPage()
                     setTaskStatus("Prompt berhasil dimasukkan", "Menyiapkan file referensi dan parameter generate…")
                     continueTaskAfterPrompt()
                 }
                 "VERIFY" -> Toast.makeText(this, "Prompt dikirim. Periksa kembali teks di kotak prompt.", Toast.LENGTH_LONG).show()
                 "CLICKED", "EDITOR_TEXTBOX_WAIT" -> {
-                    if (raw?.trim('"') == "CLICKED") setTaskStatus("Membuka project Google Flow", "Menunggu editor project baru siap…")
+                    if (raw?.trim('"') == "CLICKED") {
+                        revealGoogleFlowPage()
+                        setTaskStatus("Membuka project Google Flow", "Menunggu editor project baru siap…")
+                    }
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
@@ -996,7 +1069,37 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 900L)
                     else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
-                "ONBOARDING_WAIT" -> Toast.makeText(this, "Kartu onboarding terdeteksi, tetapi tombol lanjut yang aman tidak ditemukan.", Toast.LENGTH_LONG).show()
+                "ONBOARDING_MANUAL" -> {
+                    // Consent/wizard step: hand control to the user, keep waiting.
+                    onboardingManualWaits += 1
+                    revealFlowForManualTouch()
+                    setTaskStatus(
+                        "Selesaikan onboarding Google Flow",
+                        "Gulir teks ketentuan lalu ketuk tombol lanjut (Continue/Lanjutkan) langsung pada halaman Flow. FLOWGEN melanjutkan otomatis setelah wizard selesai."
+                    )
+                    if (onboardingManualWaits < 600) {
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 1200L)
+                    } else {
+                        setTaskStatus(
+                            "Onboarding belum selesai",
+                            "Batas waktu menunggu onboarding tercapai. Selesaikan wizard Google Flow secara manual lalu jalankan generate kembali.",
+                            false
+                        )
+                    }
+                }
+                "ONBOARDING_WAIT" -> {
+                    onboardingManualWaits += 1
+                    revealFlowForManualTouch()
+                    setTaskStatus(
+                        "Google Flow menunggu tindakan Anda",
+                        "Kartu sambutan/onboarding terdeteksi. Ketuk tombol lanjut pada halaman Flow; otomatisasi berlanjut setelahnya."
+                    )
+                    if (onboardingManualWaits < 600) {
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 1200L)
+                    } else {
+                        setTaskStatus("Onboarding belum selesai", "Selesaikan kartu sambutan Google Flow secara manual lalu jalankan generate kembali.", false)
+                    }
+                }
                 "AGENT_PANEL_CLOSE_CLICKED" -> {
                     setTaskStatus("Menutup panel Agent", "Menutup panel chat di sisi kanan sebelum mengubah mode Agent…")
                     if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
@@ -1045,7 +1148,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         // Keep the real Google Flow page visible throughout reference upload so the
         // user can watch the exact UI state and inspect where automation is waiting.
-        if (taskReferenceUris.isNotEmpty()) revealGoogleFlowPage()
+        // While a manual consent action is pending, touches must pass through.
+        if (taskReferenceUris.isNotEmpty()) {
+            if (awaitingManualAction) revealFlowForManualTouch() else revealGoogleFlowPage()
+        }
         if (taskReferenceUris.isEmpty()) {
             configureFlowSettings(0)
             return
@@ -1061,16 +1167,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const expected = $namesJson;
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
               const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container'))
-                .find(dialog => norm(dialog.innerText || dialog.textContent).includes('hak untuk menggunakan gambar ini'));
+                .find(dialog => /hak untuk menggunakan gambar ini|right to use this image|usage rights for this image/i
+                  .test(dialog.innerText || dialog.textContent || ''));
               if (uploadConsent) {
-                const approve = Array.from(uploadConsent.querySelectorAll('button,[role="button"]'))
-                  .find(button => norm(button.innerText || button.textContent || button.getAttribute('aria-label')) === 'setujui'
-                    && !button.disabled && button.getAttribute('aria-disabled') !== 'true');
-                if (approve) {
-                  approve.click();
-                  return 'UPLOAD_CONSENT_CLICKED';
-                }
-                return 'UPLOAD_CONSENT_WAIT';
+                // Consent dialogs are never accepted automatically — the user
+                // taps the approve button directly on the Flow page.
+                return 'UPLOAD_CONSENT_REQUIRED';
               }
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
@@ -1130,7 +1232,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // Reference upload starts from the plus button INSIDE the prompt
               // composer, not the separate media/library button at the top or sidebar.
               const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
-                || controls.find(e => norm(e.getAttribute('aria-label')) === 'tambahkan bahan ke kotak perintah');
+                || document.querySelector('button.add-menu-trigger')
+                || controls.find(e => {
+                  const l = norm(e.getAttribute('aria-label'));
+                  return l === 'tambahkan bahan ke kotak perintah'
+                    || l.includes('add material')
+                    || l.includes('add media')
+                    || l.includes('add to prompt');
+                });
               if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
 
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
@@ -1168,14 +1277,27 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             "Mengunggah file ke aset Google Flow, memilih aset, lalu memverifikasi pemasangannya pada kotak prompt…"
         )
         webView.evaluateJavascript(script) { raw ->
-            when (raw?.trim('"')) {
+            val state = raw?.trim('"').orEmpty()
+            if (state != "UPLOAD_CONSENT_REQUIRED") {
+                awaitingManualAction = false
+                consentManualWaits = 0
+            }
+            when (state) {
                 "UPLOAD_CONSENT_REQUIRED" -> {
-                    revealGoogleFlowPage()
+                    awaitingManualAction = true
+                    consentManualWaits += 1
+                    revealFlowForManualTouch()
                     taskResumeUploadView?.visibility = View.VISIBLE
                     setTaskStatus(
                         "Persetujuan upload diperlukan",
-                        "Google Flow menampilkan dialog hak penggunaan gambar. Klik “Saya setuju” langsung pada halaman Google Flow, lalu tekan tombol LANJUTKAN UPLOAD di panel FLOWGEN. Proses Generate tetap dijeda."
+                        "Google Flow meminta persetujuan hak penggunaan gambar. Ketuk “Setujui”/“I agree” langsung pada halaman Flow — tombol tidak diklik otomatis. Setelah disetujui, tekan LANJUTKAN UPLOAD bila diminta.",
+                        true
                     )
+                    if (consentManualWaits < 400) {
+                        handler.postDelayed({ uploadFlowReferences(0) }, 1200L)
+                    } else {
+                        setTaskStatus("Persetujuan belum diberikan", "Batas waktu persetujuan gambar tercapai. Setujui dialog pada halaman Flow lalu jalankan generate kembali.", false)
+                    }
                 }
                 "REFERENCES_VERIFIED" -> {
                     taskResumeUploadView?.visibility = View.GONE
@@ -1189,10 +1311,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "ASSET_SELECTION_WAITING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Foto belum masuk ke prompt", "Foto sudah diklik, tetapi blok prompt belum menunjukkan perubahan yang terverifikasi. Teks prompt dipertahankan; Generate dihentikan.", false)
-                }
-                "UPLOAD_CONSENT_WAIT" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus("Kartu persetujuan belum siap", "Tombol Setujui belum terdeteksi pada kartu persetujuan upload. Generate dihentikan.", false)
                 }
                 "PROMPT_EDITOR_WAIT", "PROMPT_COMPOSER_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
@@ -1299,7 +1417,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || e.classList.contains('checked')
                 || e.classList.contains('mdc-radio--selected');
               const radioLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||''));
-              const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
+              const settings = document.querySelector('button[aria-label="Pemicu setelan"]')
+                || document.querySelector('button[aria-label="Settings trigger"]')
+                || Array.from(document.querySelectorAll('button')).find(b => {
+                  const l = norm(b.getAttribute('aria-label') || '');
+                  return l.includes('pemicu setelan') || l.includes('settings trigger') || l === 'settings';
+                });
               const inlineControls = document.querySelector('.base-prompt-box .bottom-controls');
               const inlineButtons = inlineControls
                 ? Array.from(inlineControls.querySelectorAll('button,[role="button"]')).filter(visible) : [];
@@ -1311,7 +1434,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const outputReadyInline = inlineSummary.includes(wantedOutput);
               const typeRadio = radios.find(e => {
                 const label = radioLabel(e);
-                return wantedType==='video' ? label.includes('video') : label.includes('gambar');
+                return wantedType==='video'
+                  ? label.includes('video')
+                  : (label.includes('gambar') || label.includes('image'));
               });
               if (!typeRadio) return 'TYPE_CONTROL_WAIT';
               if (!selected(typeRadio)) {
@@ -1369,7 +1494,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenSettingsOpened = false;
                   return 'MODEL_SET';
                 }
-                const modelTrigger = document.querySelector('button[aria-label="Pilih rangkaian model"]');
+                const modelTrigger = document.querySelector('button[aria-label="Pilih rangkaian model"]')
+                  || document.querySelector('button[aria-label="Choose model range"]')
+                  || Array.from(document.querySelectorAll('button')).find(b => {
+                    const l = norm(b.getAttribute('aria-label') || '');
+                    return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
+                  });
                 if (modelTrigger && !window.__flowgenModelMenuOpened) {
                   window.__flowgenModelMenuOpened = true;
                   modelTrigger.click();
@@ -1455,7 +1585,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const attachedMedia = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
                 .filter(visible).length;
               if (!attachedByName && attachedMedia < expectedNames.length) return 'REFERENCES_VERIFY_WAIT';
-              const settings = document.querySelector('button[aria-label="Pemicu setelan"]');
+              const settings = document.querySelector('button[aria-label="Pemicu setelan"]')
+                || document.querySelector('button[aria-label="Settings trigger"]')
+                || Array.from(document.querySelectorAll('button')).find(b => {
+                  const l = norm(b.getAttribute('aria-label') || '');
+                  return l.includes('pemicu setelan') || l.includes('settings trigger') || l === 'settings';
+                });
               const inlineControls = composer.querySelector('.bottom-controls');
               const summary = norm((settings && (settings.innerText||settings.textContent)) || (inlineControls && (inlineControls.innerText||inlineControls.textContent)));
               const ratioToken = 'crop_' + expectedRatio.replace(/:/g, '_');
@@ -1463,14 +1598,30 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)
                 || configured.ratio!==expectedRatio || configured.output!==expectedOutput
                 || !summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
-              const agent = buttons.find(e => norm(e.getAttribute('aria-label'))==='agen flow');
-              if (!agent || !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
-              let generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]');
+              // Agent switch is optional: verify OFF only when the control exists.
+              const agent = buttons.find(e => {
+                const l = norm(e.getAttribute('aria-label'));
+                return l === 'agen flow' || l === 'flow agent' || l === 'agent flow' || l === 'agent';
+              });
+              if (agent && !(agent.getAttribute('aria-pressed')==='false'||!agent.classList.contains('checked'))) return 'AGENT_VERIFY_WAIT';
+              let generate = document.querySelector('button[type="submit"][aria-label="Mulai pembuatan"]')
+                || document.querySelector('button[type="submit"][aria-label="Start creation"]')
+                || document.querySelector('button[type="submit"][aria-label="Start generating"]');
               if (!generate && inlineControls) {
                 generate = Array.from(inlineControls.querySelectorAll('button,[role="button"]')).find(e => {
                   const iconText = Array.from(e.querySelectorAll('mat-icon')).map(i=>norm(i.textContent)).join(' ');
                   const label = norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||''));
-                  return iconText.includes('arrow_forward') || label.includes('mulai pembuatan') || label === 'generate';
+                  return iconText.includes('arrow_forward') || label.includes('mulai pembuatan')
+                    || label.includes('start creation') || label.includes('start generating')
+                    || label.includes('generate') || label === 'create';
+                });
+              }
+              if (!generate) {
+                generate = buttons.find(e => {
+                  const label = norm((e.getAttribute('aria-label')||'')+' '+(e.innerText||e.textContent||''));
+                  const type = e.getAttribute('type')||'';
+                  return type === 'submit' && (label.includes('mulai pembuatan') || label.includes('start creation')
+                    || label.includes('generate') || label === 'create');
                 });
               }
               if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
@@ -1511,13 +1662,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun monitorGenerationCompletion() {
-        if (completionMonitorRunning || isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed) return
+        // Results already stored (e.g. after renderer recovery) — finalize now.
+        if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
+            finishGenerationSuccess()
+            return
+        }
+        if (completionMonitorRunning) return
         completionMonitorRunning = true
         var polls = 0
         fun poll() {
             if (!completionMonitorRunning || isFinishing || isDestroyed) return
             if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
                 completionMonitorRunning = false
+                finishGenerationSuccess()
                 return
             }
             if (activeResultDownloads.get() > 0) {
@@ -1525,9 +1683,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 handler.postDelayed({ poll() }, 2000L)
                 return
             }
-            // Google Flow's confirmed image-download path is:
-            // open a successful image -> three-dot menu -> Download media -> 1K.
-            // Never click a generic "download" control elsewhere in the project.
+            // Google Flow's confirmed download path is:
+            // open a completed result -> overflow menu -> Download media -> 1K.
+            // The monitor opens the result itself when Flow stays on the project
+            // page after generation (this was the main stall: it used to wait
+            // forever for an /edit/ view that never appeared).
             val script = """
                 (function() {
                   const visible=e=>{
@@ -1550,7 +1710,51 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     downloadMedia.click();
                     return 'DOWNLOAD_MENU_OPENED';
                   }
-                  return location.pathname.includes('/edit/') ? 'WAITING_FOR_DOWNLOAD_MENU' : 'WAITING_FOR_RESULT_EDITOR';
+                  const onResultView = location.pathname.includes('/edit/') || location.pathname.includes('/result');
+                  if (onResultView) return 'WAITING_FOR_DOWNLOAD_MENU';
+
+                  const composer = document.querySelector('.base-prompt-box');
+                  const inComposer = el => !!composer && composer.contains(el);
+
+                  // Overflow ("more options") buttons on result cards.
+                  const moreButtons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
+                    if (inComposer(e) || e.closest('[role="textbox"]')) return false;
+                    const label = norm(e.getAttribute('aria-label')||e.getAttribute('title')||e.innerText||e.textContent);
+                    return /more|options|opsi|lainnya|menu lain|three dot/.test(label);
+                  });
+                  const moreFresh = moreButtons.find(e => e.getAttribute('data-flowgen-more-clicked')!=='1');
+                  if (moreFresh) {
+                    moreFresh.setAttribute('data-flowgen-more-clicked','1');
+                    moreFresh.click();
+                    return 'RESULT_MENU_OPENED';
+                  }
+
+                  // Completed result thumbnails / video tiles outside the composer.
+                  const candidates = Array.from(document.querySelectorAll('img,video')).filter(el => {
+                    if (!visible(el)) return false;
+                    if (inComposer(el) || el.closest('[role="textbox"]')) return false;
+                    const src = (el.currentSrc||el.src||'').toLowerCase();
+                    if (el.tagName === 'IMG' && (!src || src.startsWith('data:'))) return false;
+                    if (/logo|avatar|icon|favicon|emoji/.test(src)) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width >= 96 && r.height >= 96;
+                  });
+                  const unopened = candidates.filter(el => el.getAttribute('data-flowgen-open-clicked')!=='1')
+                    .sort((a,b)=>{
+                      const ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
+                      return (rb.width*rb.height)-(ra.width*ra.height);
+                    });
+                  if (unopened.length) {
+                    const target = unopened[0];
+                    target.setAttribute('data-flowgen-open-clicked','1');
+                    const clickable = target.closest('button,[role="button"],a') || target;
+                    clickable.click();
+                    return 'RESULT_OPENED';
+                  }
+
+                  const busy = document.querySelector('[aria-busy="true"],mat-progress-bar,[role="progressbar"]');
+                  if (busy) return 'WAITING_GENERATION';
+                  return 'WAITING_FOR_RESULT_EDITOR';
                 })();
             """.trimIndent()
             webView.evaluateJavascript(script) { raw ->
@@ -1563,15 +1767,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "Memilih kualitas unduhan",
                         "Menu Download media terbuka. Sistem memilih resolusi 1K."
                     )
+                    "RESULT_OPENED" -> setTaskStatus(
+                        "Membuka hasil Google Flow",
+                        "Hasil generate diklik untuk dibuka. Menunggu menu Download media…"
+                    )
+                    "RESULT_MENU_OPENED" -> setTaskStatus(
+                        "Menu hasil terbuka",
+                        "Memilih Download media pada kartu hasil…"
+                    )
+                    "WAITING_GENERATION" -> setTaskStatus(
+                        "Google Flow masih membuat hasil",
+                        "Generasi sedang berjalan di server Google. Tersimpan: " +
+                            downloadedResultCount.get() + "/" + taskOutputCount
+                    )
                     else -> if (polls % 10 == 0) setTaskStatus(
                         "Menunggu hasil Google Flow",
-                        "Menunggu gambar hasil dibuka dan menu Download media tersedia. Tersimpan: " +
+                        "Menunggu hasil siap diunduh. Tersimpan: " +
                             downloadedResultCount.get() + "/" + taskOutputCount
                     )
                 }
                 polls += 1
                 if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
                     completionMonitorRunning = false
+                    finishGenerationSuccess()
                 } else if (polls >= 900 && downloadedResultCount.get() < taskOutputCount) {
                     completionMonitorRunning = false
                     setTaskStatus(
@@ -1648,7 +1866,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun streamBlobResultFromWebView(downloadUrl: String, contentDisposition: String?, mimeType: String?) {
-        synchronized(blobTransferLock) { blobTransferSourceUrl = downloadUrl }
+        val busy = synchronized(blobTransferLock) {
+            if (blobTransferSourceUrl.isNotBlank() && blobTransferSourceUrl != downloadUrl) {
+                true
+            } else {
+                blobTransferSourceUrl = downloadUrl
+                false
+            }
+        }
+        if (busy) {
+            // One blob transfer slot per activity: never clobber an active file.
+            // The completion monitor will retry this URL after the slot frees up.
+            recordResultDownloadFailure(downloadUrl, "Transfer hasil lain masih berjalan; unduhan ini dijadwalkan ulang.")
+            finishActiveResultDownload()
+            return
+        }
         val urlJson = JSONObject.quote(downloadUrl)
         val tokenJson = JSONObject.quote(blobTransferToken)
         val nameJson = JSONObject.quote(URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType).ifBlank { "flowgen-result" })
@@ -2062,7 +2294,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
                   const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
                     const label=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();
-                    return label==='coba lagi'||(e.getAttribute('aria-label')||'').trim().toLowerCase()==='coba lagi';
+                    const aria=(e.getAttribute('aria-label')||'').trim().toLowerCase();
+                    return label==='coba lagi'||label==='try again'||aria==='coba lagi'||aria==='try again';
                   });
                   const signatures = () => retries().map(e => {
                     const card=e.closest('article,[role="listitem"],[data-testid]')||e.parentElement?.parentElement||e.parentElement;
@@ -2291,6 +2524,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return true
                 }
                 rendererRecoveryAttempted = true
+                // A new WebView document loses all __flowgen* JS state; allow the
+                // Android-side automation pipeline to restart after recovery.
+                automationStarted = false
+                flowReadyMonitorRunning = false
+                awaitingManualAction = false
+                consentManualWaits = 0
                 val childIndex = parent.indexOfChild(view)
                 val layoutParams = view.layoutParams
                 parent.removeView(view)
