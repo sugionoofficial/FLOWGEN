@@ -140,6 +140,8 @@ class MainActivity : ComponentActivity() {
                                 Intent(this, browserClass)
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account.email)
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
+                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_USER_ID, AuthRepository.currentUserId().orEmpty())
+                                    .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_ACCESS_TOKEN, AuthRepository.currentAccessToken().orEmpty())
                             )
                         } else {
                             android.widget.Toast.makeText(this, "Akun Google Flow tidak ditemukan. Muat ulang menu AKUN.", android.widget.Toast.LENGTH_LONG).show()
