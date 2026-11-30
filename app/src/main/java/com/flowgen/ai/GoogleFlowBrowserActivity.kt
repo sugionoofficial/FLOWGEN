@@ -257,9 +257,75 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun startTaskAutomation() {
         if (automationStarted || taskPrompt.isBlank() || isFinishing || isDestroyed) return
+        if (!historyCreationReady) {
+            if (!historyCreationStarted) createGenerationHistory()
+            return
+        }
         automationStarted = true
         setTaskStatus("Menghubungkan ke Google Flow", "Memeriksa project, panel Agent, dan mode Toggle…")
         runPromptAutomation(taskPrompt, 0)
+    }
+
+    private fun createGenerationHistory() {
+        if (historyCreationStarted) return
+        historyCreationStarted = true
+        setTaskStatus("Mencatat tugas generate", "Menyimpan konfigurasi tugas ke riwayat FLOWGEN sebelum menggunakan Google Flow…")
+        Thread({
+            try {
+                check(appUserId.isNotBlank() && appAccessToken.isNotBlank()) {
+                    "Sesi FLOWGEN tidak memiliki user ID atau access token."
+                }
+                val metadata = JSONObject()
+                    .put("task_id", taskId)
+                    .put("provider", "google_flow")
+                    .put("model", taskModel)
+                    .put("ratio", taskRatio)
+                    .put("output_count", taskOutputCount)
+                    .put("duration", taskDuration)
+                    .put("account_slot", accountSlot)
+                    .put("reference_count", taskReferenceUris.size)
+                    .put("reference_names", JSONArray(taskReferenceNames))
+                val body = JSONObject()
+                    .put("user_id", appUserId)
+                    .put("generation_type", if (taskType.equals("VIDEO", true)) "video" else "image")
+                    .put("prompt", taskPrompt)
+                    .put("status", "processing")
+                    .put("metadata", metadata)
+                val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/rest/v1/generation_history"
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 30000
+                    doOutput = true
+                    setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                    setRequestProperty("Authorization", "Bearer " + appAccessToken)
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Prefer", "return=representation")
+                }
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                check(code in 200..299) { "Riwayat Supabase gagal dibuat ($code): " + response.take(240) }
+                val row = JSONArray(response).optJSONObject(0)
+                historyRowId = row?.optString("id").orEmpty()
+                check(historyRowId.isNotBlank()) { "Supabase tidak mengembalikan ID riwayat generate." }
+                historyCreationReady = true
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus("Tugas tercatat", "Menjalankan otomatisasi Google Flow pada akun terpilih…")
+                        startTaskAutomation()
+                    }
+                }
+            } catch (error: Exception) {
+                handler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        setTaskStatus("Gagal mencatat tugas", error.message ?: "Tidak dapat menyimpan riwayat di Supabase. Generate dihentikan.", false)
+                    }
+                }
+            }
+        }, "FlowGen-History-Insert").start()
     }
 
     /**
