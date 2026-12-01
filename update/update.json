@@ -1,11 +1,11 @@
 {
-  "versionCode": 14,
-  "versionName": "0.4.1",
+  "versionCode": 15,
+  "versionName": "0.4.2",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.1 — Jeda 60 detik dihapus: sistem menginspeksi setiap 5 detik sampai foto upload benar-benar ada, lalu langsung memasukkannya ke prompt. Generate kini ditekan (perbaikan composer mobile tanpa pilihan jenis), lalu sistem menginspeksi setiap 5 detik sampai generate selesai — berhasil atau gagal — dan hanya mengunduh hasil baru.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.1/flowgen-0.4.1.apk",
+  "releaseNotes": "v0.4.2 — Perbaikan: sistem berhenti sebelum Generate. Tombol jumlah output (x4) di Flow versi HP kini dikenali dan diubah sesuai pilihan; bila Flow tidak mengizinkan perubahan, sistem memakai nilai Flow dan tetap menekan Generate. Menu setelan yang terbuka ditutup dulu. Validasi sebelum Generate menampilkan alasan yang jelas, menginspeksi ulang setelan bila perlu, dan tidak menyerah setelah 24 detik. Dump DOM kini berisi log langkah otomatisasi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.2/flowgen-0.4.2.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.1",
-  "updatedAt": "2026-12-01T00:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.2",
+  "updatedAt": "2026-12-01T12:30:00Z"
 }
