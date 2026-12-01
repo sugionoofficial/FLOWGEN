@@ -120,8 +120,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      */
     private val inspectorJs = """
         (function(){
-          if (window.__fgInspectV === 2) return;
-          window.__fgInspectV = 2;
+          if (window.__fgInspectV === 3) return;
+          window.__fgInspectV = 3;
           window.__fgRects = new WeakMap();
           window.__fgFails = {};
           const describe = (el) => {
@@ -214,6 +214,79 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           window.__fgMark = function(el, label) {
             document.querySelectorAll('[data-flowgen-tap]').forEach(e => e.removeAttribute('data-flowgen-tap'));
             el.setAttribute('data-flowgen-tap', label || '1');
+          };
+
+          // ---- Generation inspection ------------------------------------------
+          const gNorm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const gVisible = e => {
+            const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+            return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+          };
+          const gInComposer = el => !!el.closest(
+            '.prompt-box-body,.base-prompt-box,flow-base-prompt-box,[role="textbox"],.cdk-overlay-container,[role="dialog"]'
+          );
+          const gKey = el => el.currentSrc || el.src || el.getAttribute('src') || el.poster || '';
+          const gMedia = () => Array.from(document.querySelectorAll('img,video')).filter(el => {
+            if (!gVisible(el) || gInComposer(el)) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width < 64 || r.height < 64) return false;
+            const k = gKey(el).toLowerCase();
+            return !!k && !k.startsWith('data:') && !/logo|avatar|icon|favicon|emoji/.test(k);
+          });
+          const gProgSel = 'mat-progress-spinner,mat-spinner,mat-progress-bar,[role="progressbar"],[aria-busy="true"]';
+          const gProgCount = () => Array.from(document.querySelectorAll(gProgSel))
+            .filter(el => gVisible(el) && !gInComposer(el)).length;
+          const gRetryCount = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(gVisible)
+            .filter(e => {
+              const l = gNorm(e.innerText || e.textContent), a = gNorm(e.getAttribute('aria-label'));
+              return l === 'coba lagi' || l === 'try again' || a === 'coba lagi' || a === 'try again';
+            }).length;
+          window.__fgGenSnapshot = function() {
+            const keys = Array.from(document.querySelectorAll('img,video')).map(gKey).filter(Boolean);
+            window.__flowgenBaselineMedia = keys;
+            window.__flowgenBaselineProgress = gProgCount();
+            window.__flowgenRetryBaselineAtSubmit = gRetryCount();
+            window.__flowgenGenerateAt = Date.now();
+            try {
+              localStorage.setItem('flowgen:baselineMedia', JSON.stringify(keys.slice(-500)));
+              localStorage.setItem('flowgen:baselineMeta', JSON.stringify({
+                p: window.__flowgenBaselineProgress, r: window.__flowgenRetryBaselineAtSubmit, t: window.__flowgenGenerateAt
+              }));
+            } catch (e) {}
+          };
+          // What is happening after Generate? running / new results / failures.
+          window.__fgGenState = function(expected) {
+            if (!window.__flowgenBaselineMedia) {
+              try {
+                window.__flowgenBaselineMedia = JSON.parse(localStorage.getItem('flowgen:baselineMedia') || '[]');
+                const m = JSON.parse(localStorage.getItem('flowgen:baselineMeta') || '{}');
+                window.__flowgenBaselineProgress = m.p || 0;
+                window.__flowgenRetryBaselineAtSubmit = m.r || 0;
+                window.__flowgenGenerateAt = m.t || Date.now();
+              } catch (e) { window.__flowgenBaselineMedia = []; }
+            }
+            const base = new Set(window.__flowgenBaselineMedia || []);
+            const fresh = gMedia().filter(el => !base.has(gKey(el)));
+            const ready = fresh.filter(el => el.tagName === 'VIDEO'
+              ? (el.readyState >= 2 || !!el.poster)
+              : (el.complete && (el.naturalWidth > 0 || el.naturalWidth === undefined)));
+            const pcts = Array.from(document.querySelectorAll('body *')).filter(el =>
+              el.children.length === 0 && !gInComposer(el) && /^[0-9]{1,3} ?%$/.test(gNorm(el.textContent)) && gVisible(el)
+            ).map(el => parseInt(gNorm(el.textContent), 10));
+            const prog = gProgCount();
+            const failNew = Math.max(0, gRetryCount() - (window.__flowgenRetryBaselineAtSubmit || 0));
+            const running = prog > (window.__flowgenBaselineProgress || 0) || pcts.length > 0;
+            const editor = document.querySelector('[role="textbox"][contenteditable="true"]');
+            const gen = document.querySelector('[data-flowgen-tap="tombol Generate"]');
+            return {
+              running: running, progress: pcts.length ? Math.max.apply(null, pcts) : -1,
+              spinners: Math.max(0, prog - (window.__flowgenBaselineProgress || 0)),
+              fresh: fresh.length, ready: ready.length, failNew: failNew, expected: expected || 1,
+              readyEls: ready,
+              promptCleared: !!editor && !gNorm(editor.innerText || editor.textContent),
+              genDisabled: !!gen && (gen.disabled || gen.getAttribute('aria-disabled') === 'true'),
+              sinceSubmit: Math.round((Date.now() - (window.__flowgenGenerateAt || Date.now())) / 1000)
+            };
           };
         })();
     """.trimIndent() + "\n"
@@ -810,8 +883,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const parent = e.parentElement;
                 return {
                   ...attrs(e),
-                  text: e.type === 'file' ? '' : (e.innerText || '').replace(/\\s+/g,' ').trim().slice(0,160),
-                  parent: parent ? {...attrs(parent), text:(parent.innerText || '').replace(/\\s+/g,' ').trim().slice(0,220)} : null,
+                  text: e.type === 'file' ? '' : (e.innerText || '').replace(/\s+/g,' ').trim().slice(0,160),
+                  parent: parent ? {...attrs(parent), text:(parent.innerText || '').replace(/\s+/g,' ').trim().slice(0,220)} : null,
                   outer: e.outerHTML.slice(0,1600)
                 };
               });
@@ -821,7 +894,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   for(let n=0;n<5 && p;n++,p=p.parentElement) {
                     const children=Array.from(p.children).slice(0,16).map(ch => ({
                       ...attrs(ch),
-                      text: ch.matches('input,textarea,[contenteditable="true"]') ? '' : (ch.innerText || '').replace(/\\s+/g,' ').trim().slice(0,100)
+                      text: ch.matches('input,textarea,[contenteditable="true"]') ? '' : (ch.innerText || '').replace(/\s+/g,' ').trim().slice(0,100)
                     }));
                     ancestors.push({...attrs(p), children});
                   }
@@ -829,7 +902,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 });
               const dialogs = Array.from(document.querySelectorAll('[role="dialog"],[role="listbox"],[role="menu"],[role="option"]'))
                 .filter(visible).slice(0,40).map(e => ({
-                  ...attrs(e), text:(e.innerText || '').replace(/\\s+/g,' ').trim().slice(0,500),
+                  ...attrs(e), text:(e.innerText || '').replace(/\s+/g,' ').trim().slice(0,500),
                   childCount:e.children.length, outer:e.outerHTML.slice(0,2200)
                 }));
               const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).map(e => ({
@@ -897,7 +970,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   className: (typeof e.className === 'string' ? e.className : '').slice(0, 180),
                   rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
                   svg: svg ? {aria: svg.getAttribute('aria-label') || '', viewBox: svg.getAttribute('viewBox') || '', paths: paths} : null,
-                  parentText: (e.parentElement?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 220),
+                  parentText: (e.parentElement?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 220),
                   outer: e.outerHTML.slice(0, 900)
                 };
               });
@@ -930,7 +1003,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const messages = Array.from(document.querySelectorAll(
                 '[role="alert"],[role="status"],[aria-live],[data-testid],div,span,p'
               )).filter(visible).map(e => {
-                const text = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+                const text = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
                 if (!text || text.length < 3 || text.length > 500 || !failurePattern.test(text)) return null;
                 if (e.closest('input,textarea,[contenteditable="true"],[role="textbox"]')) return null;
                 return { tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '',
@@ -945,7 +1018,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 headerCandidates: headerCandidates,
                 onboarding: Array.from(document.querySelectorAll('button,[role="button"],body *')).filter(e => {
                   if (!visible(e)) return false;
-                  const t = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  const t = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
                   return (t === 'get started' || t === 'view all changelogs' ||
                     t === 'mulai' || t === 'lihat semua log perubahan') && e.children.length < 8;
                 }).slice(0, 12).map(e => {
@@ -956,7 +1029,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     ancestors.push({
                       tag: p.tagName.toLowerCase(),
                       className: (typeof p.className === 'string' ? p.className : '').slice(0, 220),
-                      text: (p.innerText || p.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 700),
+                      text: (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 700),
                       rect: {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)},
                       outer: p.outerHTML.slice(0, 6500)
                     });
@@ -1341,14 +1414,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     "window.__flowgenInsertEverTapped=false;window.__flowgenBlurred=false;window.__flowgenDialogEmptyPolls=0;" +
                     "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
                     "window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;" +
-                    "window.__flowgenReferencesVerified=false;'RESET';",
+                    "window.__flowgenReferencesVerified=false;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;'RESET';",
                 null
             )
         }
         val script = """
             (function() {
               const expected = $namesJson;
-              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               if (typeof window.__flowgenDlgCloseDone === 'undefined') window.__flowgenDlgCloseDone = false;
               const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
                 .find(dialog => /hak untuk menggunakan gambar|hak penggunaan gambar|right to use|usage rights for this image|permission to use (this )?image|izin menggunakan gambar/i
@@ -1558,10 +1631,46 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       && !!tile.querySelector(spinSel);
                   });
                 const spinning = (!!target && !!target.querySelector(spinSel)) || tileSpinning;
-                if (elapsed < 60000) {
-                  return 'INSERT_WAIT_UPLOAD|' + Math.ceil((60000 - elapsed) / 1000);
+                // ---- UPLOAD INSPECTION (every 5 s, no fixed pause) ----
+                // Stop inspecting as soon as the uploaded image REALLY exists:
+                // a tile / asset with the uploaded file name whose thumbnail has
+                // finished loading and shows no spinner/progress.
+                if (!window.__flowgenUploadConfirmed) {
+                  const imgLoaded = (root) => {
+                    if (!root) return false;
+                    const im = root.querySelector('img');
+                    return !!im && im.complete && (im.naturalWidth > 0 || im.naturalWidth === undefined);
+                  };
+                  const tileRootOf = (el) => {
+                    let n = el;
+                    for (let i = 0; n && i < 7; i++, n = n.parentElement) {
+                      if (n.querySelector && n.querySelector('img,video')) return n;
+                    }
+                    return null;
+                  };
+                  const namedTiles = Array.from(document.querySelectorAll('.footer-title,.asset-title,[class*="tile"] [class*="title"]'))
+                    .filter(el => expected.some(name => norm(el.textContent || '').includes(norm(name))))
+                    .map(tileRootOf).filter(Boolean);
+                  const readyTile = namedTiles.find(t => imgLoaded(t) && !t.querySelector(spinSel));
+                  const readyAsset = named.find(a => imgLoaded(a) && !a.querySelector(spinSel));
+                  window.__flowgenUploadInspections = (window.__flowgenUploadInspections || 0) + 1;
+                  const n = window.__flowgenUploadInspections;
+                  if (readyTile || readyAsset) {
+                    window.__flowgenUploadConfirmed = true;
+                    window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: true,
+                      reason: 'upload terkonfirmasi (inspeksi #' + n + ')', desc: readyAsset ? 'aset di dialog' : 'tile di project', x: 0, y: 0};
+                  } else {
+                    const why = (namedTiles.length || named.length)
+                      ? 'foto ditemukan, masih diproses/thumbnail belum termuat'
+                      : 'foto belum muncul di project';
+                    window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: false,
+                      reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
+                    // Safety net: after ~3 min of inspections without confirmation,
+                    // continue with + → photo anyway (the dialog itself is re-inspected).
+                    if (n < 36) return 'INSERT_INSPECT_UPLOAD|' + n + '|' + why;
+                    window.__flowgenUploadConfirmed = true;
+                  }
                 }
-                if (spinning && elapsed < 150000) return 'INSERT_WAIT_UPLOAD|0';
                 // Upload never landed anywhere → unlock a fresh upload.
                 if (elapsed > 240000 && !tileNamed && !named.length && !window.__flowgenInsertEverTapped) {
                   window.__flowgenInsertPhase = false;
@@ -1952,12 +2061,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         } else {
                             setTaskStatus(title, "Inspeksi tidak lolos: $why. Tindakan dibatalkan agar tidak menekan elemen yang salah.", false)
                         }
-                    } else if (response.startsWith("INSERT_WAIT_UPLOAD|")) {
-                        val secs = response.substringAfter("|").toIntOrNull() ?: 0
+                    } else if (response.startsWith("INSERT_INSPECT_UPLOAD|")) {
+                        // No fixed pause: inspect every 5 s until the uploaded photo
+                        // really exists in Flow, then inspection stops and + → photo runs.
+                        val parts = response.split("|")
+                        val n = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        val why = parts.drop(2).joinToString("|")
                         continueInsertPhase(
-                            attempt, 2000L, "Menunggu upload selesai",
-                            if (secs > 0) "Foto sedang diunggah ke Google Flow — jeda $secs detik lagi sebelum menekan + prompt dan foto…"
-                            else "Google Flow masih memproses foto — menunggu sebelum menekan + prompt dan foto…"
+                            attempt, 5000L, "Inspeksi upload #$n",
+                            "Memeriksa setiap 5 detik apakah foto " + taskReferenceNames.firstOrNull().orEmpty() +
+                                " sudah benar-benar ada di Google Flow — $why."
                         )
                     } else if (response.startsWith("NATIVE_TAP|") && tapLabel.startsWith("INSERT_")) {
                         val parts = response.split("|")
@@ -2121,7 +2234,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const wantedModel = $modelJson;
               const wantedRatio = $ratioJson;
               const wantedOutput = 'x' + $outputJson;
-              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
@@ -2138,7 +2251,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const l = norm(b.getAttribute('aria-label') || '');
                   return l.includes('pemicu setelan') || l.includes('settings trigger') || l === 'settings';
                 });
-              const inlineControls = document.querySelector('.base-prompt-box .bottom-controls');
+              // Mobile Flow: controls live in .prompt-box-body .bottom-controls
+              // (+ · model · crop_9_16 · x4 · →); .base-prompt-box may not exist.
+              const inlineControls = document.querySelector('.base-prompt-box .bottom-controls')
+                || document.querySelector('.prompt-box-body .bottom-controls')
+                || document.querySelector('.bottom-controls');
               const inlineButtons = inlineControls
                 ? Array.from(inlineControls.querySelectorAll('button,[role="button"]')).filter(visible) : [];
               const inlineLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||'')+' '+Array.from(e.querySelectorAll('mat-icon')).map(i=>i.textContent||'').join(' '));
@@ -2153,8 +2270,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   ? label.includes('video')
                   : (label.includes('gambar') || label.includes('image'));
               });
-              if (!typeRadio) return 'TYPE_CONTROL_WAIT';
-              if (!selected(typeRadio)) {
+              // The mobile composer has NO image/video radio — the model decides
+              // the type. Only require the radio when the desktop drawer is used.
+              if (!typeRadio && !inlineControls) return 'TYPE_CONTROL_WAIT';
+              if (typeRadio && !selected(typeRadio)) {
                 if (!window.__fgClick(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
                 return 'TYPE_SET';
               }
@@ -2165,7 +2284,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const menuOptions = Array.from(document.querySelectorAll('[role="menuitem"],[role="option"],button,mat-option'))
                   .filter(visible);
                 if (!modelReadyInline) {
-                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
+                  window.__flowgenModelTries = (window.__flowgenModelTries || 0) + 1;
+                  const optText = e => norm(e.innerText||e.textContent).replace(/^[^a-z0-9]+/, '');
+                  const option = menuOptions.find(e => optText(e) === norm(wantedModel))
+                    || menuOptions.find(e => !e.closest('.bottom-controls') && optText(e).length > 2
+                      && (optText(e).includes(norm(wantedModel)) || norm(wantedModel).includes(optText(e))));
+                  if (!option && window.__flowgenModelTries > 14) {
+                    window.__flowgenModelOptions = menuOptions.map(e => (e.innerText||e.textContent||'').trim()).filter(Boolean).slice(0, 12).join(' | ');
+                    return 'INLINE_MODEL_NOT_FOUND';
+                  }
                   if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
                   const trigger = inlineButtons.find(e => /banana|veo|model|model/.test(inlineLabel(e)));
                   if (trigger) { if (!window.__fgClick(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
@@ -2242,9 +2369,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
-        setTaskStatus("Mengatur parameter Google Flow", "Menerapkan jenis, model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
+        if (attempt == 0) webView.evaluateJavascript("window.__flowgenModelTries=0;'OK';", null)
+        setTaskStatus("Mengatur parameter Google Flow", "Inspeksi & penerapan model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
         webView.evaluateJavascript(inspectorJs + script) { raw ->
             when (raw?.trim('"')) {
+                "INLINE_MODEL_NOT_FOUND" -> {
+                    webView.evaluateJavascript("(function(){return window.__flowgenModelOptions||'';})()") { opts ->
+                        val list = runCatching {
+                            (org.json.JSONTokener("[" + opts + "]").nextValue() as JSONArray).optString(0)
+                        }.getOrDefault("")
+                        setTaskStatus(
+                            "Model tidak ditemukan di Google Flow",
+                            "Model \"$taskModel\" tidak ada di menu model Flow. Pilihan yang terlihat: " +
+                                list.ifBlank { "(tidak terbaca)" } + ". Generate tidak dikirim agar tidak memakai model yang salah.",
+                            false
+                        )
+                    }
+                }
                 "SETTINGS_VERIFIED", "SETTINGS_VERIFIED_INLINE" -> {
                     setTaskStatus("Parameter berhasil diverifikasi", "Jenis generate, model, rasio, dan jumlah output sesuai pilihan pengguna.")
                     clickFlowGenerate(0)
@@ -2267,6 +2408,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun clickFlowGenerate(attempt: Int) {
         if (isFinishing || isDestroyed || generationSubmitted || !::webView.isInitialized) return
+        // The failure watcher must be running before Generate is pressed.
+        monitorGenerationFailure()
         val promptJson = JSONObject.quote(taskPrompt)
         val modelJson = JSONObject.quote(taskModel)
         val ratioJson = JSONObject.quote(taskRatio)
@@ -2281,7 +2424,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const expectedNames = $namesJson;
               const expectedType = $typeJson;
               const expectedOutput = 'x' + $outputJson;
-              const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
@@ -2346,6 +2489,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 });
               }
               if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
+              // A model/ratio/output menu left open puts a backdrop over the
+              // Generate button — close it first, then re-inspect.
+              const backdrop = Array.from(document.querySelectorAll('.cdk-overlay-backdrop')).find(visible);
+              if (backdrop) {
+                try { backdrop.click(); } catch (e) {}
+                try { document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); } catch (e) {}
+                return 'MENU_CLOSING';
+              }
+              // The failure watch must be armed before submitting.
+              if (!window.__flowgenArmFailureWatch) return 'FAILURE_WATCH_WAIT';
               // Final inspection of the Generate button before the one-shot click.
               const genCheck = window.__fgInspect(generate, 'tombol Generate');
               if (!genCheck.ok && !genCheck.forceable) return 'INSPECTING';
@@ -2353,7 +2506,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
                 if (/download|unduh/.test(label)) e.setAttribute('data-flowgen-old-download', '1');
               });
+              // Snapshot everything that exists BEFORE Generate (incl. the uploaded
+              // reference tile) so the result inspection only counts NEW media.
+              window.__fgGenSnapshot();
+              window.__flowgenArmFailureWatch();
               window.__flowgenAutoGenerateClicked = true;
+              window.__fgMark(generate, 'tombol Generate');
               generate.click();
               return 'GENERATE_CLICKED';
             })();
@@ -2364,13 +2522,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "GENERATE_CLICKED" -> {
                     generationSubmitted = true
                     persistTaskState()
-                    setTaskStatus("Google Flow sedang membuat hasil", "Generasi dimulai otomatis. FLOWGEN sedang memantau status dan menunggu hasil siap diunduh.")
-                    monitorGenerationCompletion()
+                    setTaskStatus("Tombol Generate ditekan", "Memeriksa apakah Google Flow benar-benar mulai membuat hasil…")
+                    handler.postDelayed({ verifyGenerationStarted(0) }, 2000L)
                 }
                 "ALREADY_CLICKED" -> {
                     generationSubmitted = true
                     persistTaskState()
-                    setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda.")
+                    setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda. Melanjutkan inspeksi…")
+                    monitorGenerationCompletion()
+                }
+                "MENU_CLOSING" -> {
+                    setTaskStatus("Menutup menu terbuka", "Menu model/rasio/output masih terbuka dan menutupi tombol Generate — menutupnya dulu…")
+                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
+                }
+                "INSPECTING" -> {
+                    setTaskStatus("Inspeksi: tombol Generate", "Memastikan tombol Generate terlihat, aktif, tidak tertutup, dan posisinya stabil sebelum ditekan…")
+                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 500L)
+                    else setTaskStatus("Tombol Generate tidak lolos inspeksi", "Tombol Generate tertutup atau tidak aktif. Generate tidak dikirim.", false)
                 }
                 "PROMPT_VERIFY_WAIT", "PROMPT_COMPOSER_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
                 "AGENT_VERIFY_WAIT", "GENERATE_BUTTON_WAIT" -> {
@@ -2385,6 +2553,74 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+    /**
+     * Right after the Generate click: inspect (every 2 s, up to ~30 s) whether
+     * Google Flow really started. If nothing changed after ~10 s and the Generate
+     * button is still active with the prompt intact, give ONE inspected native
+     * tap on the same button. Then hand over to the 5-second result inspection.
+     */
+    private fun verifyGenerationStarted(attempt: Int) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        val expected = taskOutputCount.coerceIn(1, 4)
+        val script = """
+            (function() {
+              const st = window.__fgGenState($expected);
+              const started = st.running || st.fresh > 0 || st.failNew > 0 || st.promptCleared || st.genDisabled;
+              if (started) {
+                const why = st.running ? 'proses pembuatan terlihat' : st.fresh > 0 ? 'hasil baru muncul'
+                  : st.failNew > 0 ? 'kartu gagal muncul' : st.promptCleared ? 'kotak prompt dikosongkan Flow' : 'tombol Generate nonaktif';
+                return 'STARTED|' + why;
+              }
+              if (!window.__flowgenGenNativeRetry && st.sinceSubmit >= 10) {
+                const gen = document.querySelector('[data-flowgen-tap="tombol Generate"]');
+                if (gen) {
+                  const chk = window.__fgInspect(gen, 'tombol Generate', {stableMs: 0});
+                  if (chk.ok) {
+                    window.__flowgenGenNativeRetry = true;
+                    return 'NATIVE_TAP|' + chk.x + '|' + chk.y;
+                  }
+                }
+              }
+              return 'NOT_YET|' + st.sinceSubmit;
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(inspectorJs + script) { raw ->
+            val response = raw?.trim('"').orEmpty()
+            when {
+                response.startsWith("STARTED|") -> {
+                    setTaskStatus("Generate dimulai", "Terkonfirmasi: " + response.substringAfter("|") + ". Inspeksi hasil setiap 5 detik…")
+                    monitorGenerationCompletion()
+                }
+                response.startsWith("NATIVE_TAP|") -> {
+                    val parts = response.split("|")
+                    val x = parts.getOrNull(1)?.toFloatOrNull()
+                    val y = parts.getOrNull(2)?.toFloatOrNull()
+                    if (x != null && y != null) {
+                        setTaskStatus("Generate belum terdeteksi", "Flow belum bereaksi setelah 10 detik — menekan tombol Generate sekali lagi dengan sentuhan langsung (setelah inspeksi)…")
+                        dispatchNativeFlowTap(x, y)
+                    }
+                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 2000L)
+                }
+                attempt < 15 -> {
+                    setTaskStatus("Memeriksa awal generate", "Inspeksi #" + (attempt + 1) + ": menunggu tanda Google Flow mulai membuat hasil…")
+                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 2000L)
+                }
+                else -> {
+                    // Nothing visible yet — keep inspecting in the long-running monitor.
+                    setTaskStatus("Generate dikirim", "Tanda proses belum terlihat; inspeksi hasil tetap berjalan setiap 5 detik…")
+                    monitorGenerationCompletion()
+                }
+            }
+        }
+    }
+
+    /**
+     * Inspect every 5 s until the generation is finished — success or failure.
+     * Phase 1 (INSPECT): reads running/progress %, new result media (compared with
+     * the pre-Generate snapshot), and new "Coba lagi" failure cards.
+     * Phase 2 (DOWNLOAD): opens ONLY the new results and downloads them in 1K.
+     * Failures are handled by monitorGenerationFailure (retry up to 3x).
+     */
     private fun monitorGenerationCompletion() {
         if (isFinishing || isDestroyed) return
         // Results already stored (e.g. after renderer recovery) — finalize now.
@@ -2394,140 +2630,176 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         if (completionMonitorRunning) return
         completionMonitorRunning = true
-        var polls = 0
-        fun poll() {
-            if (!completionMonitorRunning || isFinishing || isDestroyed) return
+        var inspections = 0
+        var downloadPolls = 0
+        var lastSignature = ""
+        var stableInspections = 0
+        val expected = taskOutputCount.coerceIn(1, 4)
+
+        fun finishIfDone(): Boolean {
             if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
                 completionMonitorRunning = false
                 finishGenerationSuccess()
-                return
+                return true
             }
+            return false
+        }
+
+        fun downloadStep() {
+            if (!completionMonitorRunning || isFinishing || isDestroyed) return
+            if (finishIfDone()) return
             if (activeResultDownloads.get() > 0) {
-                polls += 1
-                handler.postDelayed({ poll() }, 2000L)
+                handler.postDelayed({ downloadStep() }, 2000L)
                 return
             }
-            // Google Flow's confirmed download path is:
-            // open a completed result -> overflow menu -> Download media -> 1K.
-            // The monitor opens the result itself when Flow stays on the project
-            // page after generation (this was the main stall: it used to wait
-            // forever for an /edit/ view that never appeared).
+            val saved = downloadedResultCount.get()
             val script = """
                 (function() {
-                  const visible=e=>{
-                    if(!e) return false;
-                    const r=e.getBoundingClientRect(),s=getComputedStyle(e);
-                    return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
-                  };
-                  const norm=s=>(s||'').replace(/\\s+/g,' ').trim().toLowerCase();
-                  const menus=Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
-                  const items=menus.flatMap(m=>Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
-                  const oneK=items.find(e=>/^1k(?:\\s|$)/i.test(norm(e.innerText||e.textContent)));
-                  if(oneK && oneK.getAttribute('data-flowgen-1k-clicked')!=='1') {
+                  const saved = $saved;
+                  const expected = $expected;
+                  const visible = e => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                    return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
+                  const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                  const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
+                  const items = menus.flatMap(m => Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
+                  const oneK = items.find(e => /^1k( |$)/.test(norm(e.innerText || e.textContent)));
+                  if (oneK && oneK.getAttribute('data-flowgen-1k-clicked') !== '1') {
                     if (!window.__fgClick(oneK, 'opsi unduh 1K')) return 'INSPECTING';
-                    oneK.setAttribute('data-flowgen-1k-clicked','1');
+                    oneK.setAttribute('data-flowgen-1k-clicked', '1');
+                    window.__flowgenDlRequested = (window.__flowgenDlRequested || 0) + 1;
+                    window.__flowgenViewDownloaded = location.pathname + '#' + (window.__flowgenOpenIndex || 0);
                     return 'DOWNLOAD_1K_SELECTED';
                   }
-                  const downloadMedia=items.find(e=>/download media|unduh media/i.test(norm(e.innerText||e.textContent)));
-                  if(downloadMedia && downloadMedia.getAttribute('data-flowgen-download-menu-clicked')!=='1') {
+                  const downloadMedia = items.find(e => /download media|unduh media|^download$|^unduh$/.test(norm(e.innerText || e.textContent)));
+                  if (downloadMedia && downloadMedia.getAttribute('data-flowgen-download-menu-clicked') !== '1') {
                     if (!window.__fgClick(downloadMedia, 'Download media')) return 'INSPECTING';
-                    downloadMedia.setAttribute('data-flowgen-download-menu-clicked','1');
+                    downloadMedia.setAttribute('data-flowgen-download-menu-clicked', '1');
                     return 'DOWNLOAD_MENU_OPENED';
                   }
-                  const onResultView = location.pathname.includes('/edit/') || location.pathname.includes('/result');
-                  if (onResultView) return 'WAITING_FOR_DOWNLOAD_MENU';
-
-                  const composer = document.querySelector('.base-prompt-box');
-                  const inComposer = el => !!composer && composer.contains(el);
-
-                  // Overflow ("more options") buttons on result cards.
-                  const moreButtons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
-                    if (inComposer(e) || e.closest('[role="textbox"]')) return false;
-                    const label = norm(e.getAttribute('aria-label')||e.getAttribute('title')||e.innerText||e.textContent);
-                    return /more|options|opsi|lainnya|menu lain|three dot/.test(label);
-                  });
-                  const moreFresh = moreButtons.find(e => e.getAttribute('data-flowgen-more-clicked')!=='1');
-                  if (moreFresh) {
-                    if (!window.__fgClick(moreFresh, 'menu opsi hasil')) return 'INSPECTING';
-                    moreFresh.setAttribute('data-flowgen-more-clicked','1');
-                    return 'RESULT_MENU_OPENED';
+                  if ((window.__flowgenDlRequested || 0) > saved) return 'WAITING_DOWNLOAD_FILE';
+                  if (saved >= expected) return 'ALL_SAVED';
+                  // Result viewer: own URL (/edit/) or a full-screen dialog with media.
+                  const viewerDialog = Array.from(document.querySelectorAll('[role="dialog"]')).filter(visible)
+                    .find(d => d.querySelector('img,video') && d.getBoundingClientRect().width > window.innerWidth * 0.8);
+                  const onView = location.pathname.includes('/edit/') || location.pathname.includes('/result') || !!viewerDialog;
+                  const viewKey = location.pathname + '#' + (window.__flowgenOpenIndex || 0);
+                  if (onView) {
+                    if (window.__flowgenViewDownloaded === viewKey) {
+                      // This result is saved → leave the viewer to open the next one.
+                      const closeBtn = viewerDialog && Array.from(viewerDialog.querySelectorAll('button')).filter(visible).find(b =>
+                        /close|tutup|arrow_back|kembali|back/.test(norm((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || ''))));
+                      if (closeBtn) { if (!window.__fgClick(closeBtn, 'tutup tampilan hasil')) return 'INSPECTING'; }
+                      else history.back();
+                      return 'BACK_TO_PROJECT';
+                    }
+                    const scope = viewerDialog || document;
+                    const more = Array.from(scope.querySelectorAll('button,[role="button"]')).filter(visible).filter(e =>
+                      !e.closest('.prompt-box-body,.base-prompt-box') && e.getAttribute('data-flowgen-more-clicked') !== viewKey
+                    ).find(e => /more_vert|more_horiz|opsi lainnya|more options|lainnya|download|unduh/.test(
+                      norm((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '') + ' ' + (e.innerText || e.textContent || ''))));
+                    if (more) {
+                      if (!window.__fgClick(more, 'menu opsi hasil')) return 'INSPECTING';
+                      more.setAttribute('data-flowgen-more-clicked', viewKey);
+                      return 'RESULT_MENU_OPENED';
+                    }
+                    return 'WAITING_FOR_DOWNLOAD_MENU';
                   }
-
-                  // Completed result thumbnails / video tiles outside the composer.
-                  const candidates = Array.from(document.querySelectorAll('img,video')).filter(el => {
-                    if (!visible(el)) return false;
-                    if (inComposer(el) || el.closest('[role="textbox"]')) return false;
-                    const src = (el.currentSrc||el.src||'').toLowerCase();
-                    if (el.tagName === 'IMG' && (!src || src.startsWith('data:'))) return false;
-                    if (/logo|avatar|icon|favicon|emoji/.test(src)) return false;
-                    const r = el.getBoundingClientRect();
-                    return r.width >= 96 && r.height >= 96;
-                  });
-                  const unopened = candidates.filter(el => el.getAttribute('data-flowgen-open-clicked')!=='1')
-                    .sort((a,b)=>{
-                      const ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
-                      return (rb.width*rb.height)-(ra.width*ra.height);
-                    });
-                  if (unopened.length) {
-                    const target = unopened[0];
-                    const clickable = target.closest('button,[role="button"],a') || target;
-                    if (!window.__fgClick(clickable, 'hasil generate')) return 'INSPECTING';
-                    target.setAttribute('data-flowgen-open-clicked','1');
-                    return 'RESULT_OPENED';
-                  }
-
-                  const busy = document.querySelector('[aria-busy="true"],mat-progress-bar,[role="progressbar"]');
-                  if (busy) return 'WAITING_GENERATION';
-                  return 'WAITING_FOR_RESULT_EDITOR';
+                  // Project page: open the next NEW result (never the old/reference media).
+                  const st = window.__fgGenState(expected);
+                  const next = st.readyEls.filter(el => el.getAttribute('data-flowgen-open-clicked') !== '1')
+                    .sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return ra.top - rb.top || ra.left - rb.left; })[0];
+                  if (!next) return 'NO_NEW_RESULT_TO_OPEN';
+                  const clickable = next.closest('button,[role="button"],a') || next;
+                  if (!window.__fgClick(clickable, 'hasil baru')) return 'INSPECTING';
+                  next.setAttribute('data-flowgen-open-clicked', '1');
+                  window.__flowgenOpenIndex = (window.__flowgenOpenIndex || 0) + 1;
+                  return 'RESULT_OPENED';
                 })();
             """.trimIndent()
             webView.evaluateJavascript(inspectorJs + script) { raw ->
-                when (raw?.trim('"')) {
-                    "DOWNLOAD_1K_SELECTED" -> setTaskStatus(
-                        "Mengunduh hasil resolusi 1K",
-                        "Opsi 1K dipilih pada menu Download media. FLOWGEN menunggu file unduhan dari Google Flow."
-                    )
-                    "DOWNLOAD_MENU_OPENED" -> setTaskStatus(
-                        "Memilih kualitas unduhan",
-                        "Menu Download media terbuka. Sistem memilih resolusi 1K."
-                    )
-                    "RESULT_OPENED" -> setTaskStatus(
-                        "Membuka hasil Google Flow",
-                        "Hasil generate diklik untuk dibuka. Menunggu menu Download media…"
-                    )
-                    "RESULT_MENU_OPENED" -> setTaskStatus(
-                        "Menu hasil terbuka",
-                        "Memilih Download media pada kartu hasil…"
-                    )
-                    "WAITING_GENERATION" -> setTaskStatus(
-                        "Google Flow masih membuat hasil",
-                        "Generasi sedang berjalan di server Google. Tersimpan: " +
-                            downloadedResultCount.get() + "/" + taskOutputCount
-                    )
-                    else -> if (polls % 10 == 0) setTaskStatus(
-                        "Menunggu hasil Google Flow",
-                        "Menunggu hasil siap diunduh. Tersimpan: " +
-                            downloadedResultCount.get() + "/" + taskOutputCount
-                    )
+                val state = raw?.trim('"').orEmpty()
+                val progressText = "Tersimpan: " + downloadedResultCount.get() + "/" + taskOutputCount
+                when (state) {
+                    "DOWNLOAD_1K_SELECTED" -> setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText")
+                    "DOWNLOAD_MENU_OPENED" -> setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText")
+                    "RESULT_OPENED" -> setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText")
+                    "RESULT_MENU_OPENED" -> setTaskStatus("Menu hasil terbuka", "Memilih Download media… $progressText")
+                    "BACK_TO_PROJECT" -> setTaskStatus("Hasil tersimpan", "Kembali ke project untuk membuka hasil berikutnya. $progressText")
+                    "WAITING_DOWNLOAD_FILE" -> setTaskStatus("Menunggu file unduhan", "Google Flow sedang menyiapkan file 1K. $progressText")
+                    "INSPECTING" -> setTaskStatus("Inspeksi sebelum menekan", "Memastikan kontrol unduhan terlihat dan tidak tertutup… $progressText")
+                    else -> if (downloadPolls % 5 == 0) setTaskStatus("Menyiapkan unduhan hasil", "Status: $state. $progressText")
                 }
-                polls += 1
-                if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
+                downloadPolls += 1
+                if (finishIfDone()) return@evaluateJavascript
+                if (downloadPolls >= 450) {
                     completionMonitorRunning = false
-                    finishGenerationSuccess()
-                } else if (polls >= 900 && downloadedResultCount.get() < taskOutputCount) {
-                    completionMonitorRunning = false
-                    setTaskStatus(
-                        "Hasil belum berhasil diunduh",
-                        "Google Flow belum mengirim file unduhan 1K dalam batas pemantauan 30 menit.",
-                        false
-                    )
-                    updateGenerationHistoryFailure("Hasil Google Flow tidak dapat diunduh dalam resolusi 1K.")
+                    setTaskStatus("Hasil belum berhasil diunduh", "Generate selesai, tetapi file 1K tidak terkirim dalam 15 menit. $progressText", false)
+                    updateGenerationHistoryFailure("Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K.")
                 } else {
-                    handler.postDelayed({ poll() }, 2000L)
+                    handler.postDelayed({ downloadStep() }, 2000L)
                 }
             }
         }
-        poll()
+
+        fun inspect() {
+            if (!completionMonitorRunning || isFinishing || isDestroyed) return
+            if (finishIfDone()) return
+            val script = """
+                (function() {
+                  const st = window.__fgGenState($expected);
+                  delete st.readyEls;
+                  return JSON.stringify(st);
+                })();
+            """.trimIndent()
+            webView.evaluateJavascript(inspectorJs + script) { raw ->
+                inspections += 1
+                val json = runCatching {
+                    JSONObject((org.json.JSONTokener("[" + raw + "]").nextValue() as JSONArray).optString(0))
+                }.getOrNull()
+                if (json == null) {
+                    setTaskStatus("Inspeksi generate #$inspections", "Halaman belum dapat dibaca — mencoba lagi dalam 5 detik…")
+                    handler.postDelayed({ inspect() }, 5000L)
+                    return@evaluateJavascript
+                }
+                val running = json.optBoolean("running")
+                val progress = json.optInt("progress", -1)
+                val ready = json.optInt("ready")
+                val fresh = json.optInt("fresh")
+                val failNew = json.optInt("failNew")
+                val since = json.optInt("sinceSubmit")
+                val signature = "$running|$progress|$ready|$fresh|$failNew"
+                if (signature == lastSignature) stableInspections += 1 else { stableInspections = 0; lastSignature = signature }
+                val summary = (if (running) "sedang dibuat" + (if (progress >= 0) " $progress%" else "") else "tidak ada proses berjalan") +
+                    " • hasil baru $ready/$expected" + (if (fresh > ready) " (+" + (fresh - ready) + " memuat)" else "") +
+                    " • gagal $failNew • " + since + " dtk sejak Generate"
+                val allAccounted = !running && (ready + failNew) >= expected
+                val partialSettled = !running && ready > 0 && stableInspections >= 3
+                when {
+                    allAccounted && ready == 0 -> {
+                        // Every output failed — monitorGenerationFailure records/retries it.
+                        setTaskStatus("Inspeksi #$inspections: generate GAGAL", "$summary. Kegagalan diproses (coba ulang otomatis bila tersedia)…")
+                        handler.postDelayed({ inspect() }, 5000L)
+                    }
+                    allAccounted || partialSettled -> {
+                        setTaskStatus(
+                            "Inspeksi #$inspections: generate SELESAI",
+                            "$summary. Inspeksi berhenti — mengunduh $ready hasil baru dalam 1K…"
+                        )
+                        downloadStep()
+                    }
+                    inspections >= 360 -> {
+                        completionMonitorRunning = false
+                        setTaskStatus("Generate tidak selesai", "Setelah 30 menit inspeksi, Google Flow belum menyelesaikan generate. $summary.", false)
+                        updateGenerationHistoryFailure("Google Flow tidak menyelesaikan generate dalam 30 menit.")
+                    }
+                    else -> {
+                        setTaskStatus("Inspeksi generate #$inspections (5 dtk)", summary)
+                        handler.postDelayed({ inspect() }, 5000L)
+                    }
+                }
+            }
+        }
+        inspect()
     }
 
     private fun handleFlowDownload(
@@ -3017,13 +3289,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const outputCountKey = 'flowgen:' + taskKey + ':outputCount';
                   const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
                   const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
-                    const label=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();
+                    const label=(e.innerText||e.textContent||'').replace(/\s+/g,' ').trim().toLowerCase();
                     const aria=(e.getAttribute('aria-label')||'').trim().toLowerCase();
                     return label==='coba lagi'||label==='try again'||aria==='coba lagi'||aria==='try again';
                   });
                   const signatures = () => retries().map(e => {
                     const card=e.closest('article,[role="listitem"],[data-testid]')||e.parentElement?.parentElement||e.parentElement;
-                    const body=((card&&(card.innerText||card.textContent))||(e.innerText||e.textContent)||'').replace(/\\s+/g,' ').trim().toLowerCase().slice(0,500);
+                    const body=((card&&(card.innerText||card.textContent))||(e.innerText||e.textContent)||'').replace(/\s+/g,' ').trim().toLowerCase().slice(0,500);
                     return ((e.getAttribute('aria-label')||'coba lagi').trim().toLowerCase()+'|'+body);
                   });
                   if (!window.__flowgenFailureListener) {
@@ -3033,22 +3305,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     window.__flowgenRetryBaseline=Number.isFinite(saved)?saved:($baseline>=0?$baseline:retries().length);
                     try { window.__flowgenRetrySignatures=JSON.parse(localStorage.getItem(signaturesKey)||$baselineSignatures||'[]'); } catch(e) { window.__flowgenRetrySignatures=[]; }
                     window.__flowgenOutputCount=parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
-                    document.addEventListener("click",function(event){
-                      const target=event.target&&event.target.closest?event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"]'):null;
-                      if(target){
+                    // Exposed so FLOWGEN's own Generate click (mobile → button) arms
+                    // the failure watch explicitly, not only the desktop submit button.
+                    window.__flowgenArmFailureWatch=function(){
                         window.__flowgenGenerateClicked=true;
                         window.__flowgenFailureHandled=false;
                         window.__flowgenRetryBaseline=retries().length;
                         window.__flowgenRetrySignatures=signatures();
                         const settings=document.querySelector('button[aria-label="Pemicu setelan"]');
-                        const settingsText=(settings&&(settings.innerText||settings.textContent)||'').replace(/\\s+/g,' ').trim();
-                        const outputMatch=settingsText.match(/(?:^|\\s)x\\s*(\\d+)(?:\\s|$)/i);
+                        const settingsText=(settings&&(settings.innerText||settings.textContent)||'').replace(/\s+/g,' ').trim();
+                        const outputMatch=settingsText.match(/(?:^|\s)x\s*(\d+)(?:\s|$)/i);
                         window.__flowgenOutputCount=outputMatch?parseInt(outputMatch[1],10):0;
                         if(window.__flowgenOutputCount>0)localStorage.setItem(outputCountKey,String(window.__flowgenOutputCount));
                         localStorage.setItem(submittedKey,"1");
                         localStorage.setItem(baselineKey,String(window.__flowgenRetryBaseline));
                         localStorage.setItem(signaturesKey,JSON.stringify(window.__flowgenRetrySignatures));
-                      }
+                      };
+                    document.addEventListener("click",function(event){
+                      const target=event.target&&event.target.closest?event.target.closest('button[type="submit"][aria-label="Mulai pembuatan"],button[type="submit"][aria-label="Start creation"]'):null;
+                      if(target) window.__flowgenArmFailureWatch();
                     },true);
                   }
                   // Refresh output count on every monitor poll; Flow may update the
@@ -3056,11 +3331,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const readOutputCount=()=>{
                     const candidates=Array.from(document.querySelectorAll('button,[role="button"]'))
                       .filter(visible)
-                      .map(e=>(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim());
+                      .map(e=>(e.innerText||e.textContent||'').replace(/\s+/g,' ').trim());
                     const settings=document.querySelector('button[aria-label="Pemicu setelan"]');
-                    if(settings)candidates.unshift((settings.innerText||settings.textContent||'').replace(/\\s+/g,' ').trim());
+                    if(settings)candidates.unshift((settings.innerText||settings.textContent||'').replace(/\s+/g,' ').trim());
                     for(const candidate of candidates){
-                      const match=candidate.match(/(?:^|\\s)x\\s*(\\d+)(?:\\s|$)/i);
+                      const match=candidate.match(/(?:^|\s)x\s*(\d+)(?:\s|$)/i);
                       if(match){const count=parseInt(match[1],10);if(count>=1&&count<=4)return count;}
                     }
                     return window.__flowgenOutputCount||0;
@@ -3089,10 +3364,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   let card=retry;
                   let detail='';
                   for(let depth=0;card&&depth<7;depth++,card=card.parentElement){
-                    const text=((card.innerText||card.textContent)||'').replace(/\\s+/g,' ').trim();
+                    const text=((card.innerText||card.textContent)||'').replace(/\s+/g,' ').trim();
                     if(/maaf, gambar ini gagal dibuat|tidak perlu menggunakan kredit/i.test(text)){detail=text;break;}
                   }
-                  if(!detail)detail=((retry.parentElement&&(retry.parentElement.innerText||retry.parentElement.textContent))||retry.innerText||'Tombol Coba lagi muncul').replace(/\\s+/g,' ').trim();
+                  if(!detail)detail=((retry.parentElement&&(retry.parentElement.innerText||retry.parentElement.textContent))||retry.innerText||'Tombol Coba lagi muncul').replace(/\s+/g,' ').trim();
                   detail=detail.slice(0,300);
                   const outputCount=liveOutputCount||window.__flowgenOutputCount||parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
                   const message='Terdeteksi '+newFailureCount+' output gagal pada batch ini. '+detail;
@@ -3160,7 +3435,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
@@ -3222,7 +3497,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             "window.__flowgenInsertPhase = true;" +
                             "window.__flowgenInsertTaps = 0;window.__flowgenAddTaps = 0;" +
                             "window.__flowgenInsertLastTap = 0;window.__flowgenInsertEverTapped = false;" +
-                            "window.__flowgenBlurred = false;window.__flowgenDialogEmptyPolls = 0;'FED';",
+                            "window.__flowgenBlurred = false;window.__flowgenDialogEmptyPolls = 0;" +
+                            "window.__flowgenUploadConfirmed = false;window.__flowgenUploadInspections = 0;'FED';",
                         null
                     )
                     setTaskStatus(
