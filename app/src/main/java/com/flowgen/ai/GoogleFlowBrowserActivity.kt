@@ -315,6 +315,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // already handed to Chromium are not re-sent mid-upload.
                 webView.evaluateJavascript(
                     "window.__flowgenPromptUploadOptionClicked = false;" +
+                        "window.__flowgenAddBtnJsTapped = false;" +
+                        "window.__flowgenUploadOptionJsTapped = false;" +
                         "window.__flowgenUploadMediaClicked = false;" +
                         "window.__flowgenReferencePickerOpened = false;" +
                         "window.__flowgenMaterialMenuOpened = false;'RESET';",
@@ -1155,7 +1157,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         // user can watch the exact UI state and inspect where automation is waiting.
         // While a manual consent action is pending, touches must pass through.
         if (taskReferenceUris.isNotEmpty()) {
-            if (awaitingManualAction) revealFlowForManualTouch() else revealGoogleFlowPage()
+            // Pass touches through so the user can tap + / Upload manually if the
+            // automated native tap misses. Panel buttons stay clickable.
+            revealFlowForManualTouch()
         }
         if (taskReferenceUris.isEmpty()) {
             configureFlowSettings(0)
@@ -1271,15 +1275,37 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
+              const tapSequence = (el) => {
+                try {
+                  const r = el.getBoundingClientRect();
+                  const cx = r.left + r.width / 2;
+                  const cy = r.top + r.height / 2;
+                  const base = {bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window};
+                  el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 1})));
+                  el.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 0})));
+                  el.dispatchEvent(new MouseEvent('mousedown', base));
+                  el.dispatchEvent(new MouseEvent('mouseup', base));
+                  el.dispatchEvent(new MouseEvent('click', base));
+                } catch (err) {
+                  try { el.click(); } catch (err2) {}
+                }
+              };
+
               if (addButton.getAttribute('aria-expanded') !== 'true') {
-                // Request a trusted Android/WebView touch on the exact prompt + control.
+                // 1) Full pointer/mouse sequence (cheap, sometimes enough).
+                if (!window.__flowgenAddBtnJsTapped) {
+                  window.__flowgenAddBtnJsTapped = true;
+                  tapSequence(addButton);
+                  return 'ADD_BTN_JS_TAPPED';
+                }
+                // 2) Trusted Android touch on the exact + control (correct CSS→view mapping).
                 const rect = addButton.getBoundingClientRect();
                 return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                   + '|' + (rect.top + rect.height / 2);
               }
+              window.__flowgenAddBtnJsTapped = false;
 
               // Once the prompt menu is expanded, choose its visible upload action.
-              // Angular Material often ignores synthetic clicks — use a native tap.
               const uploadOption = controls.find(e => {
                 if (e === addButton || !visible(e)) return false;
                 const label = labelOf(e);
@@ -1289,10 +1315,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               });
               if (uploadOption) {
                 window.__flowgenPromptUploadOptionClicked = true;
+                if (!window.__flowgenUploadOptionJsTapped) {
+                  window.__flowgenUploadOptionJsTapped = true;
+                  tapSequence(uploadOption);
+                  return 'UPLOAD_OPTION_JS_TAPPED';
+                }
                 const rect = uploadOption.getBoundingClientRect();
                 return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                   + '|' + (rect.top + rect.height / 2);
               }
+              window.__flowgenUploadOptionJsTapped = false;
 
               return 'PROMPT_ADD_MENU_WAITING';
             })();
@@ -1357,7 +1389,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // not, clear the latch so the + / upload path can run again.
                     if (attempt >= 10 && attempt % 10 == 0) {
                         webView.evaluateJavascript(
-                            "window.__flowgenPromptUploadOptionClicked=false;'UNLOCKED';",
+                            "window.__flowgenPromptUploadOptionClicked=false;" +
+                                "window.__flowgenAddBtnJsTapped=false;" +
+                                "window.__flowgenUploadOptionJsTapped=false;'UNLOCKED';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
@@ -1392,6 +1426,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Membuka pemilih file", "Opsi upload dari menu + prompt dipilih. Menunggu pemilih file Android…")
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Pemilih file Android tidak terbuka", "Opsi upload prompt sudah dipilih, tetapi Android tidak memanggil file chooser. Generate dihentikan.", false)
+                }
+                "ADD_BTN_JS_TAPPED" -> {
+                    setTaskStatus("Menekan tombol + referensi", "Membuka menu tambah bahan di kotak prompt…")
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
+                }
+                "UPLOAD_OPTION_JS_TAPPED" -> {
+                    setTaskStatus("Memilih opsi upload", "Menu referensi terbuka — memilih Upload…")
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
                 }
                 "PROMPT_ADD_BUTTON_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
@@ -1429,30 +1473,56 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun dispatchNativeFlowTap(cssX: Float, cssY: Float) {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
         runOnUiThread {
-            val density = resources.displayMetrics.density
-            val scale = webView.scale.takeIf { it > 0f } ?: 1f
-            val x = cssX * density * scale
-            val y = cssY * density * scale
-            val wasClickable = webView.isClickable
-            val wasFocusable = webView.isFocusable
-            val wasFocusableInTouchMode = webView.isFocusableInTouchMode
-            webView.isClickable = true
-            webView.isFocusable = true
-            webView.isFocusableInTouchMode = true
-            webView.requestFocus()
-            val downTime = android.os.SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-            val upTime = android.os.SystemClock.uptimeMillis() + 70L
-            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0)
-            try {
-                webView.dispatchTouchEvent(down)
-                webView.dispatchTouchEvent(up)
-            } finally {
-                down.recycle()
-                up.recycle()
-                webView.isClickable = wasClickable
-                webView.isFocusable = wasFocusable
-                webView.isFocusableInTouchMode = wasFocusableInTouchMode
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            // Map CSS viewport pixels → WebView view pixels using the real
+            // view/viewport ratio. density * webView.scale drifts on many devices
+            // (the + control is only ~32 CSS px) and the tap lands off-target.
+            val viewportScript = "(function(){return window.innerWidth + ',' + window.innerHeight;})()"
+            webView.evaluateJavascript(viewportScript) { raw ->
+                if (isFinishing || isDestroyed || !::webView.isInitialized) return@evaluateJavascript
+                val parts = raw?.trim('"')?.split(",")
+                val cssW = parts?.getOrNull(0)?.toFloatOrNull() ?: 0f
+                val cssH = parts?.getOrNull(1)?.toFloatOrNull() ?: 0f
+                val viewW = webView.width.toFloat()
+                val viewH = webView.height.toFloat()
+                val x: Float
+                val y: Float
+                if (cssW > 1f && cssH > 1f && viewW > 1f && viewH > 1f) {
+                    x = cssX * (viewW / cssW)
+                    y = cssY * (viewH / cssH)
+                } else {
+                    val density = resources.displayMetrics.density
+                    x = cssX * density
+                    y = cssY * density
+                }
+                val xC = x.coerceIn(1f, (viewW - 2f).coerceAtLeast(1f))
+                val yC = y.coerceIn(1f, (viewH - 2f).coerceAtLeast(1f))
+                val wasClickable = webView.isClickable
+                val wasFocusable = webView.isFocusable
+                val wasFocusableInTouchMode = webView.isFocusableInTouchMode
+                webView.isClickable = true
+                webView.isFocusable = true
+                webView.isFocusableInTouchMode = true
+                webView.requestFocus()
+                val downTime = android.os.SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, xC, yC, 0)
+                val up = MotionEvent.obtain(downTime, downTime + 80L, MotionEvent.ACTION_UP, xC, yC, 0)
+                down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    down.setToolType(0, MotionEvent.TOOL_TYPE_FINGER)
+                    up.setToolType(0, MotionEvent.TOOL_TYPE_FINGER)
+                }
+                try {
+                    webView.dispatchTouchEvent(down)
+                    webView.dispatchTouchEvent(up)
+                } finally {
+                    down.recycle()
+                    up.recycle()
+                    webView.isClickable = wasClickable
+                    webView.isFocusable = wasFocusable
+                    webView.isFocusableInTouchMode = wasFocusableInTouchMode
+                }
             }
         }
     }
@@ -2499,7 +2569,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
