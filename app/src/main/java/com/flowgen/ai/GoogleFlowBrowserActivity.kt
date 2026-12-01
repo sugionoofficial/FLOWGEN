@@ -311,8 +311,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             visibility = View.GONE
             setOnClickListener {
                 visibility = View.GONE
+                // Unlock the upload-click latch but keep __flowgenRefsFed so files
+                // already handed to Chromium are not re-sent mid-upload.
                 webView.evaluateJavascript(
-                    "window.__flowgenUploadMediaClicked = false; window.__flowgenReferencePickerOpened = false; window.__flowgenMaterialMenuOpened = false; 'RESET';",
+                    "window.__flowgenPromptUploadOptionClicked = false;" +
+                        "window.__flowgenUploadMediaClicked = false;" +
+                        "window.__flowgenReferencePickerOpened = false;" +
+                        "window.__flowgenMaterialMenuOpened = false;'RESET';",
                     null
                 )
                 uploadFlowReferences(0)
@@ -1166,8 +1171,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             (function() {
               const expected = $namesJson;
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container'))
-                .find(dialog => /hak untuk menggunakan gambar ini|right to use this image|usage rights for this image/i
+              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
+                .find(dialog => /hak untuk menggunakan gambar|hak penggunaan gambar|right to use|usage rights for this image|permission to use (this )?image|izin menggunakan gambar/i
                   .test(dialog.innerText || dialog.textContent || ''));
               if (uploadConsent) {
                 // Consent dialogs are never accepted automatically — the user
@@ -1184,6 +1189,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 e.innerText, e.textContent
               ].filter(Boolean).join(' '));
               const editor = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
+                || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                 || document.querySelector('[role="textbox"][contenteditable="true"]')
                 || document.querySelector('[contenteditable="true"]');
               const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="option"],mat-option'))
@@ -1196,28 +1202,49 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || editor.parentElement;
               if (!composer) return 'PROMPT_COMPOSER_NOT_FOUND';
 
-              // The filename may not be exposed inside the editor after Flow inserts
-              // a thumbnail. Verify the prompt composer itself, not only filename chips.
               const isInsideComposer = candidate => !!candidate && composer.contains(candidate);
               const attachedByName = expected.every(name => controls.some(control =>
                 isInsideComposer(control) && labelOf(control).includes(norm(name))
               ));
               const mediaNodes = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
                 .filter(node => visible(node));
+              const attached = attachedByName || mediaNodes.length > 0;
               const clickKey = expected.map(norm).join('::');
               window.__flowgenAssetClickDone = window.__flowgenAssetClickDone || {};
               const clickAlreadyDone = !!window.__flowgenAssetClickDone[clickKey];
               const composerChanged = clickAlreadyDone
                 && composer.innerHTML !== (window.__flowgenComposerBeforeAssetClick || '');
-              if (promptReady && (attachedByName || mediaNodes.length > 0 || composerChanged)) {
+
+              if (promptReady && (attached || composerChanged)) {
                 return 'REFERENCES_VERIFIED';
               }
-              if (clickAlreadyDone) return 'ASSET_SELECTION_WAITING';
+              // Attachment can rewrite the composer text — restore the prompt and
+              // let the next poll verify instead of looping until timeout.
+              if (!promptReady && attached) {
+                try {
+                  editor.focus();
+                  if (editor.isContentEditable) {
+                    editor.innerText = expectedPrompt;
+                    editor.textContent = expectedPrompt;
+                  } else if ('value' in editor) {
+                    editor.value = expectedPrompt;
+                  }
+                  editor.dispatchEvent(new InputEvent('input', {bubbles: true, data: expectedPrompt, inputType: 'insertText'}));
+                  editor.dispatchEvent(new Event('change', {bubbles: true}));
+                } catch (err) {}
+                return 'PROMPT_RESTORED';
+              }
+              if (clickAlreadyDone) {
+                return attached ? 'REFERENCES_VERIFIED' : 'ASSET_SELECTION_WAITING';
+              }
+              // Files were already handed to Chromium's file input — wait for Flow
+              // to attach them; never re-open the + menu while that upload runs.
+              if (window.__flowgenRefsFed) {
+                return attached ? 'REFERENCES_VERIFIED' : 'REFS_FED_WAITING';
+              }
 
               // Google Flow first uploads media to project assets. Clicking the
               // matching uploaded photo automatically inserts it into the prompt.
-              // Record the composer state first so the next poll can verify that
-              // Flow changed the prompt block while preserving the prompt text.
               const assetOptions = controls.filter(control =>
                 expected.some(name => labelOf(control).includes(norm(name)))
                 && !isInsideComposer(control)
@@ -1246,14 +1273,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               if (addButton.getAttribute('aria-expanded') !== 'true') {
                 // Request a trusted Android/WebView touch on the exact prompt + control.
-                // Angular Material may ignore synthetic DOM events in embedded WebViews.
                 const rect = addButton.getBoundingClientRect();
-                return 'PROMPT_ADD_NATIVE_TAP|' + (rect.left + rect.width / 2)
+                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                   + '|' + (rect.top + rect.height / 2);
               }
 
               // Once the prompt menu is expanded, choose its visible upload action.
-              // Do not click the top toolbar's "Menu tambahkan media" or sidebar uploader.
+              // Angular Material often ignores synthetic clicks — use a native tap.
               const uploadOption = controls.find(e => {
                 if (e === addButton || !visible(e)) return false;
                 const label = labelOf(e);
@@ -1263,12 +1289,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               });
               if (uploadOption) {
                 window.__flowgenPromptUploadOptionClicked = true;
-                uploadOption.click();
-                return 'PROMPT_UPLOAD_OPTION_CLICKED';
+                const rect = uploadOption.getBoundingClientRect();
+                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
+                  + '|' + (rect.top + rect.height / 2);
               }
 
-              // The menu may animate/render asynchronously; keep it open and inspect
-              // again on the next poll. Android's chooser callback is handled natively.
               return 'PROMPT_ADD_MENU_WAITING';
             })();
         """.trimIndent()
@@ -1304,9 +1329,47 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED" -> {
+                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
+                }
+                "REFS_FED_WAITING" -> {
+                    // Files are inside Chromium; give Flow time to attach them. If
+                    // nothing appears, unlock the upload path so the chooser can run again.
+                    if (attempt == 25 || attempt == 55) {
+                        webView.evaluateJavascript(
+                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};'RETRY';",
+                            null
+                        )
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
+                    } else if (attempt < 120) {
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 800L)
+                    } else {
+                        setTaskStatus(
+                            "File referensi belum masuk",
+                            "File sudah dikirim ke Google Flow tetapi tidak muncul di kotak prompt. Coba unggah ulang referensi dari layar Generate.",
+                            false
+                        )
+                    }
+                }
+                "WAITING_FOR_NATIVE_FILE_CHOOSER" -> {
+                    // The chooser should open right after the upload tap. If it does
+                    // not, clear the latch so the + / upload path can run again.
+                    if (attempt >= 10 && attempt % 10 == 0) {
+                        webView.evaluateJavascript(
+                            "window.__flowgenPromptUploadOptionClicked=false;'UNLOCKED';",
+                            null
+                        )
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                    } else if (attempt < 120) {
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    } else {
+                        setTaskStatus(
+                            "Pemilih file tidak terbuka",
+                            "Google Flow tidak memanggil pemilih file Android. Jalankan generate ulang atau unggah referensi manual.",
+                            false
+                        )
+                    }
                 }
                 "ASSET_SELECTION_WAITING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
@@ -1336,17 +1399,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 else -> {
                     val response = raw?.trim('"').orEmpty()
-                    if (response.startsWith("PROMPT_ADD_NATIVE_TAP|")) {
+                    if (response.startsWith("NATIVE_TAP|") || response.startsWith("PROMPT_ADD_NATIVE_TAP|")) {
                         val parts = response.split("|")
                         val x = parts.getOrNull(1)?.toFloatOrNull()
                         val y = parts.getOrNull(2)?.toFloatOrNull()
                         if (x != null && y != null) {
-                            setTaskStatus("Menekan tombol + referensi", "Mengirim sentuhan Android langsung ke tombol + di dalam blok prompt…")
+                            setTaskStatus("Menekan kontrol referensi", "Mengirim sentuhan Android langsung ke tombol upload di dalam blok prompt…")
                             dispatchNativeFlowTap(x, y)
                             if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 550L)
                             else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                         } else {
-                            setTaskStatus("Koordinat tombol + tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
+                            setTaskStatus("Koordinat kontrol tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
                         }
                     } else if (attempt < 120) {
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
@@ -2436,7 +2499,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
@@ -2480,14 +2543,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return false
                 }
                 // Feed the references already selected on FLOWGEN into Chromium's
-                // file input. No second Android picker interaction is required.
-                if (taskReferenceUris.isNotEmpty() && !taskReferencesDelivered) {
-                    taskReferencesDelivered = true
-                    this@GoogleFlowBrowserActivity.fileChooserCallback = null
-                    webView?.evaluateJavascript("window.__flowgenPromptUploadOptionClicked = false;", null)
-                    setTaskStatus("Mengunggah referensi", "Mengirim ${taskReferenceUris.size} file pilihan pengguna ke Google Flow…")
-                    filePathCallback.onReceiveValue(taskReferenceUris.toTypedArray())
-                    return true
+                // file input. Always re-feed while a task is active so a retried
+                // chooser never falls through to a second system picker.
+                if (taskReferenceUris.isNotEmpty()) {
+                    val readable = taskReferenceUris.filter { uri ->
+                        runCatching {
+                            contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                        }.getOrDefault(false)
+                    }
+                    if (readable.isNotEmpty()) {
+                        taskReferencesDelivered = true
+                        this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                        // Keep the upload-click flag latched and mark refs as fed so
+                        // uploadFlowReferences waits for attachment instead of
+                        // re-opening the + menu (which spawned a stray picker).
+                        webView?.evaluateJavascript(
+                            "window.__flowgenPromptUploadOptionClicked = true;" +
+                                "window.__flowgenRefsFed = true;'FED';",
+                            null
+                        )
+                        setTaskStatus(
+                            "Mengunggah referensi",
+                            "Mengirim ${readable.size} file pilihan pengguna ke Google Flow…"
+                        )
+                        filePathCallback.onReceiveValue(readable.toTypedArray())
+                        return true
+                    }
                 }
                 return try {
                     // Keep Chromium's picker intent and MIME filters unchanged for OEM compatibility.
