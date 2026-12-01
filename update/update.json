@@ -1,11 +1,11 @@
 {
-  "versionCode": 22,
-  "versionName": "0.4.9",
+  "versionCode": 23,
+  "versionName": "0.4.10",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.9 — Pembaruan otomatis: (1) Kartu persetujuan upload diklik otomatis dengan “Saya setuju, jangan tampilkan lagi” saat project baru dibuat, proses tidak lagi stuck. (2) Pratinjau hasil di History diperbaiki: perpindahan 1/4 2/4 3/4 4/4 menampilkan foto yang sesuai saat thumbnail diklik, dan menambahkan geser kiri/kanan untuk pindah ke foto berikutnya/sebelumnya. (3) Perbaikan bug: panah berikutnya/sebelumnya dan geser di pratinjau History kini benar-benar menampilkan foto yang sesuai (gambar tidak lagi stale).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.9/flowgen-0.4.9.apk",
-  "sha256": "e30b84305a47c2d4be9b93e7af7c8f6c3e57616a55f83ed03a356134a689dc73",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.9",
-  "updatedAt": "2026-12-01T17:30:00Z"
+  "releaseNotes": "v0.4.10 — Pembaruan otomatis: (1) Desain navigasi diperbarui dengan struktur menu berkelompok: Dashboard, Generate, Chat AI, History, Tools, Skill di bagian ALL; Admin Center di bagian ADMIN (hanya admin/owner); Akun, Langganan, Bantuan di bagian ACCOUNT; serta Profile terpisah dan Logout. (2) Akun dan Profile dipisah fungsi: Akun untuk mengelola web project terhubung (saat ini Google Flow, akan ditambah project lain), Profile untuk data diri. (3) Menu Chat AI, Skill, dan Bantuan ditambahkan sebagai placeholder untuk pengembangan selanjutnya.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.10/flowgen-0.4.10.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.10",
+  "updatedAt": "2026-12-01T18:15:00Z"
 }
