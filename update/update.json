@@ -1,11 +1,11 @@
 {
-  "versionCode": 20,
-  "versionName": "0.4.7",
+  "versionCode": 21,
+  "versionName": "0.4.8",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.7 — Perbaikan generate berhenti karena panel parameter (Pemicu setelan) tetap terbuka: pilihan jumlah output/rasio (x1, x2, 9:16, dll.) kini benar-benar ditekan pada tombol di dalamnya, terverifikasi, lalu panel ditutup dan Generate dilanjutkan. Jika Flow tidak mengizinkan perubahan, sistem memakai nilai Flow dan tetap menekan Generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.7/flowgen-0.4.7.apk",
+  "releaseNotes": "v0.4.8 — Pembaruan otomatis: (1) Kartu persetujuan upload diklik otomatis dengan “Saya setuju, jangan tampilkan lagi” saat project baru dibuat, proses tidak lagi stuck. (2) Pratinjau hasil di History diperbaiki: perpindahan 1/4 2/4 3/4 4/4 menampilkan foto yang sesuai saat thumbnail diklik, dan menambahkan geser kiri/kanan untuk pindah ke foto berikutnya/sebelumnya.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.8/flowgen-0.4.8.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.7",
-  "updatedAt": "2026-12-01T14:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.8",
+  "updatedAt": "2026-12-01T16:10:00Z"
 }
