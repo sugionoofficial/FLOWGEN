@@ -93,6 +93,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var blobTransferMime = ""
     private var blobTransferSourceUrl = ""
     private var taskStatusView: TextView? = null
+    private var settingsRecheckCount = 0
+    private var settingsNote = ""
+    // Last automation steps (status changes + JS result codes) for the 🔍 DOM dump.
+    private val statusLog = ArrayDeque<String>()
     private var taskDetailView: TextView? = null
     private var taskProgressView: ProgressBar? = null
     private var taskCloseView: TextView? = null
@@ -652,7 +656,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+    private fun logStep(where: String, entry: String) {
+        val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " [" + where + "] " + entry.take(260)
+        synchronized(statusLog) {
+            val last = statusLog.lastOrNull()
+            if (last != null && last.substringAfter(' ') == line.substringAfter(' ')) return
+            statusLog.addLast(line)
+            while (statusLog.size > 60) statusLog.removeFirst()
+        }
+    }
+
     private fun setTaskStatus(title: String, detail: String, running: Boolean = true) {
+        logStep("status", "$title — $detail")
         runOnUiThread {
             taskStatusView?.text = title
             taskDetailView?.text = detail
@@ -854,6 +869,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             Toast.makeText(this, "Halaman Google Flow belum siap.", Toast.LENGTH_SHORT).show()
             return
         }
+        val statusLogJson = synchronized(statusLog) { JSONArray(statusLog.toList()).toString() }
         val script = """
             (function() {
               const visible = (e) => {
@@ -916,7 +932,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 captured_at: new Date().toISOString(),
                 viewport: {width:innerWidth,height:innerHeight},
                 fileInputs, controls, composers, dialogs,
-                inspectLog: (window.__flowgenInspectLog || []).slice(-40)
+                inspectLog: (window.__flowgenInspectLog || []).slice(-40),
+                statusLog: $statusLogJson,
+                settingsState: window.__flowgenSettingsState || null,
+                settingsVerified: window.__flowgenTaskSettingsVerified || null,
+                settingsNote: window.__flowgenSettingsNote || '',
+                flags: {referencesVerified: !!window.__flowgenReferencesVerified, insertPhase: !!window.__flowgenInsertPhase,
+                  uploadConfirmed: !!window.__flowgenUploadConfirmed, generateClicked: !!window.__flowgenAutoGenerateClicked,
+                  failureWatchArmed: !!window.__flowgenArmFailureWatch},
+                bottomControls: Array.from(document.querySelectorAll('.bottom-controls button,.bottom-controls [role="button"]')).slice(0, 12).map(e => ({
+                  ...attrs(e), text: (e.innerText || '').replace(/\s+/g,' ').trim().slice(0,80), outer: e.outerHTML.slice(0, 900)
+                })),
+                promptTopRow: (() => { const t = document.querySelector('.prompt-top-row'); return t ? t.outerHTML.slice(0, 2500) : ''; })(),
+                overlay: (() => { const o = document.querySelector('.cdk-overlay-container');
+                  return o ? {text: (o.innerText || '').replace(/\s+/g,' ').trim().slice(0, 800), outer: o.outerHTML.slice(0, 5000)} : null; })()
               });
             })();
         """.trimIndent()
@@ -2251,6 +2280,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const l = norm(b.getAttribute('aria-label') || '');
                   return l.includes('pemicu setelan') || l.includes('settings trigger') || l === 'settings';
                 });
+              const settingsVisible = !!settings && visible(settings);
               // Mobile Flow: controls live in .prompt-box-body .bottom-controls
               // (+ · model · crop_9_16 · x4 · →); .base-prompt-box may not exist.
               const inlineControls = document.querySelector('.base-prompt-box .bottom-controls')
@@ -2280,41 +2310,95 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               // New mobile Flow composer exposes model, aspect ratio and output
               // count directly in .bottom-controls instead of the settings drawer.
-              if (inlineControls && !settings) {
-                const menuOptions = Array.from(document.querySelectorAll('[role="menuitem"],[role="option"],button,mat-option'))
-                  .filter(visible);
+              if (inlineControls && !settingsVisible) {
+                // Text of an element WITHOUT its mat-icon ligatures ("check", "crop_9_16"…).
+                const plain = e => {
+                  try { const c = e.cloneNode(true); c.querySelectorAll('mat-icon,.mat-icon,.google-symbols').forEach(i => i.remove()); return norm(c.textContent); }
+                  catch (err) { return norm(e.textContent); }
+                };
+                const popupRoots = Array.from(document.querySelectorAll('.cdk-overlay-container,[role="menu"],[role="listbox"],[role="radiogroup"],[role="dialog"],.mat-mdc-menu-panel,mat-bottom-sheet-container'))
+                  .filter(visible).filter(r => !r.closest('.bottom-controls'));
+                const allOptions = Array.from(document.querySelectorAll('[role^="menuitem"],[role="option"],[role="radio"],[role="tab"],button,mat-option,mat-button-toggle,li'))
+                  .filter(visible).filter(e => !e.closest('.bottom-controls'));
+                const popupOptions = allOptions.filter(e => popupRoots.some(r => r.contains(e)));
+                const menuOptions = popupOptions.length ? popupOptions : allOptions;
+                const backdrop = Array.from(document.querySelectorAll('.cdk-overlay-backdrop')).find(visible);
+                const closeMenus = () => {
+                  try { if (backdrop) backdrop.click(); } catch (e) {}
+                  try { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
+                  try { document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
+                };
+                const describeOptions = () => menuOptions.map(e => (e.innerText||e.textContent||'').replace(/\s+/g, ' ').trim())
+                  .filter(Boolean).slice(0, 14).join(' | ');
+                const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
+                // Current output count shown by Flow (the "x4" chip).
+                const outputBtn = inlineButtons.find(e => /^x\s*[1-4]$/.test(plain(e)))
+                  || inlineButtons.find(e => /(^|\s)x\s*[1-4](\s|$)/.test(inlineLabel(e)) && !/banana|veo|omni|imagen|crop_|arrow_forward/.test(inlineLabel(e)));
+                const currentOutput = outputBtn ? parseInt(((plain(outputBtn) || inlineLabel(outputBtn)).match(/x\s*([1-4])/) || [])[1] || '0', 10) : 0;
+                const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
+                const ratioBtn = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)) && !/banana|veo|omni|imagen/.test(inlineLabel(e)));
+                const currentRatioToken = ratioBtn ? ((inlineLabel(ratioBtn).match(/crop_[0-9_]+/) || [''])[0]) : '';
+                const ratioOk = ratioReadyInline || S.ratioAccepted;
+                const outputOk = (currentOutput ? currentOutput === wantedOutputN : outputReadyInline) || S.outputAccepted;
+
                 if (!modelReadyInline) {
-                  window.__flowgenModelTries = (window.__flowgenModelTries || 0) + 1;
-                  const optText = e => norm(e.innerText||e.textContent).replace(/^[^a-z0-9]+/, '');
+                  S.modelTries++;
+                  window.__flowgenModelTries = S.modelTries;
+                  const optText = e => plain(e).replace(/^[^a-z0-9]+/, '');
                   const option = menuOptions.find(e => optText(e) === norm(wantedModel))
-                    || menuOptions.find(e => !e.closest('.bottom-controls') && optText(e).length > 2
+                    || menuOptions.find(e => optText(e).length > 2
                       && (optText(e).includes(norm(wantedModel)) || norm(wantedModel).includes(optText(e))));
-                  if (!option && window.__flowgenModelTries > 14) {
-                    window.__flowgenModelOptions = menuOptions.map(e => (e.innerText||e.textContent||'').trim()).filter(Boolean).slice(0, 12).join(' | ');
+                  if (!option && S.modelTries > 14) {
+                    window.__flowgenModelOptions = describeOptions();
                     return 'INLINE_MODEL_NOT_FOUND';
                   }
                   if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
-                  const trigger = inlineButtons.find(e => /banana|veo|model|model/.test(inlineLabel(e)));
-                  if (trigger) { if (!window.__fgClick(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
+                  const trigger = inlineButtons.find(e => /banana|veo|omni|imagen|model/.test(inlineLabel(e)));
+                  if (trigger && !backdrop) { if (!window.__fgClick(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
+                  if (backdrop && S.modelTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_MODEL_WAIT';
                 }
-                if (!ratioReadyInline) {
-                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedRatio)
-                    || norm(e.innerText||e.textContent).includes(norm(ratioTokenInline)));
+                if (!ratioOk) {
+                  S.ratioTries++;
+                  const wantedRatioN = norm(wantedRatio);
+                  const option = menuOptions.find(e => e !== ratioBtn && (plain(e) === wantedRatioN
+                      || inlineLabel(e).includes(norm(ratioTokenInline))
+                      || plain(e).split(' ').includes(wantedRatioN)));
                   if (option) { if (!window.__fgClick(option, 'opsi rasio ' + wantedRatio)) return 'INSPECTING'; return 'INLINE_RATIO_SET'; }
-                  const trigger = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)));
-                  if (trigger) { if (!window.__fgClick(trigger, 'menu rasio')) return 'INSPECTING'; return 'INLINE_RATIO_MENU_OPENED'; }
+                  if (S.ratioTries > 14) {
+                    // Could not change it: keep Flow's ratio rather than never generating.
+                    S.ratioAccepted = currentRatioToken || 'flow';
+                    window.__flowgenSettingsNote = 'Rasio ' + wantedRatio + ' tidak bisa dipilih (opsi: ' + describeOptions() + '); memakai rasio Flow ' + (currentRatioToken || '?') + '.';
+                    if (backdrop) closeMenus();
+                    return 'INLINE_RATIO_ACCEPTED';
+                  }
+                  if (ratioBtn && !backdrop) { if (!window.__fgClick(ratioBtn, 'menu rasio')) return 'INSPECTING'; return 'INLINE_RATIO_MENU_OPENED'; }
+                  if (backdrop && S.ratioTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_RATIO_WAIT';
                 }
-                if (!outputReadyInline) {
-                  const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedOutput));
+                if (!outputOk) {
+                  S.outputTries++;
+                  const outRe = new RegExp('^(x\\s*' + wantedOutputN + '|' + wantedOutputN + '(\\s*(x|output|outputs|hasil|gambar|images?|video|videos))?)$');
+                  const option = menuOptions.find(e => e !== outputBtn && outRe.test(plain(e)))
+                    || menuOptions.find(e => e !== outputBtn && norm(e.getAttribute('aria-label')||'') && outRe.test(norm(e.getAttribute('aria-label'))));
                   if (option) { if (!window.__fgClick(option, 'opsi output ' + wantedOutput)) return 'INSPECTING'; return 'INLINE_OUTPUT_SET'; }
-                  const trigger = inlineButtons.find(e => /^x[1-4]$/.test(inlineLabel(e)));
-                  if (trigger) { if (!window.__fgClick(trigger, 'menu jumlah output')) return 'INSPECTING'; return 'INLINE_OUTPUT_MENU_OPENED'; }
+                  if (S.outputTries > 14) {
+                    S.outputAccepted = currentOutput || -1;
+                    window.__flowgenSettingsNote = 'Jumlah output ' + wantedOutput + ' tidak bisa dipilih (opsi: ' + describeOptions() + '); memakai x' + (currentOutput || '?') + ' dari Flow.';
+                    if (backdrop) closeMenus();
+                    return 'INLINE_OUTPUT_ACCEPTED|' + (currentOutput || 0);
+                  }
+                  if (outputBtn && !backdrop) { if (!window.__fgClick(outputBtn, 'menu jumlah output')) return 'INSPECTING'; return 'INLINE_OUTPUT_MENU_OPENED'; }
+                  if (backdrop && S.outputTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_OUTPUT_WAIT';
                 }
+                // Never leave a model/ratio/output menu open over the Generate button.
+                if (backdrop) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                 window.__flowgenTaskSettingsVerified = {
-                  type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
+                  type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
+                  ratioToken: ratioReadyInline ? norm(ratioTokenInline) : (currentRatioToken || ''),
+                  outputToken: currentOutput ? ('x' + currentOutput) : (outputReadyInline ? wantedOutput : ''),
+                  inline: true
                 };
                 return 'SETTINGS_VERIFIED_INLINE';
               }
@@ -2369,10 +2453,34 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
-        if (attempt == 0) webView.evaluateJavascript("window.__flowgenModelTries=0;'OK';", null)
+        if (attempt == 0) webView.evaluateJavascript("window.__flowgenModelTries=0;window.__flowgenSettingsState=null;window.__flowgenSettingsNote='';'OK';", null)
         setTaskStatus("Mengatur parameter Google Flow", "Inspeksi & penerapan model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
         webView.evaluateJavascript(inspectorJs + script) { raw ->
-            when (raw?.trim('"')) {
+            val code = raw?.trim('"').orEmpty()
+            logStep("setelan", code)
+            if (code.startsWith("INLINE_OUTPUT_ACCEPTED") || code == "INLINE_RATIO_ACCEPTED") {
+                // Flow did not let us change it: continue with Flow's value instead of
+                // never pressing Generate, and expect Flow's real output count.
+                val n = code.substringAfter('|', "").toIntOrNull() ?: 0
+                if (n in 1..4) taskOutputCount = n
+                webView.evaluateJavascript("(function(){return window.__flowgenSettingsNote||'';})()") { note ->
+                    val text = runCatching { org.json.JSONTokener(note.orEmpty()).nextValue().toString() }.getOrDefault("")
+                    settingsNote = text
+                    setTaskStatus("Parameter disesuaikan dengan Flow", text.ifBlank { "Pengaturan Flow dipakai apa adanya." } + " Melanjutkan ke Generate…")
+                }
+                handler.postDelayed({ configureFlowSettings(attempt + 1) }, 700L)
+                return@evaluateJavascript
+            }
+            when (code) {
+                "INLINE_MENU_CLOSING" -> {
+                    setTaskStatus("Menutup menu setelan", "Menu model/rasio/output masih terbuka — menutupnya dulu lalu inspeksi ulang…")
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 600L)
+                }
+                "INSPECTING" -> {
+                    setTaskStatus("Inspeksi: setelan Flow", "Memastikan tombol setelan terlihat dan stabil sebelum ditekan…")
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    else setTaskStatus("Setelan tidak lolos inspeksi", "Kode: INSPECTING. Generate tidak dikirim.", false)
+                }
                 "INLINE_MODEL_NOT_FOUND" -> {
                     webView.evaluateJavascript("(function(){return window.__flowgenModelOptions||'';})()") { opts ->
                         val list = runCatching {
@@ -2395,12 +2503,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "INLINE_OUTPUT_WAIT", "SETTINGS_OPENED", "TYPE_SET", "RATIO_SET", "MODEL_MENU_OPENED", "MODEL_SET", "OUTPUT_SET",
                 "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
                 "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT" -> {
-                    if (attempt < 60) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
-                    else setTaskStatus("Parameter Google Flow belum terverifikasi", "Sistem tidak menekan Generate karena pengaturan belum cocok dengan pilihan pengguna.", false)
+                    setTaskStatus("Mengatur parameter Google Flow", "Inspeksi setelan #" + (attempt + 1) + " — $code")
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    else setTaskStatus("Parameter Google Flow belum terverifikasi", "Kode terakhir: $code. Sistem tidak menekan Generate karena pengaturan belum cocok.", false)
                 }
                 else -> {
-                    if (attempt < 60) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
-                    else setTaskStatus("Pengaturan Google Flow gagal", "Kontrol jenis, model, rasio, atau output tidak ditemukan. Generate dihentikan.", false)
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    else setTaskStatus("Pengaturan Google Flow gagal", "Kode terakhir: $code. Kontrol jenis, model, rasio, atau output tidak ditemukan.", false)
                 }
             }
         }
@@ -2456,12 +2565,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return l.includes('pemicu setelan') || l.includes('settings trigger') || l === 'settings';
                 });
               const inlineControls = composer.querySelector('.bottom-controls');
-              const summary = norm((settings && (settings.innerText||settings.textContent)) || (inlineControls && (inlineControls.innerText||inlineControls.textContent)));
+              const settingsShown = settings && visible(settings) ? settings : null;
+              const summary = norm((settingsShown && (settingsShown.innerText||settingsShown.textContent)) || (inlineControls && (inlineControls.innerText||inlineControls.textContent))
+                || (settings && (settings.innerText||settings.textContent)));
               const ratioToken = 'crop_' + expectedRatio.replace(/:/g, '_');
               const configured = window.__flowgenTaskSettingsVerified;
-              if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)
-                || configured.ratio!==expectedRatio || configured.output!==expectedOutput
-                || !summary.includes(norm(expectedModel)) || !summary.includes(ratioToken) || !summary.includes(expectedOutput)) return 'SETTINGS_VERIFY_WAIT';
+              // Inline (mobile) settings record what Flow really shows (ratio/output may
+              // have been accepted from Flow when they could not be changed).
+              const wantRatio = configured && configured.inline ? (configured.ratioToken || '') : ratioToken;
+              const wantOutput = configured && configured.inline ? (configured.outputToken || '') : expectedOutput;
+              if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)) return 'SETTINGS_VERIFY_WAIT|belum diverifikasi';
+              if (!summary.includes(norm(expectedModel))) return 'SETTINGS_VERIFY_WAIT|model ' + expectedModel + ' tidak terlihat di: ' + summary.slice(0, 80);
+              if (wantRatio && !summary.includes(wantRatio)) return 'SETTINGS_VERIFY_WAIT|rasio ' + wantRatio + ' tidak terlihat di: ' + summary.slice(0, 80);
+              if (wantOutput && !summary.includes(wantOutput)) return 'SETTINGS_VERIFY_WAIT|output ' + wantOutput + ' tidak terlihat di: ' + summary.slice(0, 80);
               // Agent switch is optional: verify OFF only when the control exists.
               const agent = buttons.find(e => {
                 const l = norm(e.getAttribute('aria-label'));
@@ -2516,9 +2632,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               return 'GENERATE_CLICKED';
             })();
         """.trimIndent()
-        setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
+        if (attempt == 0) {
+            setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
+        }
         webView.evaluateJavascript(inspectorJs + script) { raw ->
-            when (raw?.trim('"')) {
+            val full = raw?.trim('"').orEmpty()
+            val code = full.substringBefore('|')
+            val why = full.substringAfter('|', "")
+            logStep("generate", full)
+            // Inspect every 0.6 s for the first ~30 s, then every 5 s, up to ~4 min.
+            val nextDelay = if (attempt < 50) 600L else 5000L
+            val canRetry = attempt < 90
+            when (code) {
                 "GENERATE_CLICKED" -> {
                     generationSubmitted = true
                     persistTaskState()
@@ -2533,32 +2658,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "MENU_CLOSING" -> {
                     setTaskStatus("Menutup menu terbuka", "Menu model/rasio/output masih terbuka dan menutupi tombol Generate — menutupnya dulu…")
-                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
+                    if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
+                    else setTaskStatus("Menu tidak bisa ditutup", "Menu Flow tetap terbuka di atas tombol Generate. Generate tidak dikirim.", false)
                 }
                 "INSPECTING" -> {
-                    setTaskStatus("Inspeksi: tombol Generate", "Memastikan tombol Generate terlihat, aktif, tidak tertutup, dan posisinya stabil sebelum ditekan…")
-                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 500L)
+                    setTaskStatus("Inspeksi: tombol Generate #" + (attempt + 1), "Memastikan tombol Generate terlihat, aktif, tidak tertutup, dan posisinya stabil sebelum ditekan…")
+                    if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 500L)
                     else setTaskStatus("Tombol Generate tidak lolos inspeksi", "Tombol Generate tertutup atau tidak aktif. Generate tidak dikirim.", false)
                 }
-                "PROMPT_VERIFY_WAIT", "PROMPT_COMPOSER_VERIFY_WAIT", "REFERENCES_VERIFY_WAIT", "SETTINGS_VERIFY_WAIT", "TYPE_VERIFY_WAIT",
-                "AGENT_VERIFY_WAIT", "GENERATE_BUTTON_WAIT" -> {
-                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
-                    else setTaskStatus("Validasi Generate gagal", "Prompt, referensi, mode Toggle, atau parameter belum sesuai. Generate tidak dikirim.", false)
+                "SETTINGS_VERIFY_WAIT" -> {
+                    setTaskStatus("Validasi setelan sebelum Generate #" + (attempt + 1), why.ifBlank { "Menunggu setelan Flow sesuai…" })
+                    settingsRecheckCount++
+                    if (settingsRecheckCount >= 90) {
+                        setTaskStatus("Validasi Generate gagal", "Kode: $full. Setelan Flow terus berubah/tidak cocok. Generate tidak dikirim.", false)
+                    } else if (settingsRecheckCount in listOf(8, 30, 60)) {
+                        // Settings drifted or were never confirmed: re-run the settings
+                        // inspection, which comes back here when it is done.
+                        handler.postDelayed({ configureFlowSettings(0) }, 500L)
+                    } else if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, nextDelay)
+                    else setTaskStatus("Validasi Generate gagal", "Kode: $full. Generate tidak dikirim.", false)
                 }
                 else -> {
-                    if (attempt < 40) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 600L)
-                    else setTaskStatus("Tombol Generate belum siap", "Google Flow belum mengaktifkan tombol Mulai pembuatan.")
+                    val label = when (code) {
+                        "PROMPT_VERIFY_WAIT" -> "teks prompt belum sesuai"
+                        "PROMPT_COMPOSER_VERIFY_WAIT" -> "kotak prompt belum ditemukan"
+                        "REFERENCES_VERIFY_WAIT" -> "foto referensi belum terlihat di prompt"
+                        "AGENT_VERIFY_WAIT" -> "mode Agen Flow masih aktif"
+                        "GENERATE_BUTTON_WAIT" -> "tombol Generate belum aktif"
+                        "FAILURE_WATCH_WAIT" -> "menyiapkan pemantau kegagalan"
+                        else -> full.ifBlank { "tidak ada respons" }
+                    }
+                    setTaskStatus("Validasi sebelum Generate #" + (attempt + 1), "Menunggu: $label ($code)…")
+                    if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, nextDelay)
+                    else setTaskStatus("Validasi Generate gagal", "Kode terakhir: $full ($label). Generate tidak dikirim.", false)
                 }
             }
         }
     }
 
-    /**
-     * Right after the Generate click: inspect (every 2 s, up to ~30 s) whether
-     * Google Flow really started. If nothing changed after ~10 s and the Generate
-     * button is still active with the prompt intact, give ONE inspected native
-     * tap on the same button. Then hand over to the 5-second result inspection.
-     */
     private fun verifyGenerationStarted(attempt: Int) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         val expected = taskOutputCount.coerceIn(1, 4)
@@ -3429,6 +3566,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
         completionMonitorRunning = false
         generationSubmitted = false
+        settingsRecheckCount = 0
         taskReferencesDelivered = false
         persistTaskState()
         setTaskStatus("Mencoba ulang generate", "Memulihkan prompt, mempertahankan referensi dan parameter di project yang sama. Percobaan " + (retryCount + 1) + "/3…")
