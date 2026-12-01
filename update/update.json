@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.3.9 — setelah upload selesai sistem kini menekan tombol + di blok prompt, lalu menekan foto yang diunggah sehingga foto masuk ke prompt. Upload tidak diulang, deteksi foto-terpasang tidak lagi tertipu oleh tile di galeri project.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.9/flowgen-0.3.9.apk",
-  "sha256": "",
+  "sha256": "003a7466088956062f6f45a22284037c2265b8ccbb41bc44ac96f3c2ab2a1ba0",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.9",
   "updatedAt": "2026-12-01T00:00:00Z"
 }
