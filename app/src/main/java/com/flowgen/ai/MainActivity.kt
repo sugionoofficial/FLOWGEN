@@ -80,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -922,7 +923,8 @@ private fun FlowGenApp(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = Panel,
-                drawerContentColor = Color.White
+                drawerContentColor = Color.White,
+                modifier = Modifier.fillMaxSize()
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(12.dp)
@@ -931,22 +933,26 @@ private fun FlowGenApp(
                         modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_flowgen_mark),
-                                contentDescription = "Logo FLOWGEN",
-                                modifier = Modifier.size(42.dp)
-                            )
-                            Spacer(Modifier.size(10.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                                    Text(".", color = Accent, fontSize = 23.sp, fontWeight = FontWeight.Black)
-                                }
-                                Text("AI CREATION WORKSPACE", color = Accent, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            // nav-13: red accent square logo mark + FLOWGEN wordmark.
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Accent)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_flowgen_mark),
+                                    contentDescription = "Logo FLOWGEN",
+                                    modifier = Modifier.size(24.dp),
+                                    colorFilter = ColorFilter.tint(Color.White)
+                                )
                             }
+                            Spacer(Modifier.size(10.dp))
+                            Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                         }
 
                         Card(
@@ -972,7 +978,7 @@ private fun FlowGenApp(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.3.sp,
-                            modifier = Modifier.padding(start = 14.dp, top = 18.dp, bottom = 8.dp)
+                            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 6.dp)
                         )
 
                         FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
@@ -982,7 +988,7 @@ private fun FlowGenApp(
                         FlowGenDrawerItem("Tools", Icons.Default.Build, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
                         FlowGenDrawerItem("Skill", Icons.Default.Edit, selectedTab == Tab.Skill && !showAdminCenter) { openTab(Tab.Skill) }
 
-                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
 
                         if (profile?.isStaff == true && remoteConfig.adminCenter) {
                             Text(
@@ -991,13 +997,13 @@ private fun FlowGenApp(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.3.sp,
-                                modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 8.dp)
+                                modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 6.dp)
                             )
                             FlowGenDrawerItem("Admin Center", Icons.Default.AdminPanelSettings, showAdminCenter) {
                                 showAdminCenter = true
                                 scope.launch { drawerState.close() }
                             }
-                            HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                            HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
                         }
 
                         Text(
@@ -1006,26 +1012,26 @@ private fun FlowGenApp(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.3.sp,
-                            modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 8.dp)
+                            modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 6.dp)
                         )
                         FlowGenDrawerItem("Akun", Icons.Default.AccountCircle, selectedTab == Tab.Akun && !showAdminCenter) { openTab(Tab.Akun) }
                         FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Langganan && !showAdminCenter) { openTab(Tab.Langganan) }
                         FlowGenDrawerItem("Bantuan", Icons.Default.Help, selectedTab == Tab.Bantuan && !showAdminCenter) { openTab(Tab.Bantuan) }
 
-                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
                         FlowGenDrawerItem("Logout", Icons.Default.Logout, false, accent = true, onClick = ::logout)
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(6.dp))
                     }
 
-                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+                    HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
                     Text(
                         "PROFILE",
                         color = Muted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.3.sp,
-                        modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 8.dp)
+                        modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 6.dp)
                     )
                     FlowGenDrawerItem("Profile", Icons.Default.Person, selectedTab == Tab.Profile && !showAdminCenter) {
                         openTab(Tab.Profile)
@@ -1116,7 +1122,7 @@ private fun FlowGenDrawerItem(
             unselectedContainerColor = Color.Transparent
         ),
         shape = RoundedCornerShape(13.dp),
-        modifier = Modifier.height(44.dp).padding(vertical = 0.dp)
+        modifier = Modifier.height(40.dp).padding(vertical = 1.dp)
     )
 }
 
