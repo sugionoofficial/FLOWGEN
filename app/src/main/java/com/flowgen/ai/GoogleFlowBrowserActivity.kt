@@ -1173,7 +1173,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val namesJson = JSONArray(taskReferenceNames).toString()
         val promptJson = JSONObject.quote(taskPrompt)
         if (attempt == 0) {
-            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;'RESET';", null)
+            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;'RESET';", null)
         }
         val script = """
             (function() {
@@ -1239,7 +1239,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const nameInPrompt = expected.some(name =>
                 mediaScopes.some(scope => norm(scope.innerText || scope.textContent || '').includes(norm(name)))
               );
-              const attached = attachedByName || mediaNodes.length > 0 || nameInPrompt;
+              // Flow renders the inserted reference as a chip/thumbnail in the
+              // prompt region (not inside the asset picker dialog). Detect it
+              // anywhere in the page outside the dialog so we never miss a real
+              // attachment and then wrongly report "stopped".
+              const referenceNodes = Array.from(document.querySelectorAll(
+                '[class*="reference"],[class*="attachment"],[class*="chip"],[class*="media"],[class*="asset"]'
+              )).filter(el => !el.closest('[role="dialog"]'));
+              const nameInPage = expected.some(name =>
+                referenceNodes.some(el => norm(el.innerText || el.textContent || '').includes(norm(name)))
+                  || referenceNodes.some(el => {
+                    const im = el.querySelector('img');
+                    return !!im && norm(im.getAttribute('alt') || im.getAttribute('src') || '').includes(norm(name));
+                  })
+              );
+              const attached = attachedByName || mediaNodes.length > 0 || nameInPrompt || nameInPage;
               const clickKey = expected.map(norm).join('::');
               window.__flowgenAssetClickDone = window.__flowgenAssetClickDone || {};
               const clickAlreadyDone = !!window.__flowgenAssetClickDone[clickKey];
@@ -1335,25 +1349,27 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               );
               if (nextAsset) {
                 nextAsset.setAttribute('data-flowgen-asset-picked', '1');
-                window.__flowgenAssetPickStart = Date.now();
+                // Anchor the wait to when the upload actually started (set when
+                // files were fed to Chromium) so we don't idle a full extra
+                // minute AFTER the thumbnail already appeared.
+                if (!window.__flowgenUploadStart) window.__flowgenUploadStart = Date.now();
                 window.__flowgenAssetClickDone[clickKey] = true;
                 window.__flowgenAssetNativeTried = false;
                 window.__flowgenAssetNativeCount = 0;
                 window.__flowgenAssetCloseTried = false;
                 // Do NOT tap yet. The photo is still uploading/processing inside
                 // Google Flow — pressing it mid-upload makes Flow never attach it
-                // to the prompt. Wait a minimum of 60s (extended while a spinner
-                // is still visible) before inserting it into the prompt block.
+                // to the prompt. Wait a minimum of 60s from upload start before
+                // inserting it into the prompt block.
                 return 'ASSET_PICKED_WAITING';
               }
               if (pickedAsset && !attached) {
-                // Wait at least 60s (user asked for a ≥1-minute pause) so the
-                // upload/ingest has finished before we touch the asset. A real
-                // progress spinner may extend the wait, but it is HARD-CAPPED at
-                // 150s — we must never key off the thumbnail <img> load state,
-                // since a slow/blocked CDN image would otherwise stall us here
-                // forever (this was the "stops after upload" bug).
-                const elapsed = Date.now() - (window.__flowgenAssetPickStart || 0);
+                // Wait at least 60s from UPLOAD START (user asked for a ≥1-minute
+                // pause) so the upload/ingest has finished before we touch the
+                // asset. A real progress spinner may extend the wait, HARD-CAPPED
+                // at 150s so a slow/blocked CDN image can never stall us forever.
+                const uploadStart = window.__flowgenUploadStart || window.__flowgenAssetPickStart || 0;
+                const elapsed = Date.now() - uploadStart;
                 const spin = pickedAsset.querySelector(
                   'mat-progress-spinner, mat-spinner, [class*="spinner"],' +
                   '[class*="progress"], [class*="uploading"], [class*="processing"]'
@@ -1362,13 +1378,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (elapsed < 60000 || stillUploading) {
                   return 'ASSET_UPLOADING';
                 }
-                // Upload done — attach with a small number of spaced taps. The
-                // first tap often only selects the asset; the second inserts it.
+                // Upload done. Insert the photo the way the user does: tap the
+                // actual photo IMAGE (Flow's insert handler lives on the image,
+                // and a real/trusted touch is required — synthetic clicks only
+                // select it). Several spaced taps, then a synthetic+real combo,
+                // then close the menu to commit.
                 window.__flowgenAssetNativeCount = (window.__flowgenAssetNativeCount || 0) + 1;
                 const count = window.__flowgenAssetNativeCount;
-                if (count <= 2) {
-                  const target = pickedAsset.querySelector('.asset-thumbnail') || pickedAsset;
-                  const rect = target.getBoundingClientRect();
+                const imgTarget = pickedAsset.querySelector('.asset-thumbnail-image')
+                  || pickedAsset.querySelector('.asset-thumbnail img')
+                  || pickedAsset.querySelector('img')
+                  || pickedAsset.querySelector('.asset-thumbnail')
+                  || pickedAsset;
+                const rect = imgTarget.getBoundingClientRect();
+                if (count <= 4) {
+                  // Real trusted touch on the photo image.
+                  return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
+                    + '|' + (rect.top + rect.height / 2);
+                }
+                if (count <= 6) {
+                  // Combo: synthetic click on thumbnail + button (selects) plus a
+                  // real touch (inserts) for frameworks that ignore synthetic ones.
+                  tapSequence(pickedAsset.querySelector('.asset-thumbnail') || pickedAsset);
+                  tapSequence(pickedAsset);
                   return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                     + '|' + (rect.top + rect.height / 2);
                 }
@@ -1536,7 +1568,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // nothing appears, unlock the upload path so the chooser can run again.
                     if (attempt == 25 || attempt == 55) {
                         webView.evaluateJavascript(
-                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
+                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
@@ -1585,7 +1617,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     } else if (attempt == 20 || attempt == 55) {
                         webView.evaluateJavascript(
                             "document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});" +
-                                "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;'RETRY_ASSET';",
+                                "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;'RETRY_ASSET';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
@@ -2809,7 +2841,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     webView?.evaluateJavascript(
                         "window.__flowgenPromptUploadOptionClicked = true;" +
                             "window.__flowgenRefsFed = true;" +
-                            "window.__flowgenRefsFedWait = 0;'FED';",
+                            "window.__flowgenRefsFedWait = 0;" +
+                            "window.__flowgenUploadStart = Date.now();'FED';",
                         null
                     )
                     setTaskStatus(

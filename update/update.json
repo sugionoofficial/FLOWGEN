@@ -1,11 +1,11 @@
 {
-  "versionCode": 10,
-  "versionName": "0.3.7",
+  "versionCode": 11,
+  "versionName": "0.3.8",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.3.7 — memperbaiki sistem berhenti setelah upload: tidak lagi menunggu selamanya (cek thumbnail dihapus, jeda maks 150 dtk), lalu otomatis menekan foto di dialog 'Tambahkan aset' sehingga foto masuk ke kotak prompt.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.7/flowgen-0.3.7.apk",
-  "sha256": "1d346eef55e96bb50594751e5f410ae1f4cb732a4c8669ccaa5afc9892227354",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.7",
+  "releaseNotes": "v0.3.8 — perbaikan foto tidak masuk prompt: sistem kini menekan tombol + lalu menekan foto (gambar) di bagian atas secara andal setelah upload selesai; penantian dihitung dari mulai upload; deteksi foto-terpasang diperluas.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.8/flowgen-0.3.8.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.8",
   "updatedAt": "2026-12-01T00:00:00Z"
 }
