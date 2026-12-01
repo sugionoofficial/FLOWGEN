@@ -1034,7 +1034,7 @@ private fun FlowGenApp(
             }
         ) { padding ->
             if (showAdminCenter && profile?.isStaff == true && remoteConfig.adminCenter) {
-                SubscriptionAdminScreen(
+                AdminCenterScreen(
                     padding = padding,
                     onBack = { showAdminCenter = false },
                     onSubscriptionChanged = onRefreshProfile
