@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Ban
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
@@ -347,7 +347,7 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                     items.forEach { item ->
                         VideoRow(
                             item = item,
-                            onEdit = { editing = it },
+                            onEdit = { editing = item },
                             onDelete = { persistVideos(videos.filterNot { it.key == item.key }) }
                         )
                     }
@@ -496,7 +496,7 @@ private fun AdminUserSection() {
                 items(users, key = { it.userId }) { user ->
                     UserRow(
                         user = user,
-                        onEdit = { editing = it },
+                        onEdit = { editing = user },
                         onDelete = { persist(users.filterNot { it.userId == user.userId }) },
                         onBan = { persist(users.map { if (it.userId == user.userId) it.copy(status = "banned") else it }) },
                         onSuspend = { persist(users.map { if (it.userId == user.userId) it.copy(status = "suspended") else it }) },
@@ -557,7 +557,7 @@ private fun UserRow(
                     OutlinedButton(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("Aktifkan", color = AdminGood, fontSize = 11.sp) }
                 }
                 OutlinedButton(onClick = onBan, enabled = user.status != "banned", modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Ban, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Banned", color = AdminWarn, fontSize = 11.sp)
                 }
@@ -623,7 +623,7 @@ private fun AdminLanggananSection() {
             items(plans, key = { it.code }) { plan ->
                 PlanCard(
                     plan = plan,
-                    onEdit = { editing = it },
+                    onEdit = { editing = plan },
                     onDelete = { persist(plans.filterNot { it.code == plan.code }) }
                 )
             }
