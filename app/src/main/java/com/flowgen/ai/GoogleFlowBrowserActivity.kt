@@ -317,6 +317,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     "window.__flowgenPromptUploadOptionClicked = false;" +
                         "window.__flowgenAddBtnJsTapped = false;" +
                         "window.__flowgenUploadOptionJsTapped = false;" +
+                        "window.__flowgenAssetNativeTried = false;" +
                         "window.__flowgenUploadMediaClicked = false;" +
                         "window.__flowgenReferencePickerOpened = false;" +
                         "window.__flowgenMaterialMenuOpened = false;'RESET';",
@@ -1238,42 +1239,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 } catch (err) {}
                 return 'PROMPT_RESTORED';
               }
-              if (clickAlreadyDone) {
-                return attached ? 'REFERENCES_VERIFIED' : 'ASSET_SELECTION_WAITING';
-              }
-              // Files were already handed to Chromium's file input — wait for Flow
-              // to attach them; never re-open the + menu while that upload runs.
-              if (window.__flowgenRefsFed) {
-                return attached ? 'REFERENCES_VERIFIED' : 'REFS_FED_WAITING';
-              }
-
-              // Google Flow first uploads media to project assets. Clicking the
-              // matching uploaded photo automatically inserts it into the prompt.
-              const assetOptions = controls.filter(control =>
-                expected.some(name => labelOf(control).includes(norm(name)))
-                && !isInsideComposer(control)
-              );
-              if (assetOptions.length) {
-                window.__flowgenComposerBeforeAssetClick = composer.innerHTML;
-                window.__flowgenAssetClickDone[clickKey] = true;
-                assetOptions[0].click();
-                return 'ASSET_SELECTED';
-              }
-
-              // Reference upload starts from the plus button INSIDE the prompt
-              // composer, not the separate media/library button at the top or sidebar.
-              const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
-                || document.querySelector('button.add-menu-trigger')
-                || controls.find(e => {
-                  const l = norm(e.getAttribute('aria-label'));
-                  return l === 'tambahkan bahan ke kotak perintah'
-                    || l.includes('add material')
-                    || l.includes('add media')
-                    || l.includes('add to prompt');
-                });
-              if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
-
-              if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
               const tapSequence = (el) => {
                 try {
@@ -1291,29 +1256,89 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
               };
 
+              // After files are fed, Flow uploads them into project assets shown as
+              // button.asset-item in the add-menu dialog. Those MUST be clicked to
+              // insert into the prompt — waiting alone never attaches them.
+              const assetItems = Array.from(document.querySelectorAll(
+                'button.asset-item, [role="option"].asset-item, button[role="option"].asset-item'
+              )).filter(visible).filter(el => !isInsideComposer(el));
+              const nameMatched = assetItems.filter(item =>
+                expected.some(name => labelOf(item).includes(norm(name)))
+              );
+              const pickList = nameMatched.length ? nameMatched : assetItems;
+              const nextAsset = pickList.find(el =>
+                el.getAttribute('data-flowgen-asset-picked') !== '1'
+              );
+              const pickedAsset = pickList.find(el =>
+                el.getAttribute('data-flowgen-asset-picked') === '1'
+              );
+              if (nextAsset) {
+                nextAsset.setAttribute('data-flowgen-asset-picked', '1');
+                window.__flowgenComposerBeforeAssetClick = composer.innerHTML;
+                window.__flowgenAssetClickDone[clickKey] = true;
+                window.__flowgenAssetNativeTried = false;
+                tapSequence(nextAsset);
+                return 'ASSET_OPTION_JS_TAPPED';
+              }
+              if (pickedAsset && !attached) {
+                // JS sequence did not insert — fire one trusted Android touch.
+                if (!window.__flowgenAssetNativeTried) {
+                  window.__flowgenAssetNativeTried = true;
+                  const rect = pickedAsset.getBoundingClientRect();
+                  return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
+                    + '|' + (rect.top + rect.height / 2);
+                }
+                return 'ASSET_SELECTION_WAITING';
+              }
+              window.__flowgenAssetNativeTried = false;
+
+              // Files handed to Chromium but asset row not rendered yet.
+              if (window.__flowgenRefsFed && !attached && !assetItems.length) {
+                return 'REFS_FED_WAITING';
+              }
+              if (clickAlreadyDone && !attached) {
+                return 'ASSET_SELECTION_WAITING';
+              }
+
+              // Reference upload starts from the plus button INSIDE the prompt
+              // composer, not the separate media/library button at the top or sidebar.
+              const addButton = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
+                || document.querySelector('button.add-menu-trigger')
+                || controls.find(e => {
+                  const l = norm(e.getAttribute('aria-label'));
+                  return l === 'tambahkan bahan ke kotak perintah'
+                    || l.includes('add material')
+                    || l.includes('add media')
+                    || l.includes('add to prompt');
+                });
+              if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+
+              if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
+
               if (addButton.getAttribute('aria-expanded') !== 'true') {
-                // 1) Full pointer/mouse sequence (cheap, sometimes enough).
                 if (!window.__flowgenAddBtnJsTapped) {
                   window.__flowgenAddBtnJsTapped = true;
                   tapSequence(addButton);
                   return 'ADD_BTN_JS_TAPPED';
                 }
-                // 2) Trusted Android touch on the exact + control (correct CSS→view mapping).
                 const rect = addButton.getBoundingClientRect();
                 return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                   + '|' + (rect.top + rect.height / 2);
               }
               window.__flowgenAddBtnJsTapped = false;
 
-              // Once the prompt menu is expanded, choose its visible upload action.
+              // Menu is open but no asset row yet — trigger Upload (mobile dialog
+              // header button or list item) so the file chooser runs again.
               const uploadOption = controls.find(e => {
                 if (e === addButton || !visible(e)) return false;
                 const label = labelOf(e);
                 const role = norm(e.getAttribute('role'));
+                const aria = norm(e.getAttribute('aria-label'));
                 return (role === 'menuitem' || e.tagName === 'BUTTON' || role === 'button')
-                  && (label.includes('upload') || label.includes('unggah'));
+                  && (label.includes('upload') || label.includes('unggah')
+                    || aria === 'upload media' || aria.includes('upload'));
               });
-              if (uploadOption) {
+              if (uploadOption && !window.__flowgenRefsFed) {
                 window.__flowgenPromptUploadOptionClicked = true;
                 if (!window.__flowgenUploadOptionJsTapped) {
                   window.__flowgenUploadOptionJsTapped = true;
@@ -1326,6 +1351,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               }
               window.__flowgenUploadOptionJsTapped = false;
 
+              if (window.__flowgenRefsFed) return 'REFS_FED_WAITING';
               return 'PROMPT_ADD_MENU_WAITING';
             })();
         """.trimIndent()
@@ -1361,7 +1387,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED" -> {
+                "ASSET_SELECTED", "ASSET_OPTION_JS_TAPPED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
@@ -1370,7 +1396,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // nothing appears, unlock the upload path so the chooser can run again.
                     if (attempt == 25 || attempt == 55) {
                         webView.evaluateJavascript(
-                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};'RETRY';",
+                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
@@ -1391,7 +1417,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         webView.evaluateJavascript(
                             "window.__flowgenPromptUploadOptionClicked=false;" +
                                 "window.__flowgenAddBtnJsTapped=false;" +
-                                "window.__flowgenUploadOptionJsTapped=false;'UNLOCKED';",
+                                "window.__flowgenUploadOptionJsTapped=false;" +
+                                "window.__flowgenAssetNativeTried=false;'UNLOCKED';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
@@ -1406,8 +1433,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
                 "ASSET_SELECTION_WAITING" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
-                    else setTaskStatus("Foto belum masuk ke prompt", "Foto sudah diklik, tetapi blok prompt belum menunjukkan perubahan yang terverifikasi. Teks prompt dipertahankan; Generate dihentikan.", false)
+                    // Asset was tapped but did not insert — un-pick and try again.
+                    if (attempt == 20 || attempt == 55) {
+                        webView.evaluateJavascript(
+                            "document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});" +
+                                "window.__flowgenAssetNativeTried=false;'RETRY_ASSET';",
+                            null
+                        )
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
+                    } else if (attempt < 120) {
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    } else {
+                        setTaskStatus(
+                            "Foto belum masuk ke prompt",
+                            "Aset sudah dipilih tetapi belum masuk ke kotak prompt. Ketuk aset " + taskReferenceNames.firstOrNull().orEmpty() + " secara manual di panel Flow, lalu tekan LANJUTKAN UPLOAD.",
+                            false
+                        )
+                    }
                 }
                 "PROMPT_EDITOR_WAIT", "PROMPT_COMPOSER_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)

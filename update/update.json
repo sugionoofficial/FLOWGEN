@@ -1,10 +1,10 @@
 {
-  "versionCode": 5,
-  "versionName": "0.3.2",
+  "versionCode": 6,
+  "versionName": "0.3.3",
   "title": "Pembaruan FlowGen",
-  "message": "Versi baru: perbaikan sentuh tombol + upload referensi (koordinat tap lebih akurat) dan unggah gambar ke Google Flow.",
+  "message": "Versi baru: perbaikan pemilihan aset hasil upload agar masuk ke kotak prompt Google Flow.",
   "forceUpdate": true,
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.2/flowgen-0.3.2.apk",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.2/flowgen-0.3.2.apk",
-  "sha256": "4f48ba60b1d0b6f93ca2aa844c12e3b2750e82f1a61821f6851f74ab0020f569"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.3/flowgen-0.3.3.apk",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.3/flowgen-0.3.3.apk",
+  "sha256": ""
 }
