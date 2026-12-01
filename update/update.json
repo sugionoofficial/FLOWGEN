@@ -1,11 +1,11 @@
 {
-  "versionCode": 25,
-  "versionName": "0.4.12",
+  "versionCode": 26,
+  "versionName": "0.4.13",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.12 — Pembaruan otomatis: Drawer navigasi nav-13 disesuaikan agar persis dengan konsep desain: kartu profil (nama/email/role/runtime) di tengah drawer dihapus, sehingga alurnya logo -> ALL -> ADMIN -> ACCOUNT -> Logout -> PROFILE, sesuai konsep nav-13.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.12/flowgen-0.4.12.apk",
-  "sha256": "1f60109d4c91e203b4ca9b13c0bd3b848c0464e128d2b0021b9668c0ac28a997",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.12",
-  "updatedAt": "2026-12-01T18:50:00Z"
+  "releaseNotes": "v0.4.13 — Pembaruan otomatis: (1) Admin Center sekarang memiliki anak navigasi di bawahnya: Dashboard, User, Langganan. (2) Dashboard: 3 blok statistik sejajar (total generate gambar/video/music per akun) dan contoh video yang dapat diedit admin/owner, dipisahkan per kategori (vlog, ugc, motion, drama, produk). (3) User: edit, hapus, tambah akun user, dengan fitur banned dan suspend. (4) Langganan: 3 kartu paket (Premium 10 akun, Pertamax 30 akun, Turbo unlimited) yang tampil di menu Langganan navigasi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.13/flowgen-0.4.13.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.13",
+  "updatedAt": "2026-12-01T20:00:00Z"
 }
