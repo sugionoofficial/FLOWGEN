@@ -1,11 +1,11 @@
 {
-  "versionCode": 24,
-  "versionName": "0.4.11",
+  "versionCode": 25,
+  "versionName": "0.4.12",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.11 — Pembaruan otomatis: (1) Desain navigasi nav-13 diperbaiki: logo sekarang menggunakan square logo mark aksen merah + wordmark FLOWGEN yang sesuai konsep. (2) Jarak antar menu dirapatkan agar drawer tidak terlalu panjang dengan ruang kosong berlebih ke bawah. (3) Drawer kini menutup layar penuh secara solid saat digeser ke kanan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.11/flowgen-0.4.11.apk",
-  "sha256": "3e79d08c3e82fce2c3b49abd598bba9d370280d08fc2d6aea095563748b385a7",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.11",
-  "updatedAt": "2026-12-01T18:30:00Z"
+  "releaseNotes": "v0.4.12 — Pembaruan otomatis: Drawer navigasi nav-13 disesuaikan agar persis dengan konsep desain: kartu profil (nama/email/role/runtime) di tengah drawer dihapus, sehingga alurnya logo -> ALL -> ADMIN -> ACCOUNT -> Logout -> PROFILE, sesuai konsep nav-13.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.12/flowgen-0.4.12.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.12",
+  "updatedAt": "2026-12-01T18:50:00Z"
 }
