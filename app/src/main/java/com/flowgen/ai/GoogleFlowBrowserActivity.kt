@@ -1443,7 +1443,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     "window.__flowgenInsertEverTapped=false;window.__flowgenBlurred=false;window.__flowgenDialogEmptyPolls=0;" +
                     "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
                     "window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;" +
-                    "window.__flowgenReferencesVerified=false;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;'RESET';",
+                    "window.__flowgenReferencesVerified=false;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;" +
+                    "window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenNoNamePolls=0;'RESET';",
                 null
             )
         }
@@ -1538,7 +1539,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   outsideOverlays(im) && norm(im.getAttribute('alt') || '').includes(norm(name))
                 )
               );
-              const attached = attachedByName || nameInPrompt || mediaAdded >= Math.max(1, expected.length);
+              // Count REAL reference chips (one per photo). The old media count
+              // matched ~6 elements per chip (bar, chip, wrapper, img…), so one
+              // photo already looked like two.
+              const chipCount = () => {
+                const sels = ['flow-ingredient-chip', 'flow-image-ingredient-chip', 'button.chip-container', 'img.chip-image'];
+                for (const sel of sels) {
+                  const n = Array.from(promptRoot.querySelectorAll(sel)).filter(el => outsideOverlays(el) && visible(el)).length;
+                  if (n) return n;
+                }
+                return Array.from(promptRoot.querySelectorAll('img,video'))
+                  .filter(el => outsideOverlays(el) && visible(el) && !el.closest('.bottom-controls')).length;
+              };
+              const chipsNow = chipCount();
+              window.__flowgenChipsNow = chipsNow;
+              const attached = attachedByName || chipsNow >= expected.length;
+              void nameInPrompt; void mediaAdded;
 
               const tapSequence = (el) => {
                 try {
@@ -1646,10 +1662,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const assetItems = Array.from(document.querySelectorAll(
                   'button.asset-item,[role="option"].asset-item,flow-add-menu-asset-item button'
                 )).filter(visible);
-                const named = assetItems.filter(item =>
-                  expected.some(name => labelOf(item).includes(norm(name)))
-                );
-                const target = named[0] || assetItems[0] || null;
+                // Exact file-name match on word boundaries ("images.jpeg" must not
+                // match "images (2).jpeg").
+                const hasName = (el, name) => (' ' + labelOf(el) + ' ').includes(' ' + norm(name) + ' ')
+                  || norm(el.getAttribute('aria-label') || '') === norm(name);
+                // Which photos are already in the prompt: a photo counts as inserted
+                // when the chip count grew after tapping it.
+                const inserted = window.__flowgenInsertedNames = window.__flowgenInsertedNames || [];
+                if (window.__flowgenPendingName && chipsNow > (window.__flowgenChipsBeforeTap || 0)) {
+                  inserted.push(window.__flowgenPendingName);
+                  window.__flowgenPendingName = '';
+                  window.__flowgenInsertTaps = 0;
+                  window.__flowgenNoNamePolls = 0;
+                }
+                const remaining = expected.slice();
+                inserted.forEach(n => { const i = remaining.indexOf(n); if (i >= 0) remaining.splice(i, 1); });
+                // Chips may also come from earlier attempts (retry keeps the photos).
+                while (remaining.length > Math.max(0, expected.length - chipsNow)) remaining.shift();
+                const currentName = remaining[0] || expected[expected.length - 1] || '';
+                const named = assetItems.filter(item => hasName(item, currentName));
+                // Fallback (Flow renamed the file): an asset not inserted yet.
+                const target = named[0]
+                  || assetItems.find(a => !inserted.some(n => hasName(a, n)))
+                  || assetItems[0] || null;
                 const tileNamed = Array.from(document.querySelectorAll('.footer-title,.asset-title'))
                   .some(el => expected.some(name => norm(el.textContent || '').includes(norm(name))));
                 const spinSel = 'mat-progress-spinner,mat-spinner,[class*="spinner"],[class*="progress"],[class*="uploading"],[class*="processing"]';
@@ -1677,22 +1712,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                     return null;
                   };
-                  const namedTiles = Array.from(document.querySelectorAll('.footer-title,.asset-title,[class*="tile"] [class*="title"]'))
-                    .filter(el => expected.some(name => norm(el.textContent || '').includes(norm(name))))
+                  const titleEls = Array.from(document.querySelectorAll('.footer-title,.asset-title,[class*="tile"] [class*="title"]'));
+                  const tilesFor = name => titleEls.filter(el => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(name) + ' '))
                     .map(tileRootOf).filter(Boolean);
-                  const readyTile = namedTiles.find(t => imgLoaded(t) && !t.querySelector(spinSel));
-                  const readyAsset = named.find(a => imgLoaded(a) && !a.querySelector(spinSel));
+                  const readyFor = name => tilesFor(name).some(t => imgLoaded(t) && !t.querySelector(spinSel))
+                    || assetItems.some(a => hasName(a, name) && imgLoaded(a) && !a.querySelector(spinSel));
+                  const readyNames = expected.filter(readyFor);
+                  const namedTiles = expected.filter(name => tilesFor(name).length);
+                  const readyTile = readyNames.length >= expected.length;
+                  const readyAsset = false;
                   window.__flowgenUploadInspections = (window.__flowgenUploadInspections || 0) + 1;
                   const n = window.__flowgenUploadInspections;
                   if (readyTile || readyAsset) {
                     window.__flowgenUploadConfirmed = true;
-                    window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: true,
-                      reason: 'upload terkonfirmasi (inspeksi #' + n + ')', desc: readyAsset ? 'aset di dialog' : 'tile di project', x: 0, y: 0};
+                    window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: true,
+                      reason: 'upload terkonfirmasi ' + readyNames.length + '/' + expected.length + ' (inspeksi #' + n + ')', desc: 'tile di project', x: 0, y: 0};
                   } else {
                     const why = (namedTiles.length || named.length)
-                      ? 'foto ditemukan, masih diproses/thumbnail belum termuat'
+                      ? readyNames.length + '/' + expected.length + ' foto siap, sisanya masih diproses'
                       : 'foto belum muncul di project';
-                    window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: false,
+                    window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: false,
                       reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
                     // Safety net: after ~3 min of inspections without confirmation,
                     // continue with + → photo anyway (the dialog itself is re-inspected).
@@ -1736,7 +1775,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (!named.length) {
                     window.__flowgenNoNamePolls = (window.__flowgenNoNamePolls || 0) + 1;
                     if (window.__flowgenNoNamePolls <= 20) {
-                      window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: false,
+                      window.__flowgenLastInspect = {t: now, label: 'foto ' + currentName, ok: false,
                         reason: 'nama file belum terlihat di daftar aset', desc: assetItems.length + ' aset', x: 0, y: 0};
                       return inspectWait('INSERT');
                     }
@@ -1773,8 +1812,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const img = target.querySelector('.asset-thumbnail-image') || target.querySelector('img')
                     || target.querySelector('.asset-thumbnail');
                   const el = (nextTaps % 2 === 0 && img) ? img : target;
-                  const chk = window.__fgInspect(el, 'foto ' + (named.length ? expected[0] : 'aset terbaru'));
+                  const chk = window.__fgInspect(el, 'foto ' + currentName + ' (' + (inserted.length + 1) + '/' + expected.length + ')');
                   if (!chk.ok && !chk.forceable) return inspectWait('INSERT');
+                  window.__flowgenPendingName = currentName;
+                  window.__flowgenChipsBeforeTap = chipsNow;
                   window.__flowgenInsertTaps = nextTaps;
                   window.__flowgenInsertLastTap = now;
                   window.__flowgenInsertEverTapped = true;
@@ -2310,32 +2351,121 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               // New mobile Flow composer exposes model, aspect ratio and output
               // count directly in .bottom-controls instead of the settings drawer.
+              // Text of an element WITHOUT its mat-icon ligatures ("check", "crop_9_16"…).
+              const plain = e => {
+                try { const c = e.cloneNode(true); c.querySelectorAll('mat-icon,.mat-icon,.google-symbols').forEach(i => i.remove()); return norm(c.textContent); }
+                catch (err) { return norm(e.textContent); }
+              };
+              const popupRoots = Array.from(document.querySelectorAll('.cdk-overlay-container,[role="menu"],[role="listbox"],[role="radiogroup"],[role="dialog"],.mat-mdc-menu-panel,mat-bottom-sheet-container'))
+                .filter(visible).filter(r => !r.closest('.bottom-controls'));
+              const allOptions = Array.from(document.querySelectorAll('[role^="menuitem"],[role="option"],[role="radio"],[role="tab"],button,mat-option,mat-button-toggle,li'))
+                .filter(visible).filter(e => !e.closest('.bottom-controls'));
+              const popupOptions = allOptions.filter(e => popupRoots.some(r => r.contains(e)));
+              const menuOptions = popupOptions.length ? popupOptions : allOptions;
+              const backdrop = Array.from(document.querySelectorAll('.cdk-overlay-backdrop')).find(visible);
+              const closeMenus = () => {
+                try { if (backdrop) backdrop.click(); } catch (e) {}
+                try { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
+                try { document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
+              };
+              const describeOptions = () => menuOptions.map(e => (e.innerText||e.textContent||'').replace(/\s+/g, ' ').trim())
+                .filter(Boolean).slice(0, 14).join(' | ');
+              const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
+              const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
+              // ===== Mobile/desktop Flow: one visible "Pemicu setelan" button whose
+              // label summarises the settings ("🍌 Nano Banana 2.1 crop_9_16 x4").
+              // Read the summary first; open the panel ONLY when something differs.
+              if (settingsVisible) {
+                const sumText = norm(settings.innerText || settings.textContent);
+                const sumIcons = Array.from(settings.querySelectorAll('mat-icon,.mat-icon')).map(i => norm(i.textContent)).join(' ');
+                const sumPlain = plain(settings);
+                const sumModelOk = sumText.includes(norm(wantedModel));
+                const curRatioTok = ((sumIcons + ' ' + sumText).match(/crop_[0-9_]+/) || [''])[0];
+                const sumRatioOk = curRatioTok === norm(ratioTokenInline) || (' ' + sumPlain + ' ').includes(' ' + norm(wantedRatio) + ' ');
+                const outM = sumPlain.match(/(?:^|\s)x\s*([1-4])(?:\s|$)/);
+                const curOut = outM ? parseInt(outM[1], 10) : 0;
+                const sumOutOk = curOut === wantedOutputN;
+                const panelOpen = radios.length > 0 || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
+                  || popupOptions.length > 0;
+                if (sumModelOk && (sumRatioOk || S.ratioAccepted) && (sumOutOk || S.outputAccepted)) {
+                  if (panelOpen) {
+                    S.closeTries = (S.closeTries || 0) + 1;
+                    if (S.closeTries <= 2 && !backdrop) {
+                      if (!window.__fgClick(settings, 'tutup setelan')) return 'INSPECTING';
+                    } else closeMenus();
+                    return 'SETTINGS_PANEL_CLOSING';
+                  }
+                  window.__flowgenTaskSettingsVerified = {
+                    type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
+                    ratioToken: sumRatioOk ? (curRatioTok || '') : curRatioTok,
+                    outputToken: curOut ? ('x' + curOut) : '',
+                    inline: true
+                  };
+                  return 'SETTINGS_VERIFIED';
+                }
+                // Open the panel once; afterwards look for the options even when the
+                // panel cannot be detected, re-opening at most every 5th inspection.
+                S.panelPolls = (S.panelPolls || 0) + 1;
+                if (!panelOpen && (!S.openClicked || (S.panelPolls % 5 === 0 && (S.openTries || 0) < 4))) {
+                  if (!window.__fgClick(settings, 'Pemicu setelan')) return 'INSPECTING';
+                  S.openClicked = true;
+                  S.openTries = (S.openTries || 0) + 1;
+                  return 'SETTINGS_OPENED';
+                }
+                const panelOpts = (popupOptions.length ? popupOptions : allOptions).filter(e => e !== settings && !settings.contains(e));
+                const optLabel = e => norm((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
+                if (!sumModelOk) {
+                  S.modelTries++;
+                  window.__flowgenModelTries = S.modelTries;
+                  const optText = e => plain(e).replace(/^[^a-z0-9]+/, '');
+                  const option = panelOpts.find(e => optText(e) === norm(wantedModel))
+                    || panelOpts.find(e => optText(e).length > 2 && optText(e).length < 60
+                      && (optText(e).includes(norm(wantedModel)) || norm(wantedModel).includes(optText(e))));
+                  if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'MODEL_SET'; }
+                  if (S.modelTries > 14) { window.__flowgenModelOptions = describeOptions(); return 'INLINE_MODEL_NOT_FOUND'; }
+                  const trigger = panelOpts.find(e => {
+                    const l = optLabel(e);
+                    return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
+                  }) || panelOpts.find(e => /banana|veo|omni|imagen/.test(optLabel(e)) && e.getAttribute('aria-haspopup'));
+                  if (trigger && !S.modelMenuOpened) {
+                    if (!window.__fgClick(trigger, 'pilih rangkaian model')) return 'INSPECTING';
+                    S.modelMenuOpened = true;
+                    return 'MODEL_MENU_OPENED';
+                  }
+                  return 'MODEL_CONTROL_WAIT';
+                }
+                if (!sumRatioOk && !S.ratioAccepted) {
+                  S.ratioTries++;
+                  const option = panelOpts.find(e => {
+                    const icons = Array.from(e.querySelectorAll('mat-icon,.mat-icon')).map(i => norm(i.textContent)).join(' ');
+                    return icons.split(' ').includes(norm(ratioTokenInline)) || plain(e) === norm(wantedRatio)
+                      || (' ' + optLabel(e) + ' ').includes(' ' + norm(wantedRatio) + ' ');
+                  });
+                  if (option) { if (!window.__fgClick(option, 'rasio ' + wantedRatio)) return 'INSPECTING'; return 'RATIO_SET'; }
+                  if (S.ratioTries > 14) {
+                    S.ratioAccepted = curRatioTok || 'flow';
+                    window.__flowgenSettingsNote = 'Rasio ' + wantedRatio + ' tidak ditemukan di panel (opsi: ' + describeOptions() + '); memakai rasio Flow ' + (curRatioTok || '?') + '.';
+                    return 'INLINE_RATIO_ACCEPTED';
+                  }
+                  return 'RATIO_CONTROL_WAIT';
+                }
+                S.outputTries++;
+                const outRe = new RegExp('^(x\\s*' + wantedOutputN + '|' + wantedOutputN + '(\\s*(x|output|outputs|hasil|gambar|images?|video|videos))?)$');
+                const option = panelOpts.find(e => outRe.test(plain(e)) || outRe.test(norm(e.getAttribute('aria-label') || '')));
+                if (option) { if (!window.__fgClick(option, 'output ' + wantedOutput)) return 'INSPECTING'; return 'OUTPUT_SET'; }
+                if (S.outputTries > 14) {
+                  S.outputAccepted = curOut || -1;
+                  window.__flowgenSettingsNote = 'Jumlah output ' + wantedOutput + ' tidak ditemukan di panel (opsi: ' + describeOptions() + '); memakai x' + (curOut || '?') + ' dari Flow.';
+                  return 'INLINE_OUTPUT_ACCEPTED|' + (curOut || 0);
+                }
+                return 'OUTPUT_CONTROL_WAIT';
+              }
+
               if (inlineControls && !settingsVisible) {
-                // Text of an element WITHOUT its mat-icon ligatures ("check", "crop_9_16"…).
-                const plain = e => {
-                  try { const c = e.cloneNode(true); c.querySelectorAll('mat-icon,.mat-icon,.google-symbols').forEach(i => i.remove()); return norm(c.textContent); }
-                  catch (err) { return norm(e.textContent); }
-                };
-                const popupRoots = Array.from(document.querySelectorAll('.cdk-overlay-container,[role="menu"],[role="listbox"],[role="radiogroup"],[role="dialog"],.mat-mdc-menu-panel,mat-bottom-sheet-container'))
-                  .filter(visible).filter(r => !r.closest('.bottom-controls'));
-                const allOptions = Array.from(document.querySelectorAll('[role^="menuitem"],[role="option"],[role="radio"],[role="tab"],button,mat-option,mat-button-toggle,li'))
-                  .filter(visible).filter(e => !e.closest('.bottom-controls'));
-                const popupOptions = allOptions.filter(e => popupRoots.some(r => r.contains(e)));
-                const menuOptions = popupOptions.length ? popupOptions : allOptions;
-                const backdrop = Array.from(document.querySelectorAll('.cdk-overlay-backdrop')).find(visible);
-                const closeMenus = () => {
-                  try { if (backdrop) backdrop.click(); } catch (e) {}
-                  try { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
-                  try { document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true})); } catch (e) {}
-                };
-                const describeOptions = () => menuOptions.map(e => (e.innerText||e.textContent||'').replace(/\s+/g, ' ').trim())
-                  .filter(Boolean).slice(0, 14).join(' | ');
-                const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
                 // Current output count shown by Flow (the "x4" chip).
                 const outputBtn = inlineButtons.find(e => /^x\s*[1-4]$/.test(plain(e)))
                   || inlineButtons.find(e => /(^|\s)x\s*[1-4](\s|$)/.test(inlineLabel(e)) && !/banana|veo|omni|imagen|crop_|arrow_forward/.test(inlineLabel(e)));
                 const currentOutput = outputBtn ? parseInt(((plain(outputBtn) || inlineLabel(outputBtn)).match(/x\s*([1-4])/) || [])[1] || '0', 10) : 0;
-                const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
                 const ratioBtn = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)) && !/banana|veo|omni|imagen/.test(inlineLabel(e)));
                 const currentRatioToken = ratioBtn ? ((inlineLabel(ratioBtn).match(/crop_[0-9_]+/) || [''])[0]) : '';
                 const ratioOk = ratioReadyInline || S.ratioAccepted;
@@ -2472,7 +2602,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return@evaluateJavascript
             }
             when (code) {
-                "INLINE_MENU_CLOSING" -> {
+                "INLINE_MENU_CLOSING", "SETTINGS_PANEL_CLOSING" -> {
                     setTaskStatus("Menutup menu setelan", "Menu model/rasio/output masih terbuka — menutupnya dulu lalu inspeksi ulang…")
                     if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 600L)
                 }
@@ -3573,7 +3703,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
@@ -3636,7 +3766,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             "window.__flowgenInsertTaps = 0;window.__flowgenAddTaps = 0;" +
                             "window.__flowgenInsertLastTap = 0;window.__flowgenInsertEverTapped = false;" +
                             "window.__flowgenBlurred = false;window.__flowgenDialogEmptyPolls = 0;" +
-                            "window.__flowgenUploadConfirmed = false;window.__flowgenUploadInspections = 0;'FED';",
+                            "window.__flowgenUploadConfirmed = false;window.__flowgenUploadInspections = 0;" +
+                            "window.__flowgenInsertedNames = [];window.__flowgenPendingName = '';window.__flowgenChipsBeforeTap = 0;'FED';",
                         null
                     )
                     setTaskStatus(
