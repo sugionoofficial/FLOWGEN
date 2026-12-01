@@ -1,11 +1,11 @@
 {
-  "versionCode": 13,
-  "versionName": "0.4.0",
+  "versionCode": 14,
+  "versionName": "0.4.1",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.0 — Inspeksi sebelum bertindak: setiap tombol/foto diperiksa dulu (ada, terlihat, aktif, di layar, tidak tertutup elemen lain, posisi stabil, nama file foto cocok) sebelum ditekan, lalu diperiksa ulang tepat sebelum sentuhan. Hasil inspeksi tampil langsung di panel FLOWGEN.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.0/flowgen-0.4.0.apk",
-  "sha256": "e43c67b15a42930f7deafedd35602a92a587e5fde7fe14f305c27874cc02a463",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.0",
+  "releaseNotes": "v0.4.1 — Jeda 60 detik dihapus: sistem menginspeksi setiap 5 detik sampai foto upload benar-benar ada, lalu langsung memasukkannya ke prompt. Generate kini ditekan (perbaikan composer mobile tanpa pilihan jenis), lalu sistem menginspeksi setiap 5 detik sampai generate selesai — berhasil atau gagal — dan hanya mengunduh hasil baru.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.1/flowgen-0.4.1.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.1",
   "updatedAt": "2026-12-01T00:00:00Z"
 }
