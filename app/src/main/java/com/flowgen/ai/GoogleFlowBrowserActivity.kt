@@ -101,6 +101,122 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     // Poll budget for the post-upload insert phase (prompt + → tap photo). Kept
     // separate from `attempt` so the ≥60 s upload wait can't exhaust it.
     private var insertPolls = 0
+    private var taskInspectView: TextView? = null
+    private var inspectTickerRunning = false
+
+    /**
+     * Inspect-before-act layer, prepended to every automation script.
+     * Every click/tap first runs window.__fgInspect(el, label):
+     *  1. element exists & is attached to the page
+     *  2. visible (size, display, visibility, opacity)
+     *  3. enabled (not disabled / aria-disabled)
+     *  4. centre point is on screen
+     *  5. NOT covered — document.elementFromPoint(centre) must be the element
+     *     (or inside it), otherwise the tap would land on something else
+     *  6. position stable for ≥250 ms (no animation / keyboard shift)
+     * Only when every check passes is the action performed. Results are kept in
+     * window.__flowgenLastInspect (shown live on the FLOWGEN panel) and
+     * window.__flowgenInspectLog (included in the INSPEKSI dump).
+     */
+    private val inspectorJs = """
+        (function(){
+          if (window.__fgInspectV === 2) return;
+          window.__fgInspectV = 2;
+          window.__fgRects = new WeakMap();
+          window.__fgFails = {};
+          const describe = (el) => {
+            if (!el || !el.tagName) return '-';
+            const tag = el.tagName.toLowerCase();
+            const cn = (typeof el.className === 'string') ? el.className.trim().split(' ').filter(Boolean).slice(0, 2) : [];
+            const label = (el.getAttribute('aria-label') || el.innerText || el.textContent || '')
+              .split('\n').join(' ').trim().slice(0, 40);
+            return tag + (cn.length ? '.' + cn.join('.') : '') + (label ? ' "' + label + '"' : '');
+          };
+          const visibleBox = (el) => {
+            // Hidden native inputs (radio/checkbox) are operated via their
+            // nearest visible wrapper — inspect that wrapper instead.
+            let n = el;
+            for (let i = 0; n && i < 4; i++, n = n.parentElement) {
+              const r = n.getBoundingClientRect();
+              const s = getComputedStyle(n);
+              if (r.width >= 1 && r.height >= 1 && s.display !== 'none' && s.visibility !== 'hidden'
+                && parseFloat(s.opacity || '1') >= 0.05) return n;
+            }
+            return null;
+          };
+          window.__fgInspect = function(el, label, opts) {
+            opts = opts || {};
+            label = label || 'elemen';
+            const res = {ok: false, label: label, reason: '', code: '', desc: describe(el), x: 0, y: 0, forceable: false};
+            const fin = () => {
+              const fails = window.__fgFails;
+              if (res.ok) { fails[label] = 0; }
+              else {
+                fails[label] = (fails[label] || 0) + 1;
+                res.fails = fails[label];
+                res.forceable = (res.code === 'cover' || res.code === 'unstable') && fails[label] >= 8;
+              }
+              window.__flowgenLastInspect = {t: Date.now(), label: res.label, ok: res.ok, reason: res.reason,
+                desc: res.desc, x: Math.round(res.x), y: Math.round(res.y)};
+              const log = window.__flowgenInspectLog = window.__flowgenInspectLog || [];
+              const last = log[log.length - 1];
+              if (!last || last.label !== res.label || last.reason !== res.reason) {
+                log.push(window.__flowgenLastInspect);
+                if (log.length > 60) log.shift();
+              }
+              return res;
+            };
+            if (!el || !el.isConnected) { res.code = 'missing'; res.reason = 'elemen tidak ditemukan'; return fin(); }
+            const box = visibleBox(el);
+            if (!box) { res.code = 'hidden'; res.reason = 'tidak terlihat'; return fin(); }
+            const ctl = el.closest('button,[role="button"],[role="option"],[role="menuitem"],[role="radio"],mat-option,a') || el;
+            if (ctl.disabled || ctl.getAttribute('aria-disabled') === 'true') {
+              res.code = 'disabled'; res.reason = 'nonaktif (disabled)'; return fin();
+            }
+            const r = box.getBoundingClientRect();
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            res.x = cx; res.y = cy;
+            if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
+              res.code = 'offscreen'; res.reason = 'di luar layar'; return fin();
+            }
+            if (!opts.skipCover) {
+              const hit = document.elementFromPoint(cx, cy);
+              const inside = !!hit && (hit === el || el.contains(hit) || box.contains(hit) || ctl.contains(hit) || hit.contains(box) && hit === ctl);
+              if (!inside) {
+                res.code = 'cover';
+                res.reason = 'tertutup oleh ' + describe(hit);
+                return fin();
+              }
+            }
+            const now = Date.now();
+            const prev = window.__fgRects.get(box);
+            const same = !!prev && Math.abs(prev.l - r.left) < 1.5 && Math.abs(prev.t - r.top) < 1.5
+              && Math.abs(prev.w - r.width) < 1.5 && Math.abs(prev.h - r.height) < 1.5;
+            const since = same ? prev.since : now;
+            window.__fgRects.set(box, {l: r.left, t: r.top, w: r.width, h: r.height, since: since});
+            const stableMs = (typeof opts.stableMs === 'number') ? opts.stableMs : 250;
+            if (now - since < stableMs) { res.code = 'unstable'; res.reason = 'menunggu posisi stabil'; return fin(); }
+            res.ok = true; res.code = 'ok'; res.reason = 'OK';
+            return fin();
+          };
+          // Inspect, then click only when the inspection passes. After 8 failed
+          // inspections caused purely by an overlay/animation, a direct element
+          // click (not coordinate based, so it cannot hit the wrong control) is allowed.
+          window.__fgClick = function(el, label, opts) {
+            const r = window.__fgInspect(el, label, opts);
+            if (!r.ok && !r.forceable) return false;
+            if (!r.ok) window.__flowgenLastInspect.reason = r.reason + ' → klik langsung ke elemen';
+            try { el.click(); } catch (e) { return false; }
+            return true;
+          };
+          // Mark the inspected element for a native Android touch; Kotlin
+          // re-inspects it right before touching, using fresh coordinates.
+          window.__fgMark = function(el, label) {
+            document.querySelectorAll('[data-flowgen-tap]').forEach(e => e.removeAttribute('data-flowgen-tap'));
+            el.setAttribute('data-flowgen-tap', label || '1');
+          };
+        })();
+    """.trimIndent() + "\n"
     private var automationStarted = false
     private var flowReadyMonitorRunning = false
     private var taskOverlayFrame: FrameLayout? = null
@@ -353,6 +469,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             textSize = 10f
         }
         panel.addView(taskDetailView)
+        taskInspectView = TextView(this).apply {
+            text = "🔍 Inspeksi: menunggu tindakan pertama…"
+            setTextColor(Color.rgb(140, 200, 255))
+            textSize = 9f
+            setPadding(0, 6, 0, 0)
+        }
+        panel.addView(taskInspectView)
         taskCloseView = TextView(this).apply {
             text = "KEMBALI KE GENERATE"
             setTextColor(accent)
@@ -376,6 +499,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         panel.addView(taskCancelView)
         return panel
+    }
+
+    /**
+     * Shows the latest inspect-before-act result live on the panel, e.g.
+     * "🔍 ✓ tombol + prompt — button.add-menu-trigger @ (43,751) OK".
+     */
+    private fun startInspectTicker() {
+        if (inspectTickerRunning) return
+        inspectTickerRunning = true
+        fun tick() {
+            if (!inspectTickerRunning || isFinishing || isDestroyed || !::webView.isInitialized) {
+                inspectTickerRunning = false
+                return
+            }
+            webView.evaluateJavascript(
+                "(function(){var r=window.__flowgenLastInspect;if(!r)return '';" +
+                    "return (r.ok?'✓ ':'… ')+r.label+' — '+r.desc+' @ ('+r.x+','+r.y+') '+r.reason;})()"
+            ) { raw ->
+                val text = runCatching {
+                    (org.json.JSONTokener("[" + raw + "]").nextValue() as JSONArray).optString(0)
+                }.getOrDefault("")
+                if (text.isNotBlank() && text != "null") taskInspectView?.text = "🔍 " + text
+            }
+            handler.postDelayed({ tick() }, 800L)
+        }
+        tick()
     }
 
     /** Stop every monitor, mark the history row cancelled, and leave the task screen. */
@@ -447,6 +596,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             return
         }
         automationStarted = true
+        startInspectTicker()
         setTaskStatus("Menghubungkan ke Google Flow", "Memeriksa project, panel Agent, dan mode Toggle…")
         runPromptAutomation(taskPrompt, 0)
     }
@@ -692,7 +842,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 title: document.title,
                 captured_at: new Date().toISOString(),
                 viewport: {width:innerWidth,height:innerHeight},
-                fileInputs, controls, composers, dialogs
+                fileInputs, controls, composers, dialogs,
+                inspectLog: (window.__flowgenInspectLog || []).slice(-40)
               });
             })();
         """.trimIndent()
@@ -980,7 +1131,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return false;
                 });
                 if (rightPanelClose) {
-                  rightPanelClose.click();
+                  if (!window.__fgClick(rightPanelClose, 'tutup panel Agent')) return 'INSPECTING';
                   return 'AGENT_PANEL_CLOSE_CLICKED';
                 }
                 // The panel is now closed. Only now inspect and operate the Agent
@@ -998,7 +1149,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     || (!agentSwitch.classList.contains('checked')
                       && agentSwitch.getAttribute('aria-pressed') !== 'true');
                   if (agentIsOn) {
-                    agentSwitch.click();
+                    if (!window.__fgClick(agentSwitch, 'saklar Agen Flow')) return 'INSPECTING';
                     return 'AGENT_DISABLED_CLICKED';
                   }
                   if (!agentIsOff) return 'AGENT_TOGGLE_WAIT';
@@ -1050,11 +1201,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
               }
               if (!target) return 'BUTTON_WAIT';
-              target.click();
+              if (!window.__fgClick(target, 'tombol Project baru')) return 'INSPECTING';
               return 'CLICKED';
             })();
         """.trimIndent()
-        webView.evaluateJavascript(script) { raw ->
+        webView.evaluateJavascript(inspectorJs + script) { raw ->
             when (raw?.trim('"')) {
                 "INSERTED" -> {
                     // Re-block touches: any manual onboarding/consent step is over.
@@ -1324,20 +1475,36 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       || aria.includes('tutup menu');
                   }) || null;
               };
+              // ---- inspect-before-act helpers ----
+              const inspectWait = (phase) => {
+                const li = window.__flowgenLastInspect || {};
+                return 'INSPECT_WAIT|' + phase + '|' + (li.label || '') + '|' + (li.reason || '');
+              };
+              const inspectedTap = (el, label) => {
+                const chk = window.__fgInspect(el, label);
+                if (!chk.ok && !chk.forceable) return false;
+                tapSequence(el);
+                return true;
+              };
+              // true = closed, 'wait' = close button found but inspection not passed yet,
+              // false = no close button.
               const closeAddDialog = () => {
                 const btn = findCloseIn(addDialog);
                 if (!btn) return false;
-                tapSequence(btn);
-                return true;
+                return inspectedTap(btn, 'tutup dialog aset') ? true : 'wait';
               };
 
               const restoreGaveUp = (window.__flowgenRestoreCount || 0) >= 2;
               if (attached && (promptReady || restoreGaveUp)) {
                 // Dismiss leftover add-menu overlay once so the prompt + button is
                 // reachable again (it renders as X under mobile-overlay while open).
-                if (addDialog && !window.__flowgenDlgCloseDone && closeAddDialog()) {
-                  window.__flowgenDlgCloseDone = true;
-                  return 'ASSET_DIALOG_CLOSING';
+                if (addDialog && !window.__flowgenDlgCloseDone) {
+                  const closed = closeAddDialog();
+                  if (closed === 'wait') return inspectWait('INSERT');
+                  if (closed === true) {
+                    window.__flowgenDlgCloseDone = true;
+                    return 'ASSET_DIALOG_CLOSING';
+                  }
                 }
                 window.__flowgenInsertPhase = false;
                 window.__flowgenReferencesVerified = true;
@@ -1417,29 +1584,49 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     window.__flowgenDialogEmptyPolls = (window.__flowgenDialogEmptyPolls || 0) + 1;
                     if (window.__flowgenDialogEmptyPolls > 12) {
                       window.__flowgenDialogEmptyPolls = 0;
+                      const closed = closeAddDialog();
+                      if (closed === 'wait') return inspectWait('INSERT');
                       window.__flowgenInsertLastTap = now;
-                      if (closeAddDialog()) return 'INSERT_DIALOG_RESET';
+                      if (closed === true) return 'INSERT_DIALOG_RESET';
                     }
                     return 'INSERT_WAIT_ASSETS';
                   }
                   window.__flowgenDialogEmptyPolls = 0;
+                  // Inspect identity first: only tap the photo whose name matches
+                  // the uploaded file. Fall back to the newest asset only after
+                  // ~20 inspections found no name match (Flow may rename files).
+                  if (!named.length) {
+                    window.__flowgenNoNamePolls = (window.__flowgenNoNamePolls || 0) + 1;
+                    if (window.__flowgenNoNamePolls <= 20) {
+                      window.__flowgenLastInspect = {t: now, label: 'foto ' + (expected[0] || ''), ok: false,
+                        reason: 'nama file belum terlihat di daftar aset', desc: assetItems.length + ' aset', x: 0, y: 0};
+                      return inspectWait('INSERT');
+                    }
+                  } else {
+                    window.__flowgenNoNamePolls = 0;
+                  }
                   const tr = target.getBoundingClientRect();
                   if (tr.top < 0 || tr.bottom > window.innerHeight) {
                     try { target.scrollIntoView({block: 'center'}); } catch (err) {}
                     window.__flowgenInsertLastTap = now - 1200;
                     return 'INSERT_WAIT_REACT';
                   }
-                  window.__flowgenInsertTaps = (window.__flowgenInsertTaps || 0) + 1;
-                  const taps = window.__flowgenInsertTaps;
-                  if (taps > 6) {
+                  const nextTaps = (window.__flowgenInsertTaps || 0) + 1;
+                  if (nextTaps > 6) {
                     // Photo taps did not insert → close the dialog and start the
                     // + → photo cycle again from a clean state.
+                    const closed = closeAddDialog();
+                    if (closed === 'wait') return inspectWait('INSERT');
                     window.__flowgenInsertTaps = 0;
                     window.__flowgenInsertLastTap = now;
-                    if (closeAddDialog()) return 'INSERT_DIALOG_RESET';
+                    if (closed === true) return 'INSERT_DIALOG_RESET';
                     if (promptAddBtn && addExpanded) {
-                      const cr = promptAddBtn.getBoundingClientRect();
-                      return 'NATIVE_TAP|' + (cr.left + cr.width / 2) + '|' + (cr.top + cr.height / 2) + '|INSERT_CLOSE';
+                      const cc = window.__fgInspect(promptAddBtn, 'tombol X dialog aset');
+                      if (cc.ok) {
+                        window.__fgMark(promptAddBtn, cc.label);
+                        return 'NATIVE_TAP|' + cc.x + '|' + cc.y + '|INSERT_CLOSE';
+                      }
+                      if (cc.forceable) tapSequence(promptAddBtn);
                     }
                     return 'INSERT_DIALOG_RESET';
                   }
@@ -1447,12 +1634,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   // photo thumbnail image; from tap 5 also add a synthetic click.
                   const img = target.querySelector('.asset-thumbnail-image') || target.querySelector('img')
                     || target.querySelector('.asset-thumbnail');
-                  const el = (taps % 2 === 0 && img) ? img : target;
-                  const r = el.getBoundingClientRect();
+                  const el = (nextTaps % 2 === 0 && img) ? img : target;
+                  const chk = window.__fgInspect(el, 'foto ' + (named.length ? expected[0] : 'aset terbaru'));
+                  if (!chk.ok && !chk.forceable) return inspectWait('INSERT');
+                  window.__flowgenInsertTaps = nextTaps;
                   window.__flowgenInsertLastTap = now;
                   window.__flowgenInsertEverTapped = true;
-                  if (taps >= 5) tapSequence(target);
-                  return 'NATIVE_TAP|' + (r.left + r.width / 2) + '|' + (r.top + r.height / 2) + '|INSERT_ASSET';
+                  if (!chk.ok) {
+                    tapSequence(target);
+                    return 'INSERT_ASSET_JS_TAPPED';
+                  }
+                  if (nextTaps >= 5) tapSequence(target);
+                  window.__fgMark(el, chk.label);
+                  return 'NATIVE_TAP|' + chk.x + '|' + chk.y + '|INSERT_ASSET';
                 }
 
                 // Dialog closed → press the PROMPT "+" to open the asset dialog.
@@ -1471,13 +1665,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenInsertLastTap = now - 1200;
                   return 'INSERT_WAIT_REACT';
                 }
+                // Inspect the prompt + (identity, visible, enabled, not covered,
+                // stable) before touching it.
+                const addChk = window.__fgInspect(promptAddBtn, 'tombol + prompt');
+                if (!addChk.ok && !addChk.forceable) return inspectWait('INSERT');
                 window.__flowgenAddTaps = (window.__flowgenAddTaps || 0) + 1;
                 window.__flowgenInsertLastTap = now;
-                if (window.__flowgenAddTaps % 3 === 0) {
+                if (!addChk.ok || window.__flowgenAddTaps % 3 === 0) {
                   tapSequence(promptAddBtn);
                   return 'INSERT_ADD_JS_TAPPED';
                 }
-                return 'NATIVE_TAP|' + (ar.left + ar.width / 2) + '|' + (ar.top + ar.height / 2) + '|INSERT_ADD';
+                window.__fgMark(promptAddBtn, addChk.label);
+                return 'NATIVE_TAP|' + addChk.x + '|' + addChk.y + '|INSERT_ADD';
               }
               // ===== END INSERT PHASE =================================================
 
@@ -1526,29 +1725,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               // Dialog open (or + menu open) with no asset yet → press Upload.
               if (uploadBtn && (addDialog || menuOpen)) {
+                const upChk = window.__fgInspect(uploadBtn, 'tombol Upload media');
+                if (!upChk.ok && !upChk.forceable) return inspectWait('UPLOAD');
                 window.__flowgenPromptUploadOptionClicked = true;
-                if (!window.__flowgenUploadOptionJsTapped) {
+                if (!window.__flowgenUploadOptionJsTapped || !upChk.ok) {
                   window.__flowgenUploadOptionJsTapped = true;
                   tapSequence(uploadBtn);
                   return 'UPLOAD_OPTION_JS_TAPPED';
                 }
-                const rect = uploadBtn.getBoundingClientRect();
-                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
-                  + '|' + (rect.top + rect.height / 2);
+                window.__fgMark(uploadBtn, upChk.label);
+                return 'NATIVE_TAP|' + upChk.x + '|' + upChk.y + '|UPLOAD';
               }
               window.__flowgenUploadOptionJsTapped = false;
 
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
               if (!menuOpen) {
-                if (!window.__flowgenAddBtnJsTapped) {
+                const addChk0 = window.__fgInspect(addButton, 'tombol + prompt');
+                if (!addChk0.ok && !addChk0.forceable) return inspectWait('UPLOAD');
+                if (!window.__flowgenAddBtnJsTapped || !addChk0.ok) {
                   window.__flowgenAddBtnJsTapped = true;
                   tapSequence(addButton);
                   return 'ADD_BTN_JS_TAPPED';
                 }
-                const rect = addButton.getBoundingClientRect();
-                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
-                  + '|' + (rect.top + rect.height / 2);
+                window.__fgMark(addButton, addChk0.label);
+                return 'NATIVE_TAP|' + addChk0.x + '|' + addChk0.y + '|ADD';
               }
               window.__flowgenAddBtnJsTapped = false;
 
@@ -1560,7 +1761,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             "Mengunggah referensi",
             "Mengunggah file ke aset Google Flow, memilih aset, lalu memverifikasi pemasangannya pada kotak prompt…"
         )
-        webView.evaluateJavascript(script) { raw ->
+        webView.evaluateJavascript(inspectorJs + script) { raw ->
             val state = raw?.trim('"').orEmpty()
             if (state != "UPLOAD_CONSENT_REQUIRED") {
                 awaitingManualAction = false
@@ -1715,6 +1916,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     attempt, 1200L, "Mengulang penyisipan foto",
                     "Foto belum masuk — menutup dialog lalu menekan + prompt dan foto lagi…"
                 )
+                "INSERT_ASSET_JS_TAPPED" -> continueInsertPhase(
+                    attempt, 900L, "Menekan foto yang diunggah",
+                    "Mengetuk foto " + taskReferenceNames.firstOrNull().orEmpty() + " langsung pada elemennya agar masuk ke kotak prompt…"
+                )
                 "INSERT_ADD_JS_TAPPED" -> continueInsertPhase(
                     attempt, 900L, "Menekan tombol + prompt",
                     "Membuka dialog Tambahkan aset ke project dari tombol + di blok prompt…"
@@ -1730,7 +1935,24 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 else -> {
                     val response = raw?.trim('"').orEmpty()
                     val tapLabel = response.split("|").getOrNull(3).orEmpty()
-                    if (response.startsWith("INSERT_WAIT_UPLOAD|")) {
+                    if (response.startsWith("INSPECT_WAIT|")) {
+                        // Inspection did not pass yet (covered, moving, disabled,
+                        // wrong file…) — do NOT act; re-inspect shortly.
+                        val parts = response.split("|")
+                        val phase = parts.getOrNull(1).orEmpty()
+                        val what = parts.getOrNull(2).orEmpty().ifBlank { "elemen" }
+                        val why = parts.drop(3).joinToString("|").ifBlank { "memeriksa" }
+                        val title = "Inspeksi: $what"
+                        val detail = "Belum ditekan — $why. FLOWGEN memeriksa ulang sebelum bertindak…"
+                        if (phase == "INSERT") {
+                            continueInsertPhase(attempt, 450L, title, detail)
+                        } else if (attempt < 160) {
+                            setTaskStatus(title, detail)
+                            handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                        } else {
+                            setTaskStatus(title, "Inspeksi tidak lolos: $why. Tindakan dibatalkan agar tidak menekan elemen yang salah.", false)
+                        }
+                    } else if (response.startsWith("INSERT_WAIT_UPLOAD|")) {
                         val secs = response.substringAfter("|").toIntOrNull() ?: 0
                         continueInsertPhase(
                             attempt, 2000L, "Menunggu upload selesai",
@@ -1811,26 +2033,43 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
         runOnUiThread {
             if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
-            // Map CSS viewport pixels → WebView view pixels using the real
-            // view/viewport ratio. density * webView.scale drifts on many devices
-            // (the + control is only ~32 CSS px) and the tap lands off-target.
-            val viewportScript = "(function(){return window.innerWidth + ',' + window.innerHeight;})()"
+            // FINAL INSPECTION right before touching: re-find the element the
+            // script marked, re-run the hit test at its CURRENT centre and use
+            // those fresh coordinates. If anything now covers it (or it moved
+            // away / disappeared) the touch is skipped instead of landing on the
+            // wrong control. Also maps CSS px → view px via the real viewport.
+            val viewportScript = "(function(){var w=window.innerWidth,h=window.innerHeight;" +
+                "var el=document.querySelector('[data-flowgen-tap]');" +
+                "if(!el||!window.__fgInspect)return 'LEGACY,'+w+','+h;" +
+                "var r=window.__fgInspect(el,el.getAttribute('data-flowgen-tap'),{stableMs:0});" +
+                "if(!r.ok)return 'BLOCK,'+w+','+h+','+(r.label+': '+r.reason).split(',').join(' ');" +
+                "return 'OK,'+w+','+h+','+r.x+','+r.y;})()"
             webView.evaluateJavascript(viewportScript) { raw ->
                 if (isFinishing || isDestroyed || !::webView.isInitialized) return@evaluateJavascript
                 val parts = raw?.trim('"')?.split(",")
-                val cssW = parts?.getOrNull(0)?.toFloatOrNull() ?: 0f
-                val cssH = parts?.getOrNull(1)?.toFloatOrNull() ?: 0f
+                val verdict = parts?.getOrNull(0).orEmpty()
+                if (verdict == "BLOCK") {
+                    val why = parts?.drop(3)?.joinToString(" ").orEmpty()
+                    setTaskStatus("Inspeksi akhir: sentuhan dibatalkan", "$why — FLOWGEN tidak menekan dan akan memeriksa ulang.")
+                    return@evaluateJavascript
+                }
+                val cssW = parts?.getOrNull(1)?.toFloatOrNull() ?: 0f
+                val cssH = parts?.getOrNull(2)?.toFloatOrNull() ?: 0f
+                val freshX = if (verdict == "OK") parts?.getOrNull(3)?.toFloatOrNull() else null
+                val freshY = if (verdict == "OK") parts?.getOrNull(4)?.toFloatOrNull() else null
+                val tapX = freshX ?: cssX
+                val tapY = freshY ?: cssY
                 val viewW = webView.width.toFloat()
                 val viewH = webView.height.toFloat()
                 val x: Float
                 val y: Float
                 if (cssW > 1f && cssH > 1f && viewW > 1f && viewH > 1f) {
-                    x = cssX * (viewW / cssW)
-                    y = cssY * (viewH / cssH)
+                    x = tapX * (viewW / cssW)
+                    y = tapY * (viewH / cssH)
                 } else {
                     val density = resources.displayMetrics.density
-                    x = cssX * density
-                    y = cssY * density
+                    x = tapX * density
+                    y = tapY * density
                 }
                 val xC = x.coerceIn(1f, (viewW - 2f).coerceAtLeast(1f))
                 val yC = y.coerceIn(1f, (viewH - 2f).coerceAtLeast(1f))
@@ -1916,7 +2155,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               });
               if (!typeRadio) return 'TYPE_CONTROL_WAIT';
               if (!selected(typeRadio)) {
-                typeRadio.click();
+                if (!window.__fgClick(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
                 return 'TYPE_SET';
               }
 
@@ -1927,24 +2166,24 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   .filter(visible);
                 if (!modelReadyInline) {
                   const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
-                  if (option) { option.click(); return 'INLINE_MODEL_SET'; }
+                  if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
                   const trigger = inlineButtons.find(e => /banana|veo|model|model/.test(inlineLabel(e)));
-                  if (trigger) { trigger.click(); return 'INLINE_MODEL_MENU_OPENED'; }
+                  if (trigger) { if (!window.__fgClick(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
                   return 'INLINE_MODEL_WAIT';
                 }
                 if (!ratioReadyInline) {
                   const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedRatio)
                     || norm(e.innerText||e.textContent).includes(norm(ratioTokenInline)));
-                  if (option) { option.click(); return 'INLINE_RATIO_SET'; }
+                  if (option) { if (!window.__fgClick(option, 'opsi rasio ' + wantedRatio)) return 'INSPECTING'; return 'INLINE_RATIO_SET'; }
                   const trigger = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)));
-                  if (trigger) { trigger.click(); return 'INLINE_RATIO_MENU_OPENED'; }
+                  if (trigger) { if (!window.__fgClick(trigger, 'menu rasio')) return 'INSPECTING'; return 'INLINE_RATIO_MENU_OPENED'; }
                   return 'INLINE_RATIO_WAIT';
                 }
                 if (!outputReadyInline) {
                   const option = menuOptions.find(e => norm(e.innerText||e.textContent) === norm(wantedOutput));
-                  if (option) { option.click(); return 'INLINE_OUTPUT_SET'; }
+                  if (option) { if (!window.__fgClick(option, 'opsi output ' + wantedOutput)) return 'INSPECTING'; return 'INLINE_OUTPUT_SET'; }
                   const trigger = inlineButtons.find(e => /^x[1-4]$/.test(inlineLabel(e)));
-                  if (trigger) { trigger.click(); return 'INLINE_OUTPUT_MENU_OPENED'; }
+                  if (trigger) { if (!window.__fgClick(trigger, 'menu jumlah output')) return 'INSPECTING'; return 'INLINE_OUTPUT_MENU_OPENED'; }
                   return 'INLINE_OUTPUT_WAIT';
                 }
                 window.__flowgenTaskSettingsVerified = {
@@ -1957,7 +2196,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const ratioRadio = radios.find(e => radioLabel(e).includes(norm(wantedRatio)));
               if (!ratioRadio) return 'RATIO_CONTROL_WAIT';
               if (!selected(ratioRadio)) {
-                ratioRadio.click();
+                if (!window.__fgClick(ratioRadio, 'rasio ' + wantedRatio)) return 'INSPECTING';
                 return 'RATIO_SET';
               }
 
@@ -1966,7 +2205,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const menuItems = Array.from(document.querySelectorAll('[role="menuitem"],button,mat-option')).filter(visible);
                 const modelOption = menuItems.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
                 if (modelOption) {
-                  modelOption.click();
+                  if (!window.__fgClick(modelOption, 'opsi model ' + wantedModel)) return 'INSPECTING';
                   window.__flowgenSettingsOpened = false;
                   return 'MODEL_SET';
                 }
@@ -1977,8 +2216,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
                   });
                 if (modelTrigger && !window.__flowgenModelMenuOpened) {
+                  if (!window.__fgClick(modelTrigger, 'pilih rangkaian model')) return 'INSPECTING';
                   window.__flowgenModelMenuOpened = true;
-                  modelTrigger.click();
                   return 'MODEL_MENU_OPENED';
                 }
                 return 'MODEL_CONTROL_WAIT';
@@ -1987,7 +2226,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const outputRadio = radios.find(e => radioLabel(e) === wantedOutput);
               if (!outputRadio) return 'OUTPUT_CONTROL_WAIT';
               if (!selected(outputRadio)) {
-                outputRadio.click();
+                if (!window.__fgClick(outputRadio, 'output ' + wantedOutput)) return 'INSPECTING';
                 return 'OUTPUT_SET';
               }
 
@@ -1999,12 +2238,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               window.__flowgenTaskSettingsVerified = {
                 type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
               };
-              settings.click();
+              if (!window.__fgClick(settings, 'tutup setelan')) return 'INSPECTING';
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
         setTaskStatus("Mengatur parameter Google Flow", "Menerapkan jenis, model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
-        webView.evaluateJavascript(script) { raw ->
+        webView.evaluateJavascript(inspectorJs + script) { raw ->
             when (raw?.trim('"')) {
                 "SETTINGS_VERIFIED", "SETTINGS_VERIFIED_INLINE" -> {
                     setTaskStatus("Parameter berhasil diverifikasi", "Jenis generate, model, rasio, dan jumlah output sesuai pilihan pengguna.")
@@ -2107,6 +2346,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 });
               }
               if (!generate || generate.disabled || generate.getAttribute('aria-disabled')==='true') return 'GENERATE_BUTTON_WAIT';
+              // Final inspection of the Generate button before the one-shot click.
+              const genCheck = window.__fgInspect(generate, 'tombol Generate');
+              if (!genCheck.ok && !genCheck.forceable) return 'INSPECTING';
               Array.from(document.querySelectorAll('button,a,[role="button"]')).filter(visible).forEach(e => {
                 const label=norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||''));
                 if (/download|unduh/.test(label)) e.setAttribute('data-flowgen-old-download', '1');
@@ -2117,7 +2359,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             })();
         """.trimIndent()
         setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
-        webView.evaluateJavascript(script) { raw ->
+        webView.evaluateJavascript(inspectorJs + script) { raw ->
             when (raw?.trim('"')) {
                 "GENERATE_CLICKED" -> {
                     generationSubmitted = true
@@ -2182,14 +2424,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const items=menus.flatMap(m=>Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
                   const oneK=items.find(e=>/^1k(?:\\s|$)/i.test(norm(e.innerText||e.textContent)));
                   if(oneK && oneK.getAttribute('data-flowgen-1k-clicked')!=='1') {
+                    if (!window.__fgClick(oneK, 'opsi unduh 1K')) return 'INSPECTING';
                     oneK.setAttribute('data-flowgen-1k-clicked','1');
-                    oneK.click();
                     return 'DOWNLOAD_1K_SELECTED';
                   }
                   const downloadMedia=items.find(e=>/download media|unduh media/i.test(norm(e.innerText||e.textContent)));
                   if(downloadMedia && downloadMedia.getAttribute('data-flowgen-download-menu-clicked')!=='1') {
+                    if (!window.__fgClick(downloadMedia, 'Download media')) return 'INSPECTING';
                     downloadMedia.setAttribute('data-flowgen-download-menu-clicked','1');
-                    downloadMedia.click();
                     return 'DOWNLOAD_MENU_OPENED';
                   }
                   const onResultView = location.pathname.includes('/edit/') || location.pathname.includes('/result');
@@ -2206,8 +2448,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   });
                   const moreFresh = moreButtons.find(e => e.getAttribute('data-flowgen-more-clicked')!=='1');
                   if (moreFresh) {
+                    if (!window.__fgClick(moreFresh, 'menu opsi hasil')) return 'INSPECTING';
                     moreFresh.setAttribute('data-flowgen-more-clicked','1');
-                    moreFresh.click();
                     return 'RESULT_MENU_OPENED';
                   }
 
@@ -2228,9 +2470,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     });
                   if (unopened.length) {
                     const target = unopened[0];
-                    target.setAttribute('data-flowgen-open-clicked','1');
                     const clickable = target.closest('button,[role="button"],a') || target;
-                    clickable.click();
+                    if (!window.__fgClick(clickable, 'hasil generate')) return 'INSPECTING';
+                    target.setAttribute('data-flowgen-open-clicked','1');
                     return 'RESULT_OPENED';
                   }
 
@@ -2239,7 +2481,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'WAITING_FOR_RESULT_EDITOR';
                 })();
             """.trimIndent()
-            webView.evaluateJavascript(script) { raw ->
+            webView.evaluateJavascript(inspectorJs + script) { raw ->
                 when (raw?.trim('"')) {
                     "DOWNLOAD_1K_SELECTED" -> setTaskStatus(
                         "Mengunduh hasil resolusi 1K",
