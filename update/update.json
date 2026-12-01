@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.3.4 — perbaikan upload foto: tombol Upload di dialog aset ditemukan langsung (query Upload media), feed semua file tanpa filter gagal-baca, dan retry chooser bila file tidak muncul setelah diberikan.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.4/flowgen-0.3.4.apk",
-  "sha256": "",
+  "sha256": "bdd7c3460386f4c246051fcd78b00c9e0200b30de830867a7064231d1a3680ac",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.4",
   "updatedAt": "2026-11-30T00:00:00Z"
 }
