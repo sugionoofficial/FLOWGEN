@@ -1,11 +1,11 @@
 {
-  "versionCode": 17,
-  "versionName": "0.4.4",
+  "versionCode": 18,
+  "versionName": "0.4.5",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.4 — Halaman History kini menampilkan thumbnail hasil generate. Ketuk thumbnail untuk pratinjau mengambang (zoom cubit, ketuk 2x untuk reset, geser antar hasil) dengan tombol Unduh dan Tutup. Unduhan tersimpan di Pictures/FLOWGEN (video di Movies/FLOWGEN) dengan notifikasi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.4/flowgen-0.4.4.apk",
+  "releaseNotes": "v0.4.5 — Perbaikan unduhan hasil: sebelumnya setelah kembali dari tampilan hasil, Flow menggambar ulang grid sehingga sistem selalu membuka hasil pertama lagi (4 unduhan foto yang sama). Kini setiap hasil yang sudah dibuka dicatat berdasarkan identitas medianya, sehingga hasil 1, 2, 3, dan 4 diunduh masing-masing satu kali.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.5/flowgen-0.4.5.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.4",
-  "updatedAt": "2026-12-01T14:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.5",
+  "updatedAt": "2026-12-01T15:00:00Z"
 }
