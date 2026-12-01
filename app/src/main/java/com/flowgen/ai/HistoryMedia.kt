@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.abs
 import kotlin.math.sqrt
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -389,6 +390,7 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
                         var startScale = 1f
                         var startOffset = Offset.Zero
                         var lastTapTime = 0L
+                        var gestureEndChange: PointerInputChange? = null
                         while (true) {
                             val event = awaitPointerEvent()
                             // Process every change in this event so two-finger
@@ -435,6 +437,7 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
                                         }
                                         change.consume()
                                         gestureEnded = true
+                                        gestureEndChange = change
                                     }
                                 }
                             }
@@ -456,11 +459,11 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
                             }
                             // Single-finger tap: double-tap toggles zoom.
                             if (gestureEnded) {
-                                val c = event.changes.last()
+                                val c = gestureEndChange ?: continue
                                 val dx = c.position.x - startX
                                 val dy = c.position.y - startY
                                 if (abs(dx) < 12f && abs(dy) < 12f) {
-                                    val now = event.timeStamp
+                                    val now = c.timeStamp
                                     if (now - lastTapTime < 300L) {
                                         if (scale > 1.05f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
                                         lastTapTime = 0L
