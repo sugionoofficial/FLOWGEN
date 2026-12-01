@@ -1,11 +1,11 @@
 {
-  "versionCode": 16,
-  "versionName": "0.4.3",
+  "versionCode": 17,
+  "versionName": "0.4.4",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.3 — Perbaikan Generate tidak ditekan: tombol setelan 'Pemicu setelan' (🍌 model · rasio · xN) kini dibaca langsung; bila sudah sesuai Generate langsung ditekan, bila berbeda panel dibuka, diubah, lalu ditutup. Perbaikan referensi ganda: setiap foto dimasukkan satu per satu (+ → foto 1 → + → foto 2) dan sistem menghitung chip foto di kotak prompt, sehingga semua referensi masuk sebelum Generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.3/flowgen-0.4.3.apk",
+  "releaseNotes": "v0.4.4 — Halaman History kini menampilkan thumbnail hasil generate. Ketuk thumbnail untuk pratinjau mengambang (zoom cubit, ketuk 2x untuk reset, geser antar hasil) dengan tombol Unduh dan Tutup. Unduhan tersimpan di Pictures/FLOWGEN (video di Movies/FLOWGEN) dengan notifikasi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.4/flowgen-0.4.4.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.3",
-  "updatedAt": "2026-12-01T13:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.4",
+  "updatedAt": "2026-12-01T14:00:00Z"
 }

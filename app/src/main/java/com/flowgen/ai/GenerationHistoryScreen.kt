@@ -46,6 +46,10 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.android.Android
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +67,9 @@ private data class HistoryEntry(
     val prompt: String,
     val status: String,
     val createdAt: String,
-    val resultUrls: List<String>
+    val resultUrls: List<String>,
+    val media: List<HistoryMedia> = emptyList(),
+    val expired: Boolean = false
 )
 
 private data class HistoryPage(
@@ -83,7 +89,7 @@ private object GenerationHistoryRepository {
 
         val offset = (page - 1) * pageSize
         val base = BuildConfig.SUPABASE_URL.trimEnd('/')
-        val query = "select=id,generation_type,prompt,status,result_urls,created_at" +
+        val query = "select=id,generation_type,prompt,status,result_urls,metadata,created_at" +
             "&user_id=eq.${Uri.encode(userId)}" +
             "&generation_type=eq.${Uri.encode(category)}" +
             "&order=created_at.desc&limit=$pageSize&offset=$offset"
@@ -102,7 +108,9 @@ private object GenerationHistoryRepository {
             ?.substringAfter('/', "")
             ?.toIntOrNull() ?: 0
         val array = JSONArray(body)
-        val entries = (0 until array.length()).map { index ->
+        val now = java.time.Instant.now()
+        data class Raw(val item: org.json.JSONObject, val links: List<String>, val paths: List<String>, val expired: Boolean)
+        val raws = (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             val urls = item.optJSONArray("result_urls") ?: JSONArray()
             val resultLinks = (0 until urls.length()).mapNotNull { urlIndex ->
@@ -111,22 +119,90 @@ private object GenerationHistoryRepository {
                     else -> null
                 }
             }
+            val metadata = item.optJSONObject("metadata")
+            val pathArray = metadata?.optJSONArray("storage_paths") ?: JSONArray()
+            val paths = (0 until pathArray.length()).mapNotNull { i -> pathArray.optString(i).takeIf { it.isNotBlank() } }
+            val expiresAt = metadata?.optString("expires_at").orEmpty()
+            val expired = item.optString("status").equals("expired", true) ||
+                (expiresAt.isNotBlank() && runCatching { java.time.Instant.parse(expiresAt).isBefore(now) }.getOrDefault(false))
+            Raw(item, resultLinks, paths, expired)
+        }
+        // Stored links are 24 h signed URLs — create fresh ones from the storage
+        // paths (one batch request) so thumbnails keep working.
+        val signed = runCatching {
+            signPaths(base, token, raws.filterNot { it.expired }.flatMap { it.paths })
+        }.getOrDefault(emptyMap())
+        val entries = raws.map { raw ->
+            val item = raw.item
+            val type = item.optString("generation_type", category)
+            val media = if (raw.paths.isNotEmpty()) {
+                raw.paths.mapIndexed { i, path ->
+                    val name = path.substringAfterLast('/')
+                    HistoryMedia(
+                        key = path,
+                        url = if (raw.expired) null else (signed[path] ?: raw.links.getOrNull(i)),
+                        isVideo = isVideoName(name) || type.equals("video", true),
+                        fileName = "flowgen_" + item.optString("id").take(8) + "_" + name
+                    )
+                }
+            } else {
+                raw.links.mapIndexed { i, link ->
+                    val name = Uri.parse(link).lastPathSegment.orEmpty().ifBlank { "hasil_${i + 1}" }
+                    HistoryMedia(
+                        key = item.optString("id") + "#" + i,
+                        url = if (raw.expired) null else link,
+                        isVideo = isVideoName(name) || type.equals("video", true),
+                        fileName = "flowgen_" + item.optString("id").take(8) + "_" + name
+                    )
+                }
+            }
             HistoryEntry(
                 id = item.optString("id"),
-                type = item.optString("generation_type", category),
+                type = type,
                 prompt = item.optString("prompt"),
                 status = item.optString("status", "queued"),
                 createdAt = item.optString("created_at"),
-                resultUrls = resultLinks
+                resultUrls = raw.links,
+                media = media,
+                expired = raw.expired
             )
         }
         HistoryPage(entries, total)
+    }
+
+    /** Batch-sign storage paths of the private generation-results bucket (1 h). */
+    private suspend fun signPaths(base: String, token: String, paths: List<String>): Map<String, String> {
+        if (paths.isEmpty()) return emptyMap()
+        val payload = org.json.JSONObject()
+            .put("expiresIn", 3600)
+            .put("paths", JSONArray(paths))
+            .toString()
+        val response = http.post("$base/storage/v1/object/sign/generation-results") {
+            header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(payload)
+        }
+        if (!response.status.isSuccess()) return emptyMap()
+        val array = JSONArray(response.bodyAsText())
+        val result = HashMap<String, String>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val path = item.optString("path")
+            val signedUrl = item.optString("signedURL").ifBlank { item.optString("signedUrl") }
+            if (path.isBlank() || signedUrl.isBlank() || signedUrl == "null" || !item.isNull("error") && item.optString("error").isNotBlank()) continue
+            result[path] = when {
+                signedUrl.startsWith("http") -> signedUrl
+                signedUrl.trimStart('/').startsWith("storage/v1/") -> base + "/" + signedUrl.trimStart('/')
+                else -> base + "/storage/v1/" + signedUrl.trimStart('/')
+            }
+        }
+        return result
     }
 }
 
 @Composable
 fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingValues) {
-    val uriHandler = LocalUriHandler.current
     var category by remember { mutableStateOf("image") }
     var pageSize by remember { mutableIntStateOf(50) }
     var page by remember { mutableIntStateOf(1) }
@@ -135,6 +211,16 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
     var total by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<Pair<HistoryEntry, Int>?>(null) }
+
+    preview?.let { (entry, start) ->
+        HistoryPreviewDialog(
+            items = entry.media,
+            startIndex = start,
+            title = entry.prompt,
+            onDismiss = { preview = null }
+        )
+    }
 
     LaunchedEffect(category, pageSize, page, reloadKey) {
         loading = true
@@ -255,15 +341,19 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                             }
                             Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
                             Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
-                            if (item.resultUrls.isNotEmpty()) {
-                                item.resultUrls.forEachIndexed { linkIndex, link ->
-                                    Text(
-                                        "BUKA HASIL ${linkIndex + 1}",
-                                        color = Color(0xFFFF858A),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable { runCatching { uriHandler.openUri(link) } }
-                                    )
+                            if (item.media.isNotEmpty()) {
+                                item.media.chunked(4).forEachIndexed { rowIndex, row ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        row.forEachIndexed { col, media ->
+                                            HistoryThumbnail(media, Modifier.weight(1f)) {
+                                                preview = item to (rowIndex * 4 + col)
+                                            }
+                                        }
+                                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                                if (item.expired) {
+                                    Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
                                 }
                             }
                         }
