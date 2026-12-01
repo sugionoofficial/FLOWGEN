@@ -1173,7 +1173,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val namesJson = JSONArray(taskReferenceNames).toString()
         val promptJson = JSONObject.quote(taskPrompt)
         if (attempt == 0) {
-            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;'RESET';", null)
+            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;'RESET';", null)
         }
         val script = """
             (function() {
@@ -1335,33 +1335,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               );
               if (nextAsset) {
                 nextAsset.setAttribute('data-flowgen-asset-picked', '1');
-                window.__flowgenComposerBeforeAssetClick = composer.innerHTML;
+                window.__flowgenAssetPickStart = Date.now();
                 window.__flowgenAssetClickDone[clickKey] = true;
                 window.__flowgenAssetNativeTried = false;
                 window.__flowgenAssetNativeCount = 0;
                 window.__flowgenAssetCloseTried = false;
-                // Prefer the thumbnail — Flow's insert handler often sits there.
-                const thumb = nextAsset.querySelector('.asset-thumbnail, img, .asset-text')
-                  || nextAsset;
-                tapSequence(thumb);
-                tapSequence(nextAsset);
-                return 'ASSET_OPTION_JS_TAPPED';
+                // Do NOT tap yet. The photo is still uploading/processing inside
+                // Google Flow — pressing it mid-upload makes Flow never attach it
+                // to the prompt. Wait a minimum of 60s (extended while a spinner
+                // is still visible) before inserting it into the prompt block.
+                return 'ASSET_PICKED_WAITING';
               }
               if (pickedAsset && !attached) {
-                // Retry trusted touches (not just once) — first tap may only
-                // set aria-selected without inserting into the prompt.
+                // Wait for the upload/processing to finish BEFORE touching the
+                // asset. Repeatedly tapping mid-upload is what broke attachment.
+                const elapsed = Date.now() - (window.__flowgenAssetPickStart || 0);
+                const spin = pickedAsset.querySelector(
+                  'mat-progress-spinner, mat-spinner, [class*="spinner"],' +
+                  '[class*="progress"], [class*="loading"], [class*="uploading"],' +
+                  '[class*="processing"], [class*="pending"]'
+                );
+                const img = pickedAsset.querySelector('img');
+                const stillUploading = !!spin || !!(img && !img.complete);
+                if (elapsed < 60000 || stillUploading) {
+                  return 'ASSET_UPLOADING';
+                }
+                // Upload done — attach with a small number of spaced taps. The
+                // first tap often only selects the asset; the second inserts it.
                 window.__flowgenAssetNativeCount = (window.__flowgenAssetNativeCount || 0) + 1;
                 const count = window.__flowgenAssetNativeCount;
-                if (count === 1 || count === 3 || count === 5) {
+                if (count <= 2) {
                   const target = pickedAsset.querySelector('.asset-thumbnail') || pickedAsset;
                   const rect = target.getBoundingClientRect();
                   return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                     + '|' + (rect.top + rect.height / 2);
                 }
-                // Selection stuck with dialog open → close it. Closing the mobile
-                // add-menu commits the pick and un-sticks the prompt + button
-                // (it shows X / sits under mobile-overlay while the dialog is up).
-                if (count >= 6 && !window.__flowgenAssetCloseTried && addDialog) {
+                // Attachment still not confirmed → close the add-menu so the pick
+                // commits and the prompt + button returns to a clickable state.
+                if (!window.__flowgenAssetCloseTried && addDialog) {
                   window.__flowgenAssetCloseTried = true;
                   if (closeAddDialog()) return 'ASSET_DIALOG_CLOSING';
                 }
@@ -1499,7 +1510,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "ASSET_SELECTED", "ASSET_OPTION_JS_TAPPED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
+                "ASSET_PICKED_WAITING", "ASSET_UPLOADING" -> {
+                    // Photo is still uploading/processing inside Google Flow. Do NOT
+                    // tap it — pausing here (≥60s, enforced in JS) lets the upload
+                    // finish so the attachment can succeed afterwards.
+                    setTaskStatus(
+                        "Mengunggah referensi",
+                        "Menunggu proses upload Google Flow selesai (min. 1 menit) sebelum menyisipkan foto ke kotak prompt…"
+                    )
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 2000L)
+                    else setTaskStatus(
+                        "Upload referensi gagal",
+                        "Proses upload melebihi batas waktu. Generate dihentikan — jalankan generate ulang.",
+                        false
+                    )
+                }
+                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
@@ -1508,7 +1534,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // nothing appears, unlock the upload path so the chooser can run again.
                     if (attempt == 25 || attempt == 55) {
                         webView.evaluateJavascript(
-                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
+                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
@@ -1557,7 +1583,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     } else if (attempt == 20 || attempt == 55) {
                         webView.evaluateJavascript(
                             "document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});" +
-                                "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;'RETRY_ASSET';",
+                                "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;'RETRY_ASSET';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)

@@ -1,11 +1,11 @@
 {
-  "versionCode": 8,
-  "versionName": "0.3.5",
+  "versionCode": 9,
+  "versionName": "0.3.6",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.3.5 — foto yang sudah terunggah otomatis masuk ke kotak prompt (klik aset + tutup dialog overlay), deteksi chip media diperluas, dan tombol + prompt kembali bisa diklik setelah menu ditutup.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.5/flowgen-0.3.5.apk",
+  "releaseNotes": "v0.3.6 — memperbaiki foto yang diunggah tidak masuk prompt: sistem kini menjeda (minimal 60 detik) menunggu proses upload Google Flow selesai sebelum menyentuh/memasang foto, sehingga foto terverifikasi masuk ke kotak prompt.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.6/flowgen-0.3.6.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.5",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.6",
   "updatedAt": "2026-12-01T00:00:00Z"
 }
