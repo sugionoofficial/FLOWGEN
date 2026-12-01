@@ -1,11 +1,11 @@
 {
-  "versionCode": 23,
-  "versionName": "0.4.10",
+  "versionCode": 24,
+  "versionName": "0.4.11",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.10 — Pembaruan otomatis: (1) Desain navigasi diperbarui dengan struktur menu berkelompok: Dashboard, Generate, Chat AI, History, Tools, Skill di bagian ALL; Admin Center di bagian ADMIN (hanya admin/owner); Akun, Langganan, Bantuan di bagian ACCOUNT; serta Profile terpisah dan Logout. (2) Akun dan Profile dipisah fungsi: Akun untuk mengelola web project terhubung (saat ini Google Flow, akan ditambah project lain), Profile untuk data diri. (3) Menu Chat AI, Skill, dan Bantuan ditambahkan sebagai placeholder untuk pengembangan selanjutnya.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.10/flowgen-0.4.10.apk",
-  "sha256": "447ae5e0f7f99ba224476dd5a89f18bea3c4b2e6b4c96221a1ca362a816b057f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.10",
-  "updatedAt": "2026-12-01T18:15:00Z"
+  "releaseNotes": "v0.4.11 — Pembaruan otomatis: (1) Desain navigasi nav-13 diperbaiki: logo sekarang menggunakan square logo mark aksen merah + wordmark FLOWGEN yang sesuai konsep. (2) Jarak antar menu dirapatkan agar drawer tidak terlalu panjang dengan ruang kosong berlebih ke bawah. (3) Drawer kini menutup layar penuh secara solid saat digeser ke kanan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.11/flowgen-0.4.11.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.11",
+  "updatedAt": "2026-12-01T18:30:00Z"
 }
