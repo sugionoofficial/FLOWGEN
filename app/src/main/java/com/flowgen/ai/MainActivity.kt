@@ -956,23 +956,6 @@ private fun FlowGenApp(
                             Text("FLOWGEN", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                         }
 
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF202027)),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
-                                Text(
-                                    "${profile?.role?.uppercase() ?: "USER"}  •  ${runtimeLabel}",
-                                    color = Accent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
                         Text(
                             "ALL",
                             color = Muted,
