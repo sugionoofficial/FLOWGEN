@@ -98,6 +98,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskCloseView: TextView? = null
     private var taskCancelView: TextView? = null
     private var taskResumeUploadView: TextView? = null
+    // Poll budget for the post-upload insert phase (prompt + → tap photo). Kept
+    // separate from `attempt` so the ≥60 s upload wait can't exhaust it.
+    private var insertPolls = 0
     private var automationStarted = false
     private var flowReadyMonitorRunning = false
     private var taskOverlayFrame: FrameLayout? = null
@@ -320,9 +323,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "window.__flowgenAssetNativeTried = false;" +
                         "window.__flowgenUploadMediaClicked = false;" +
                         "window.__flowgenReferencePickerOpened = false;" +
-                        "window.__flowgenMaterialMenuOpened = false;'RESET';",
+                        "window.__flowgenMaterialMenuOpened = false;" +
+                        "window.__flowgenInsertTaps = 0;window.__flowgenAddTaps = 0;" +
+                        "window.__flowgenInsertLastTap = 0;window.__flowgenBlurred = false;'RESET';",
                     null
                 )
+                insertPolls = 0
                 uploadFlowReferences(0)
             }
         }
@@ -1146,13 +1152,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun continueTaskAfterPrompt() {
         if (taskReferenceUris.isNotEmpty()) {
-            uploadFlowReferences(0)
+            insertPolls = 0
+            uploadFlowReferences(0, resetSession = true)
         } else {
             configureFlowSettings(0)
         }
     }
 
-    private fun uploadFlowReferences(attempt: Int) {
+    private fun uploadFlowReferences(attempt: Int, resetSession: Boolean = false) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         // Keep the real Google Flow page visible throughout reference upload so the
         // user can watch the exact UI state and inspect where automation is waiting.
@@ -1172,8 +1179,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         val namesJson = JSONArray(taskReferenceNames).toString()
         val promptJson = JSONObject.quote(taskPrompt)
-        if (attempt == 0) {
-            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;'RESET';", null)
+        if (resetSession) {
+            // Fresh reference session (task start only). The consent / resume
+            // paths re-enter with attempt 0 but must NOT wipe the insert phase,
+            // otherwise the already-uploaded photo gets uploaded again.
+            webView.evaluateJavascript(
+                "window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;" +
+                    "window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;" +
+                    "window.__flowgenInsertTaps=0;window.__flowgenAddTaps=0;window.__flowgenInsertLastTap=0;" +
+                    "window.__flowgenInsertEverTapped=false;window.__flowgenBlurred=false;window.__flowgenDialogEmptyPolls=0;" +
+                    "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
+                    "window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;" +
+                    "window.__flowgenReferencesVerified=false;'RESET';",
+                null
+            )
         }
         val script = """
             (function() {
@@ -1205,7 +1224,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 .filter(visible);
               if (!editor) return 'PROMPT_EDITOR_WAIT';
               const expectedPrompt = $promptJson;
-              const promptReady = norm(editor.innerText || editor.textContent || '') === norm(expectedPrompt);
+              const editorText = norm(editor.innerText || editor.textContent || '');
+              // An inserted photo may render as an inline chip inside the editor,
+              // so the prompt only has to be CONTAINED, not equal.
+              const promptReady = editorText === norm(expectedPrompt)
+                || (!!norm(expectedPrompt) && editorText.includes(norm(expectedPrompt)));
               // Mobile Flow prompt lives in .prompt-box-body / flow-rich-text-editor —
               // not only .base-prompt-box. Attachment chips sit beside the editor.
               const rich = editor.closest('flow-rich-text-editor');
@@ -1216,49 +1239,53 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || editor.parentElement;
               if (!composer) return 'PROMPT_COMPOSER_NOT_FOUND';
 
-              const isInsideComposer = candidate => !!candidate && composer.contains(candidate);
-              const attachedByName = expected.every(name => controls.some(control =>
-                isInsideComposer(control) && labelOf(control).includes(norm(name))
-              ));
-              const mediaScopes = [composer, rich, editor].filter(Boolean);
-              const mediaSeen = new Set();
-              const mediaNodes = [];
-              mediaScopes.forEach(scope => {
-                Array.from(scope.querySelectorAll(
-                  'img,video,[data-testid*="asset"],[data-testid*="media"],' +
-                  '[class*="asset-chip"],[class*="attachment"],[class*="reference"],' +
-                  '[class*="media-chip"],[data-asset-id],[data-reference-id]'
-                )).forEach(node => {
-                  if (mediaSeen.has(node)) return;
-                  mediaSeen.add(node);
-                  if (!visible(node)) return;
-                  if (node.closest('[role="dialog"]')) return;
-                  mediaNodes.push(node);
+              // The prompt "+" (Tambahkan bahan ke kotak perintah) — NOT the top
+              // "Menu tambahkan media" button.
+              const promptAddBtn = document.querySelector('button.add-menu-trigger[aria-label="Tambahkan bahan ke kotak perintah"]')
+                || document.querySelector('button.add-menu-trigger')
+                || controls.find(e => {
+                  const l = norm(e.getAttribute('aria-label'));
+                  return l === 'tambahkan bahan ke kotak perintah'
+                    || l.includes('add material')
+                    || l.includes('add to prompt');
                 });
-              });
+
+              // Prompt box root = smallest ancestor holding both the editor and the
+              // prompt +, grown while still compact. Attachment chips render here —
+              // never in the project grid (whose tiles also show "images.jpeg" and
+              // previously caused false "attached" results).
+              let promptRoot = composer;
+              if (promptAddBtn) {
+                let n = promptAddBtn.parentElement;
+                while (n && !n.contains(editor)) n = n.parentElement;
+                if (n && n !== document.body && n !== document.documentElement) promptRoot = n;
+              }
+              for (let up = promptRoot.parentElement, i = 0; up && i < 4; up = up.parentElement, i++) {
+                if (up === document.body || up === document.documentElement) break;
+                const ur = up.getBoundingClientRect();
+                if (ur.height > 320 || up.querySelector('.footer-title,flow-tile-hover-footer')) break;
+                promptRoot = up;
+              }
+              const isInsideComposer = candidate => !!candidate && promptRoot.contains(candidate);
+              const outsideOverlays = el => !el.closest('[role="dialog"]') && !el.closest('.cdk-overlay-container');
+              const promptMediaCount = Array.from(promptRoot.querySelectorAll(
+                'img,video,canvas,[style*="background-image"],[class*="chip"],[class*="thumbnail"],' +
+                '[class*="reference"],[class*="attachment"],[class*="ingredient"],[data-asset-id],[data-reference-id]'
+              )).filter(el => visible(el) && outsideOverlays(el)).length;
+              if (window.__flowgenPromptBaseline == null) window.__flowgenPromptBaseline = promptMediaCount;
+              const mediaAdded = promptMediaCount - (window.__flowgenPromptBaseline || 0);
+              const attachedByName = expected.every(name => controls.some(control =>
+                isInsideComposer(control) && outsideOverlays(control) && labelOf(control).includes(norm(name))
+              ));
               const nameInPrompt = expected.some(name =>
-                mediaScopes.some(scope => norm(scope.innerText || scope.textContent || '').includes(norm(name)))
+                Array.from(promptRoot.querySelectorAll('*')).some(el =>
+                  el.children.length === 0 && outsideOverlays(el) && visible(el)
+                    && norm(el.textContent || '').includes(norm(name))
+                ) || Array.from(promptRoot.querySelectorAll('img')).some(im =>
+                  outsideOverlays(im) && norm(im.getAttribute('alt') || '').includes(norm(name))
+                )
               );
-              // Flow renders the inserted reference as a chip/thumbnail in the
-              // prompt region (not inside the asset picker dialog). Detect it
-              // anywhere in the page outside the dialog so we never miss a real
-              // attachment and then wrongly report "stopped".
-              const referenceNodes = Array.from(document.querySelectorAll(
-                '[class*="reference"],[class*="attachment"],[class*="chip"],[class*="media"],[class*="asset"]'
-              )).filter(el => !el.closest('[role="dialog"]'));
-              const nameInPage = expected.some(name =>
-                referenceNodes.some(el => norm(el.innerText || el.textContent || '').includes(norm(name)))
-                  || referenceNodes.some(el => {
-                    const im = el.querySelector('img');
-                    return !!im && norm(im.getAttribute('alt') || im.getAttribute('src') || '').includes(norm(name));
-                  })
-              );
-              const attached = attachedByName || mediaNodes.length > 0 || nameInPrompt || nameInPage;
-              const clickKey = expected.map(norm).join('::');
-              window.__flowgenAssetClickDone = window.__flowgenAssetClickDone || {};
-              const clickAlreadyDone = !!window.__flowgenAssetClickDone[clickKey];
-              const composerChanged = clickAlreadyDone
-                && composer.innerHTML !== (window.__flowgenComposerBeforeAssetClick || '');
+              const attached = attachedByName || nameInPrompt || mediaAdded >= Math.max(1, expected.length);
 
               const tapSequence = (el) => {
                 try {
@@ -1276,8 +1303,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
               };
 
-              // Mobile add-asset dialog + its header close (X). Hoisted so the asset
-              // path can close the overlay — the prompt + button sits under it.
+              // Mobile add-asset dialog ("Tambahkan aset ke project") + its close.
               const addDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(d =>
                 /tambahkan aset ke project|add assets? to project/i.test(
                   (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
@@ -1305,137 +1331,155 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return true;
               };
 
-              if (promptReady && (attached || composerChanged)) {
+              const restoreGaveUp = (window.__flowgenRestoreCount || 0) >= 2;
+              if (attached && (promptReady || restoreGaveUp)) {
                 // Dismiss leftover add-menu overlay once so the prompt + button is
                 // reachable again (it renders as X under mobile-overlay while open).
                 if (addDialog && !window.__flowgenDlgCloseDone && closeAddDialog()) {
                   window.__flowgenDlgCloseDone = true;
                   return 'ASSET_DIALOG_CLOSING';
                 }
+                window.__flowgenInsertPhase = false;
+                window.__flowgenReferencesVerified = true;
                 return 'REFERENCES_VERIFIED';
               }
-              // Attachment can rewrite the composer text — restore the prompt and
-              // let the next poll verify instead of looping until timeout.
-              if (!promptReady && attached) {
+              // Inserting the photo may move/clear the prompt text. Re-add the text
+              // at the END of the editor (never overwrite innerText — that deletes
+              // the freshly inserted photo chip).
+              if (attached && !promptReady) {
+                window.__flowgenRestoreCount = (window.__flowgenRestoreCount || 0) + 1;
                 try {
                   editor.focus();
-                  if (editor.isContentEditable) {
-                    editor.innerText = expectedPrompt;
-                    editor.textContent = expectedPrompt;
-                  } else if ('value' in editor) {
-                    editor.value = expectedPrompt;
+                  const sel = window.getSelection();
+                  const range = document.createRange();
+                  range.selectNodeContents(editor);
+                  range.collapse(false);
+                  sel.removeAllRanges();
+                  sel.addRange(range);
+                  const ok = document.execCommand('insertText', false, (editorText ? ' ' : '') + expectedPrompt);
+                  if (!ok) {
+                    editor.dispatchEvent(new InputEvent('input', {bubbles: true, data: expectedPrompt, inputType: 'insertText'}));
                   }
-                  editor.dispatchEvent(new InputEvent('input', {bubbles: true, data: expectedPrompt, inputType: 'insertText'}));
-                  editor.dispatchEvent(new Event('change', {bubbles: true}));
                 } catch (err) {}
                 return 'PROMPT_RESTORED';
               }
 
-              // After files are fed, Flow uploads them into project assets shown as
-              // button.asset-item in the add-menu dialog. Those MUST be clicked to
-              // insert into the prompt — waiting alone never attaches them.
-              const assetItems = Array.from(document.querySelectorAll(
-                'button.asset-item, [role="option"].asset-item, button[role="option"].asset-item'
-              )).filter(visible).filter(el => !isInsideComposer(el));
-              const nameMatched = assetItems.filter(item =>
-                expected.some(name => labelOf(item).includes(norm(name)))
-              );
-              const pickList = nameMatched.length ? nameMatched : assetItems;
-              const nextAsset = pickList.find(el =>
-                el.getAttribute('data-flowgen-asset-picked') !== '1'
-              );
-              const pickedAsset = pickList.find(el =>
-                el.getAttribute('data-flowgen-asset-picked') === '1'
-              );
-              if (nextAsset) {
-                nextAsset.setAttribute('data-flowgen-asset-picked', '1');
-                // Anchor the wait to when the upload actually started (set when
-                // files were fed to Chromium) so we don't idle a full extra
-                // minute AFTER the thumbnail already appeared.
-                if (!window.__flowgenUploadStart) window.__flowgenUploadStart = Date.now();
-                window.__flowgenAssetClickDone[clickKey] = true;
-                window.__flowgenAssetNativeTried = false;
-                window.__flowgenAssetNativeCount = 0;
-                window.__flowgenAssetCloseTried = false;
-                // Do NOT tap yet. The photo is still uploading/processing inside
-                // Google Flow — pressing it mid-upload makes Flow never attach it
-                // to the prompt. Wait a minimum of 60s from upload start before
-                // inserting it into the prompt block.
-                return 'ASSET_PICKED_WAITING';
-              }
-              if (pickedAsset && !attached) {
-                // Wait at least 60s from UPLOAD START (user asked for a ≥1-minute
-                // pause) so the upload/ingest has finished before we touch the
-                // asset. A real progress spinner may extend the wait, HARD-CAPPED
-                // at 150s so a slow/blocked CDN image can never stall us forever.
-                const uploadStart = window.__flowgenUploadStart || window.__flowgenAssetPickStart || 0;
-                const elapsed = Date.now() - uploadStart;
-                const spin = pickedAsset.querySelector(
-                  'mat-progress-spinner, mat-spinner, [class*="spinner"],' +
-                  '[class*="progress"], [class*="uploading"], [class*="processing"]'
+              // ===== INSERT PHASE =====================================================
+              // The photo was handed to Flow's uploader. Never press Upload again.
+              // Steps (exactly like a user): wait for the upload (≥60 s from upload
+              // start, longer while a spinner shows) → press the PROMPT "+" → in the
+              // "Tambahkan aset ke project" dialog tap the uploaded photo → Flow puts
+              // it into the prompt. Repeats + → photo until the chip is confirmed.
+              if (window.__flowgenInsertPhase) {
+                const now = Date.now();
+                if (!window.__flowgenUploadStart) window.__flowgenUploadStart = now;
+                const elapsed = now - window.__flowgenUploadStart;
+                const assetItems = Array.from(document.querySelectorAll(
+                  'button.asset-item,[role="option"].asset-item,flow-add-menu-asset-item button'
+                )).filter(visible);
+                const named = assetItems.filter(item =>
+                  expected.some(name => labelOf(item).includes(norm(name)))
                 );
-                const stillUploading = !!spin && elapsed < 150000;
-                if (elapsed < 60000 || stillUploading) {
-                  return 'ASSET_UPLOADING';
+                const target = named[0] || assetItems[0] || null;
+                const tileNamed = Array.from(document.querySelectorAll('.footer-title,.asset-title'))
+                  .some(el => expected.some(name => norm(el.textContent || '').includes(norm(name))));
+                const spinSel = 'mat-progress-spinner,mat-spinner,[class*="spinner"],[class*="progress"],[class*="uploading"],[class*="processing"]';
+                const tileSpinning = Array.from(document.querySelectorAll('flow-tile-hover-footer,.footer-title'))
+                  .some(el => {
+                    const tile = el.closest('[class*="tile"]') || el.parentElement;
+                    return !!tile && expected.some(name => norm(tile.textContent || '').includes(norm(name)))
+                      && !!tile.querySelector(spinSel);
+                  });
+                const spinning = (!!target && !!target.querySelector(spinSel)) || tileSpinning;
+                if (elapsed < 60000) {
+                  return 'INSERT_WAIT_UPLOAD|' + Math.ceil((60000 - elapsed) / 1000);
                 }
-                // Upload done. Insert the photo the way the user does: tap the
-                // actual photo IMAGE (Flow's insert handler lives on the image,
-                // and a real/trusted touch is required — synthetic clicks only
-                // select it). Several spaced taps, then a synthetic+real combo,
-                // then close the menu to commit.
-                window.__flowgenAssetNativeCount = (window.__flowgenAssetNativeCount || 0) + 1;
-                const count = window.__flowgenAssetNativeCount;
-                const imgTarget = pickedAsset.querySelector('.asset-thumbnail-image')
-                  || pickedAsset.querySelector('.asset-thumbnail img')
-                  || pickedAsset.querySelector('img')
-                  || pickedAsset.querySelector('.asset-thumbnail')
-                  || pickedAsset;
-                const rect = imgTarget.getBoundingClientRect();
-                if (count <= 4) {
-                  // Real trusted touch on the photo image.
-                  return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
-                    + '|' + (rect.top + rect.height / 2);
+                if (spinning && elapsed < 150000) return 'INSERT_WAIT_UPLOAD|0';
+                // Upload never landed anywhere → unlock a fresh upload.
+                if (elapsed > 240000 && !tileNamed && !named.length && !window.__flowgenInsertEverTapped) {
+                  window.__flowgenInsertPhase = false;
+                  window.__flowgenRefsFed = false;
+                  window.__flowgenPromptUploadOptionClicked = false;
+                  window.__flowgenUploadOptionJsTapped = false;
+                  window.__flowgenAddBtnJsTapped = false;
+                  window.__flowgenUploadStart = 0;
+                  return 'INSERT_REUPLOAD';
                 }
-                if (count <= 6) {
-                  // Combo: synthetic click on thumbnail + button (selects) plus a
-                  // real touch (inserts) for frameworks that ignore synthetic ones.
-                  tapSequence(pickedAsset.querySelector('.asset-thumbnail') || pickedAsset);
-                  tapSequence(pickedAsset);
-                  return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
-                    + '|' + (rect.top + rect.height / 2);
-                }
-                // Attachment still not confirmed → close the add-menu so the pick
-                // commits and the prompt + button returns to a clickable state.
-                if (!window.__flowgenAssetCloseTried && addDialog) {
-                  window.__flowgenAssetCloseTried = true;
-                  if (closeAddDialog()) return 'ASSET_DIALOG_CLOSING';
-                }
-                return 'ASSET_SELECTION_WAITING';
-              }
-              window.__flowgenAssetNativeTried = false;
-              window.__flowgenAssetCloseTried = false;
-              // Photo is in the prompt — dismiss any leftover add-menu overlay
-              // so the prompt control returns to + (not X) and stays tappable.
-              if (addDialog && attached && !window.__flowgenDlgCloseDone && closeAddDialog()) {
-                window.__flowgenDlgCloseDone = true;
-                return 'ASSET_DIALOG_CLOSING';
-              }
+                // Give Flow time to react to the previous tap before acting again.
+                if (now - (window.__flowgenInsertLastTap || 0) < 2200) return 'INSERT_WAIT_REACT';
 
-              // Files handed to Chromium but asset row not rendered yet — after a
-              // few polls unlock and re-open Upload (previous feed may have failed).
-              if (window.__flowgenRefsFed && !attached && !assetItems.length) {
-                window.__flowgenRefsFedWait = (window.__flowgenRefsFedWait || 0) + 1;
-                if (window.__flowgenRefsFedWait < 8) {
-                  return 'REFS_FED_WAITING';
+                const addExpanded = !!promptAddBtn && promptAddBtn.getAttribute('aria-expanded') === 'true';
+                const dialogOpen = !!addDialog || assetItems.length > 0 || addExpanded;
+                if (dialogOpen) {
+                  window.__flowgenAddTaps = 0;
+                  window.__flowgenBlurred = false;
+                  if (!target) {
+                    window.__flowgenDialogEmptyPolls = (window.__flowgenDialogEmptyPolls || 0) + 1;
+                    if (window.__flowgenDialogEmptyPolls > 12) {
+                      window.__flowgenDialogEmptyPolls = 0;
+                      window.__flowgenInsertLastTap = now;
+                      if (closeAddDialog()) return 'INSERT_DIALOG_RESET';
+                    }
+                    return 'INSERT_WAIT_ASSETS';
+                  }
+                  window.__flowgenDialogEmptyPolls = 0;
+                  const tr = target.getBoundingClientRect();
+                  if (tr.top < 0 || tr.bottom > window.innerHeight) {
+                    try { target.scrollIntoView({block: 'center'}); } catch (err) {}
+                    window.__flowgenInsertLastTap = now - 1200;
+                    return 'INSERT_WAIT_REACT';
+                  }
+                  window.__flowgenInsertTaps = (window.__flowgenInsertTaps || 0) + 1;
+                  const taps = window.__flowgenInsertTaps;
+                  if (taps > 6) {
+                    // Photo taps did not insert → close the dialog and start the
+                    // + → photo cycle again from a clean state.
+                    window.__flowgenInsertTaps = 0;
+                    window.__flowgenInsertLastTap = now;
+                    if (closeAddDialog()) return 'INSERT_DIALOG_RESET';
+                    if (promptAddBtn && addExpanded) {
+                      const cr = promptAddBtn.getBoundingClientRect();
+                      return 'NATIVE_TAP|' + (cr.left + cr.width / 2) + '|' + (cr.top + cr.height / 2) + '|INSERT_CLOSE';
+                    }
+                    return 'INSERT_DIALOG_RESET';
+                  }
+                  // Alternate between the photo row (button.asset-item) and the
+                  // photo thumbnail image; from tap 5 also add a synthetic click.
+                  const img = target.querySelector('.asset-thumbnail-image') || target.querySelector('img')
+                    || target.querySelector('.asset-thumbnail');
+                  const el = (taps % 2 === 0 && img) ? img : target;
+                  const r = el.getBoundingClientRect();
+                  window.__flowgenInsertLastTap = now;
+                  window.__flowgenInsertEverTapped = true;
+                  if (taps >= 5) tapSequence(target);
+                  return 'NATIVE_TAP|' + (r.left + r.width / 2) + '|' + (r.top + r.height / 2) + '|INSERT_ASSET';
                 }
-                window.__flowgenRefsFed = false;
-                window.__flowgenRefsFedWait = 0;
-                window.__flowgenPromptUploadOptionClicked = false;
-                window.__flowgenUploadOptionJsTapped = false;
+
+                // Dialog closed → press the PROMPT "+" to open the asset dialog.
+                if (!promptAddBtn) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+                if (document.activeElement === editor && !window.__flowgenBlurred) {
+                  // Close the soft keyboard first so the + doesn't move under the tap.
+                  window.__flowgenBlurred = true;
+                  try { editor.blur(); } catch (err) {}
+                  window.__flowgenInsertLastTap = now - 1000;
+                  return 'INSERT_WAIT_REACT';
+                }
+                const ar = promptAddBtn.getBoundingClientRect();
+                if (ar.width < 1 || ar.height < 1) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+                if (ar.top < 0 || ar.bottom > window.innerHeight) {
+                  try { promptAddBtn.scrollIntoView({block: 'center'}); } catch (err) {}
+                  window.__flowgenInsertLastTap = now - 1200;
+                  return 'INSERT_WAIT_REACT';
+                }
+                window.__flowgenAddTaps = (window.__flowgenAddTaps || 0) + 1;
+                window.__flowgenInsertLastTap = now;
+                if (window.__flowgenAddTaps % 3 === 0) {
+                  tapSequence(promptAddBtn);
+                  return 'INSERT_ADD_JS_TAPPED';
+                }
+                return 'NATIVE_TAP|' + (ar.left + ar.width / 2) + '|' + (ar.top + ar.height / 2) + '|INSERT_ADD';
               }
-              if (clickAlreadyDone && !attached) {
-                return 'ASSET_SELECTION_WAITING';
-              }
+              // ===== END INSERT PHASE =================================================
 
               // Reference upload starts from the plus button INSIDE the prompt
               // composer, not the separate media/library button at the top or sidebar.
@@ -1659,13 +1703,64 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
                     else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
                 }
+                "INSERT_WAIT_REACT" -> continueInsertPhase(
+                    attempt, 600L, "Menyisipkan foto ke prompt",
+                    "Menunggu Google Flow merespons ketukan sebelumnya…"
+                )
+                "INSERT_WAIT_ASSETS" -> continueInsertPhase(
+                    attempt, 700L, "Membuka daftar aset",
+                    "Dialog aset terbuka — menunggu foto yang diunggah tampil…"
+                )
+                "INSERT_DIALOG_RESET" -> continueInsertPhase(
+                    attempt, 1200L, "Mengulang penyisipan foto",
+                    "Foto belum masuk — menutup dialog lalu menekan + prompt dan foto lagi…"
+                )
+                "INSERT_ADD_JS_TAPPED" -> continueInsertPhase(
+                    attempt, 900L, "Menekan tombol + prompt",
+                    "Membuka dialog Tambahkan aset ke project dari tombol + di blok prompt…"
+                )
+                "INSERT_REUPLOAD" -> {
+                    setTaskStatus("Mengunggah ulang referensi", "Foto tidak muncul di Google Flow setelah 4 menit — mengunggah ulang…")
+                    handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 800L)
+                }
                 "PROMPT_ADD_BUTTON_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Tombol + prompt tidak ditemukan", "Google Flow belum menampilkan tombol Tambahkan bahan ke kotak perintah.", false)
                 }
                 else -> {
                     val response = raw?.trim('"').orEmpty()
-                    if (response.startsWith("NATIVE_TAP|") || response.startsWith("PROMPT_ADD_NATIVE_TAP|")) {
+                    val tapLabel = response.split("|").getOrNull(3).orEmpty()
+                    if (response.startsWith("INSERT_WAIT_UPLOAD|")) {
+                        val secs = response.substringAfter("|").toIntOrNull() ?: 0
+                        continueInsertPhase(
+                            attempt, 2000L, "Menunggu upload selesai",
+                            if (secs > 0) "Foto sedang diunggah ke Google Flow — jeda $secs detik lagi sebelum menekan + prompt dan foto…"
+                            else "Google Flow masih memproses foto — menunggu sebelum menekan + prompt dan foto…"
+                        )
+                    } else if (response.startsWith("NATIVE_TAP|") && tapLabel.startsWith("INSERT_")) {
+                        val parts = response.split("|")
+                        val x = parts.getOrNull(1)?.toFloatOrNull()
+                        val y = parts.getOrNull(2)?.toFloatOrNull()
+                        if (x != null && y != null) {
+                            dispatchNativeFlowTap(x, y)
+                            when (tapLabel) {
+                                "INSERT_ADD" -> continueInsertPhase(
+                                    attempt, 900L, "Menekan tombol + prompt",
+                                    "Membuka dialog Tambahkan aset ke project dari tombol + di blok prompt…"
+                                )
+                                "INSERT_ASSET" -> continueInsertPhase(
+                                    attempt, 900L, "Menekan foto yang diunggah",
+                                    "Mengetuk foto " + taskReferenceNames.firstOrNull().orEmpty() + " agar masuk ke kotak prompt…"
+                                )
+                                else -> continueInsertPhase(
+                                    attempt, 1200L, "Mengulang penyisipan foto",
+                                    "Menutup dialog aset lalu mengulang + prompt → foto…"
+                                )
+                            }
+                        } else {
+                            setTaskStatus("Koordinat kontrol tidak valid", "Sistem tidak dapat menentukan posisi tombol + / foto.", false)
+                        }
+                    } else if (response.startsWith("NATIVE_TAP|") || response.startsWith("PROMPT_ADD_NATIVE_TAP|")) {
                         val parts = response.split("|")
                         val x = parts.getOrNull(1)?.toFloatOrNull()
                         val y = parts.getOrNull(2)?.toFloatOrNull()
@@ -1684,6 +1779,26 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Keeps polling the post-upload insert phase (prompt + → tap uploaded photo)
+     * on its own budget so the ≥60 s upload pause never exhausts `attempt`.
+     */
+    private fun continueInsertPhase(attempt: Int, delayMs: Long, title: String, detail: String) {
+        insertPolls += 1
+        if (insertPolls < 600) {
+            setTaskStatus(title, detail)
+            handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, delayMs)
+        } else {
+            taskResumeUploadView?.visibility = View.VISIBLE
+            setTaskStatus(
+                "Foto belum masuk ke prompt",
+                "FLOWGEN sudah menekan + prompt dan foto berulang kali tetapi Google Flow belum memasukkannya. Ketuk + lalu foto " +
+                    taskReferenceNames.firstOrNull().orEmpty() + " secara manual, lalu tekan LANJUTKAN UPLOAD.",
+                false
+            )
         }
     }
 
@@ -1728,19 +1843,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 webView.requestFocus()
                 val downTime = android.os.SystemClock.uptimeMillis()
                 val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, xC, yC, 0)
-                val up = MotionEvent.obtain(downTime, downTime + 80L, MotionEvent.ACTION_UP, xC, yC, 0)
                 down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
                 try {
                     webView.dispatchTouchEvent(down)
-                    webView.dispatchTouchEvent(up)
                 } finally {
                     down.recycle()
-                    up.recycle()
-                    webView.isClickable = wasClickable
-                    webView.isFocusable = wasFocusable
-                    webView.isFocusableInTouchMode = wasFocusableInTouchMode
                 }
+                // Lift the finger ~70 ms later like a real tap — an UP delivered in
+                // the same frame as DOWN is sometimes dropped by Angular/CDK
+                // handlers (the prompt + and asset rows ignored such taps).
+                handler.postDelayed({
+                    if (isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
+                    val upTime = android.os.SystemClock.uptimeMillis()
+                    val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, xC, yC, 0)
+                    up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try {
+                        webView.dispatchTouchEvent(up)
+                    } finally {
+                        up.recycle()
+                        webView.isClickable = wasClickable
+                        webView.isFocusable = wasFocusable
+                        webView.isFocusableInTouchMode = wasFocusableInTouchMode
+                    }
+                }, 70L)
             }
         }
     }
@@ -1926,16 +2051,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const prompt = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                 || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                 || document.querySelector('[role="textbox"][contenteditable="true"]');
-              if (!prompt || norm(prompt.innerText||prompt.textContent) !== norm(expectedPrompt)) return 'PROMPT_VERIFY_WAIT';
+              const promptNow = prompt ? norm(prompt.innerText||prompt.textContent) : '';
+              // Contained, not equal: an inserted photo chip may live inline in the editor.
+              if (!prompt || !(promptNow === norm(expectedPrompt) || (norm(expectedPrompt) && promptNow.includes(norm(expectedPrompt))))) return 'PROMPT_VERIFY_WAIT';
               const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
-              const composer = document.querySelector('.base-prompt-box');
+              const composer = (document.querySelector('.base-prompt-box') && document.querySelector('.base-prompt-box').contains(prompt)
+                  ? document.querySelector('.base-prompt-box') : null)
+                || prompt.closest('flow-base-prompt-box')
+                || (document.querySelector('.prompt-box-body') && document.querySelector('.prompt-box-body').contains(prompt)
+                  ? document.querySelector('.prompt-box-body') : null);
               if (!composer || !composer.contains(prompt)) return 'PROMPT_COMPOSER_VERIFY_WAIT';
               const composerLabels = Array.from(composer.querySelectorAll('button,[role="button"],[aria-label],[title]'))
                 .map(e => norm((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||e.textContent||'')));
               const attachedByName = expectedNames.every(name => composerLabels.some(label => label.includes(norm(name))));
               const attachedMedia = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
                 .filter(visible).length;
-              if (!attachedByName && attachedMedia < expectedNames.length) return 'REFERENCES_VERIFY_WAIT';
+              if (!window.__flowgenReferencesVerified && !attachedByName && attachedMedia < expectedNames.length) return 'REFERENCES_VERIFY_WAIT';
               const settings = document.querySelector('button[aria-label="Pemicu setelan"]')
                 || document.querySelector('button[aria-label="Settings trigger"]')
                 || Array.from(document.querySelectorAll('button')).find(b => {
@@ -2787,7 +2918,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;",
+                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;",
                     null
                 )
                 runPromptAutomation(taskPrompt, 0)
@@ -2842,7 +2973,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "window.__flowgenPromptUploadOptionClicked = true;" +
                             "window.__flowgenRefsFed = true;" +
                             "window.__flowgenRefsFedWait = 0;" +
-                            "window.__flowgenUploadStart = Date.now();'FED';",
+                            "window.__flowgenUploadStart = Date.now();" +
+                            // Enter the insert phase: from now on the automation
+                            // never presses Upload again — it waits for the upload,
+                            // presses the prompt + and then taps the uploaded photo.
+                            "window.__flowgenInsertPhase = true;" +
+                            "window.__flowgenInsertTaps = 0;window.__flowgenAddTaps = 0;" +
+                            "window.__flowgenInsertLastTap = 0;window.__flowgenInsertEverTapped = false;" +
+                            "window.__flowgenBlurred = false;window.__flowgenDialogEmptyPolls = 0;'FED';",
                         null
                     )
                     setTaskStatus(
