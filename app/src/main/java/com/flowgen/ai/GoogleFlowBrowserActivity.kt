@@ -1347,16 +1347,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'ASSET_PICKED_WAITING';
               }
               if (pickedAsset && !attached) {
-                // Wait for the upload/processing to finish BEFORE touching the
-                // asset. Repeatedly tapping mid-upload is what broke attachment.
+                // Wait at least 60s (user asked for a ≥1-minute pause) so the
+                // upload/ingest has finished before we touch the asset. A real
+                // progress spinner may extend the wait, but it is HARD-CAPPED at
+                // 150s — we must never key off the thumbnail <img> load state,
+                // since a slow/blocked CDN image would otherwise stall us here
+                // forever (this was the "stops after upload" bug).
                 const elapsed = Date.now() - (window.__flowgenAssetPickStart || 0);
                 const spin = pickedAsset.querySelector(
                   'mat-progress-spinner, mat-spinner, [class*="spinner"],' +
-                  '[class*="progress"], [class*="loading"], [class*="uploading"],' +
-                  '[class*="processing"], [class*="pending"]'
+                  '[class*="progress"], [class*="uploading"], [class*="processing"]'
                 );
-                const img = pickedAsset.querySelector('img');
-                const stillUploading = !!spin || !!(img && !img.complete);
+                const stillUploading = !!spin && elapsed < 150000;
                 if (elapsed < 60000 || stillUploading) {
                   return 'ASSET_UPLOADING';
                 }
