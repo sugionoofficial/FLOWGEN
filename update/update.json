@@ -1,11 +1,11 @@
 {
-  "versionCode": 21,
-  "versionName": "0.4.8",
+  "versionCode": 22,
+  "versionName": "0.4.9",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.8 — Pembaruan otomatis: (1) Kartu persetujuan upload diklik otomatis dengan “Saya setuju, jangan tampilkan lagi” saat project baru dibuat, proses tidak lagi stuck. (2) Pratinjau hasil di History diperbaiki: perpindahan 1/4 2/4 3/4 4/4 menampilkan foto yang sesuai saat thumbnail diklik, dan menambahkan geser kiri/kanan untuk pindah ke foto berikutnya/sebelumnya.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.8/flowgen-0.4.8.apk",
-  "sha256": "efd69869313033467958f584e3c26a51ae18ea7d572a2d77dca3280fa511c1f2",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.8",
-  "updatedAt": "2026-12-01T16:10:00Z"
+  "releaseNotes": "v0.4.9 — Pembaruan otomatis: (1) Kartu persetujuan upload diklik otomatis dengan “Saya setuju, jangan tampilkan lagi” saat project baru dibuat, proses tidak lagi stuck. (2) Pratinjau hasil di History diperbaiki: perpindahan 1/4 2/4 3/4 4/4 menampilkan foto yang sesuai saat thumbnail diklik, dan menambahkan geser kiri/kanan untuk pindah ke foto berikutnya/sebelumnya. (3) Perbaikan bug: panah berikutnya/sebelumnya dan geser di pratinjau History kini benar-benar menampilkan foto yang sesuai (gambar tidak lagi stale).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.9/flowgen-0.4.9.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.9",
+  "updatedAt": "2026-12-01T17:30:00Z"
 }
