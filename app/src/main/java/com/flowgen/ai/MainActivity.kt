@@ -44,6 +44,12 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -836,10 +842,13 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
 private enum class Tab(val label: String, val icon: ImageVector) {
     Dashboard("Dashboard", Icons.Default.Home),
     Generate("Generate", Icons.Default.Add),
+    ChatAI("Chat AI", Icons.Default.Chat),
     History("History", Icons.Default.Collections),
-    Subscription("Langganan", Icons.Default.VideoLibrary),
-    Tools("Alat", Icons.Default.Collections),
-    Accounts("AKUN", Icons.Default.AccountCircle),
+    Tools("Tools", Icons.Default.Build),
+    Skill("Skill", Icons.Default.Edit),
+    Akun("Akun", Icons.Default.AccountCircle),
+    Langganan("Langganan", Icons.Default.VideoLibrary),
+    Bantuan("Bantuan", Icons.Default.Help),
     Profile("Profile", Icons.Default.Person)
 }
 
@@ -887,7 +896,11 @@ private fun FlowGenApp(
 
     fun openTab(tab: Tab) {
         showAdminCenter = false
-        selectedTab = if (tab == Tab.Profile || tab == Tab.Subscription || tab == Tab.Accounts || hasActiveSubscription) {
+        // Main workspace tabs require an active subscription; account,
+        // subscription, help and profile sections are always reachable.
+        val alwaysAccessible = tab == Tab.Akun || tab == Tab.Langganan ||
+            tab == Tab.Bantuan || tab == Tab.Profile
+        selectedTab = if (alwaysAccessible || hasActiveSubscription) {
             tab
         } else {
             Tab.Profile
@@ -954,7 +967,7 @@ private fun FlowGenApp(
                         }
 
                         Text(
-                            "WORKSPACE",
+                            "ALL",
                             color = Muted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -964,24 +977,56 @@ private fun FlowGenApp(
 
                         FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
                         FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
+                        FlowGenDrawerItem("Chat AI", Icons.Default.Chat, selectedTab == Tab.ChatAI && !showAdminCenter) { openTab(Tab.ChatAI) }
                         FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
-                        FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Subscription && !showAdminCenter) { openTab(Tab.Subscription) }
-                        FlowGenDrawerItem("Alat", Icons.Default.PlayArrow, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
-                        FlowGenDrawerItem("AKUN", Icons.Default.AccountCircle, selectedTab == Tab.Accounts && !showAdminCenter) { openTab(Tab.Accounts) }
+                        FlowGenDrawerItem("Tools", Icons.Default.Build, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
+                        FlowGenDrawerItem("Skill", Icons.Default.Edit, selectedTab == Tab.Skill && !showAdminCenter) { openTab(Tab.Skill) }
 
                         HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
-                        FlowGenDrawerItem("Logout", Icons.Default.Person, false, accent = true, onClick = ::logout)
 
                         if (profile?.isStaff == true && remoteConfig.adminCenter) {
-                            FlowGenDrawerItem("Admin Center", Icons.Default.Person, showAdminCenter) {
+                            Text(
+                                "ADMIN",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.3.sp,
+                                modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 8.dp)
+                            )
+                            FlowGenDrawerItem("Admin Center", Icons.Default.AdminPanelSettings, showAdminCenter) {
                                 showAdminCenter = true
                                 scope.launch { drawerState.close() }
                             }
+                            HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
                         }
+
+                        Text(
+                            "ACCOUNT",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.3.sp,
+                            modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 8.dp)
+                        )
+                        FlowGenDrawerItem("Akun", Icons.Default.AccountCircle, selectedTab == Tab.Akun && !showAdminCenter) { openTab(Tab.Akun) }
+                        FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Langganan && !showAdminCenter) { openTab(Tab.Langganan) }
+                        FlowGenDrawerItem("Bantuan", Icons.Default.Help, selectedTab == Tab.Bantuan && !showAdminCenter) { openTab(Tab.Bantuan) }
+
+                        HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp))
+                        FlowGenDrawerItem("Logout", Icons.Default.Logout, false, accent = true, onClick = ::logout)
+
                         Spacer(Modifier.height(12.dp))
                     }
 
                     HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+                    Text(
+                        "PROFILE",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.3.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 8.dp)
+                    )
                     FlowGenDrawerItem("Profile", Icons.Default.Person, selectedTab == Tab.Profile && !showAdminCenter) {
                         openTab(Tab.Profile)
                     }
@@ -1014,14 +1059,17 @@ private fun FlowGenApp(
                         updateAvailable = updateAvailable,
                         onUpdateClick = onUpdateClick
                     )
+                    Tab.ChatAI -> PlaceholderScreen(padding, "Chat AI", "Asisten chat AI untuk membantu membuat prompt dan perencanaan. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.History -> if (remoteConfig.history) {
                         GenerationHistoryScreen(padding)
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
-                    Tab.Subscription -> SubscriptionScreen(padding, profile, runtimeLabel)
                     Tab.Tools -> ToolsScreen(padding)
-                    Tab.Accounts -> AccountHubScreen(padding, onOpenGoogleFlow)
+                    Tab.Skill -> PlaceholderScreen(padding, "Skill", "Pustaka skill yang dapat Anda aktifkan untuk alur kerja generate. Fitur ini sedang dalam tahap pengembangan.")
+                    Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
+                    Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
+                    Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.Profile -> ProfileScreen(
                         padding, profile, accountError, remoteConfig, runtimeLabel,
                         onOpenAdminCenter = { showAdminCenter = true },
