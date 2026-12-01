@@ -1172,10 +1172,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         val namesJson = JSONArray(taskReferenceNames).toString()
         val promptJson = JSONObject.quote(taskPrompt)
+        if (attempt == 0) {
+            webView.evaluateJavascript("window.__flowgenDlgCloseDone=false;'RESET';", null)
+        }
         val script = """
             (function() {
               const expected = $namesJson;
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              if (typeof window.__flowgenDlgCloseDone === 'undefined') window.__flowgenDlgCloseDone = false;
               const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
                 .find(dialog => /hak untuk menggunakan gambar|hak penggunaan gambar|right to use|usage rights for this image|permission to use (this )?image|izin menggunakan gambar/i
                   .test(dialog.innerText || dialog.textContent || ''));
@@ -1202,8 +1206,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (!editor) return 'PROMPT_EDITOR_WAIT';
               const expectedPrompt = $promptJson;
               const promptReady = norm(editor.innerText || editor.textContent || '') === norm(expectedPrompt);
+              // Mobile Flow prompt lives in .prompt-box-body / flow-rich-text-editor —
+              // not only .base-prompt-box. Attachment chips sit beside the editor.
+              const rich = editor.closest('flow-rich-text-editor');
               const composer = editor.closest('.base-prompt-box')
                 || editor.closest('flow-base-prompt-box')
+                || document.querySelector('.prompt-box-body')
+                || (rich && rich.parentElement)
                 || editor.parentElement;
               if (!composer) return 'PROMPT_COMPOSER_NOT_FOUND';
 
@@ -1211,16 +1220,84 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const attachedByName = expected.every(name => controls.some(control =>
                 isInsideComposer(control) && labelOf(control).includes(norm(name))
               ));
-              const mediaNodes = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
-                .filter(node => visible(node));
-              const attached = attachedByName || mediaNodes.length > 0;
+              const mediaScopes = [composer, rich, editor].filter(Boolean);
+              const mediaSeen = new Set();
+              const mediaNodes = [];
+              mediaScopes.forEach(scope => {
+                Array.from(scope.querySelectorAll(
+                  'img,video,[data-testid*="asset"],[data-testid*="media"],' +
+                  '[class*="asset-chip"],[class*="attachment"],[class*="reference"],' +
+                  '[class*="media-chip"],[data-asset-id],[data-reference-id]'
+                )).forEach(node => {
+                  if (mediaSeen.has(node)) return;
+                  mediaSeen.add(node);
+                  if (!visible(node)) return;
+                  if (node.closest('[role="dialog"]')) return;
+                  mediaNodes.push(node);
+                });
+              });
+              const nameInPrompt = expected.some(name =>
+                mediaScopes.some(scope => norm(scope.innerText || scope.textContent || '').includes(norm(name)))
+              );
+              const attached = attachedByName || mediaNodes.length > 0 || nameInPrompt;
               const clickKey = expected.map(norm).join('::');
               window.__flowgenAssetClickDone = window.__flowgenAssetClickDone || {};
               const clickAlreadyDone = !!window.__flowgenAssetClickDone[clickKey];
               const composerChanged = clickAlreadyDone
                 && composer.innerHTML !== (window.__flowgenComposerBeforeAssetClick || '');
 
+              const tapSequence = (el) => {
+                try {
+                  const r = el.getBoundingClientRect();
+                  const cx = r.left + r.width / 2;
+                  const cy = r.top + r.height / 2;
+                  const base = {bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window};
+                  el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 1})));
+                  el.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 0})));
+                  el.dispatchEvent(new MouseEvent('mousedown', base));
+                  el.dispatchEvent(new MouseEvent('mouseup', base));
+                  el.dispatchEvent(new MouseEvent('click', base));
+                } catch (err) {
+                  try { el.click(); } catch (err2) {}
+                }
+              };
+
+              // Mobile add-asset dialog + its header close (X). Hoisted so the asset
+              // path can close the overlay — the prompt + button sits under it.
+              const addDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(d =>
+                /tambahkan aset ke project|add assets? to project/i.test(
+                  (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
+                )
+              ) || document.querySelector('[role="dialog"].mobile-overlay');
+              const findCloseIn = (root) => {
+                if (!root) return null;
+                return Array.from(root.querySelectorAll('button,[role="button"]'))
+                  .filter(visible)
+                  .find(b => {
+                    const icons = Array.from(b.querySelectorAll('mat-icon,.mat-icon'))
+                      .map(i => norm(i.textContent)).join(' ');
+                    const aria = norm(b.getAttribute('aria-label') || '');
+                    return icons === 'close'
+                      || aria === 'close'
+                      || aria.includes('tutup')
+                      || aria === 'dismiss'
+                      || aria.includes('tutup menu');
+                  }) || null;
+              };
+              const closeAddDialog = () => {
+                const btn = findCloseIn(addDialog);
+                if (!btn) return false;
+                tapSequence(btn);
+                return true;
+              };
+
               if (promptReady && (attached || composerChanged)) {
+                // Dismiss leftover add-menu overlay once so the prompt + button is
+                // reachable again (it renders as X under mobile-overlay while open).
+                if (addDialog && !window.__flowgenDlgCloseDone && closeAddDialog()) {
+                  window.__flowgenDlgCloseDone = true;
+                  return 'ASSET_DIALOG_CLOSING';
+                }
                 return 'REFERENCES_VERIFIED';
               }
               // Attachment can rewrite the composer text — restore the prompt and
@@ -1239,22 +1316,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 } catch (err) {}
                 return 'PROMPT_RESTORED';
               }
-
-              const tapSequence = (el) => {
-                try {
-                  const r = el.getBoundingClientRect();
-                  const cx = r.left + r.width / 2;
-                  const cy = r.top + r.height / 2;
-                  const base = {bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window};
-                  el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 1})));
-                  el.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {pointerId: 1, isPrimary: true, pointerType: 'touch', buttons: 0})));
-                  el.dispatchEvent(new MouseEvent('mousedown', base));
-                  el.dispatchEvent(new MouseEvent('mouseup', base));
-                  el.dispatchEvent(new MouseEvent('click', base));
-                } catch (err) {
-                  try { el.click(); } catch (err2) {}
-                }
-              };
 
               // After files are fed, Flow uploads them into project assets shown as
               // button.asset-item in the add-menu dialog. Those MUST be clicked to
@@ -1277,20 +1338,43 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 window.__flowgenComposerBeforeAssetClick = composer.innerHTML;
                 window.__flowgenAssetClickDone[clickKey] = true;
                 window.__flowgenAssetNativeTried = false;
+                window.__flowgenAssetNativeCount = 0;
+                window.__flowgenAssetCloseTried = false;
+                // Prefer the thumbnail — Flow's insert handler often sits there.
+                const thumb = nextAsset.querySelector('.asset-thumbnail, img, .asset-text')
+                  || nextAsset;
+                tapSequence(thumb);
                 tapSequence(nextAsset);
                 return 'ASSET_OPTION_JS_TAPPED';
               }
               if (pickedAsset && !attached) {
-                // JS sequence did not insert — fire one trusted Android touch.
-                if (!window.__flowgenAssetNativeTried) {
-                  window.__flowgenAssetNativeTried = true;
-                  const rect = pickedAsset.getBoundingClientRect();
+                // Retry trusted touches (not just once) — first tap may only
+                // set aria-selected without inserting into the prompt.
+                window.__flowgenAssetNativeCount = (window.__flowgenAssetNativeCount || 0) + 1;
+                const count = window.__flowgenAssetNativeCount;
+                if (count === 1 || count === 3 || count === 5) {
+                  const target = pickedAsset.querySelector('.asset-thumbnail') || pickedAsset;
+                  const rect = target.getBoundingClientRect();
                   return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
                     + '|' + (rect.top + rect.height / 2);
+                }
+                // Selection stuck with dialog open → close it. Closing the mobile
+                // add-menu commits the pick and un-sticks the prompt + button
+                // (it shows X / sits under mobile-overlay while the dialog is up).
+                if (count >= 6 && !window.__flowgenAssetCloseTried && addDialog) {
+                  window.__flowgenAssetCloseTried = true;
+                  if (closeAddDialog()) return 'ASSET_DIALOG_CLOSING';
                 }
                 return 'ASSET_SELECTION_WAITING';
               }
               window.__flowgenAssetNativeTried = false;
+              window.__flowgenAssetCloseTried = false;
+              // Photo is in the prompt — dismiss any leftover add-menu overlay
+              // so the prompt control returns to + (not X) and stays tappable.
+              if (addDialog && attached && !window.__flowgenDlgCloseDone && closeAddDialog()) {
+                window.__flowgenDlgCloseDone = true;
+                return 'ASSET_DIALOG_CLOSING';
+              }
 
               // Files handed to Chromium but asset row not rendered yet — after a
               // few polls unlock and re-open Upload (previous feed may have failed).
@@ -1323,13 +1407,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               const menuOpen = addButton.getAttribute('aria-expanded') === 'true';
 
-              // Direct hit on the mobile add-menu dialog's "Upload media" header
-              // button — controls.find missed it on some renders.
-              const addDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(d =>
-                /tambahkan aset ke project|add assets? to project/i.test(
-                  (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
-                )
-              ) || document.querySelector('[role="dialog"].mobile-overlay');
+              // addDialog / findCloseIn / closeAddDialog are hoisted above.
               const findUploadIn = (root) => {
                 if (!root) return null;
                 return Array.from(root.querySelectorAll('button,[role="button"]'))
@@ -1421,7 +1499,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Referensi berhasil diverifikasi", "Semua " + taskReferenceNames.size + " file sudah terpasang pada kotak prompt Google Flow.")
                     configureFlowSettings(0)
                 }
-                "ASSET_SELECTED", "ASSET_OPTION_JS_TAPPED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED" -> {
+                "ASSET_SELECTED", "ASSET_OPTION_JS_TAPPED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
@@ -1430,7 +1508,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // nothing appears, unlock the upload path so the chooser can run again.
                     if (attempt == 25 || attempt == 55) {
                         webView.evaluateJavascript(
-                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
+                            "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
@@ -1467,11 +1545,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
                 "ASSET_SELECTION_WAITING" -> {
-                    // Asset was tapped but did not insert — un-pick and try again.
-                    if (attempt == 20 || attempt == 55) {
+                    // Asset was tapped but did not insert — close the add-menu
+                    // overlay (commits pick / un-sticks + button), then un-pick
+                    // and retry the whole selection.
+                    if (attempt == 8) {
+                        webView.evaluateJavascript(
+                            "(function(){var d=document.querySelector('[role=\"dialog\"].mobile-overlay')||document.querySelector('[role=\"dialog\"]');if(!d)return 'NO_DLG';var b=Array.from(d.querySelectorAll('button')).find(function(x){var t=(x.innerText||'')+' '+(x.getAttribute('aria-label')||'');return /close|tutup|dismiss/i.test(t);});if(b){b.click();return 'CLOSED';}return 'NO_BTN';})();",
+                            null
+                        )
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 600L)
+                    } else if (attempt == 20 || attempt == 55) {
                         webView.evaluateJavascript(
                             "document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});" +
-                                "window.__flowgenAssetNativeTried=false;'RETRY_ASSET';",
+                                "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;'RETRY_ASSET';",
                             null
                         )
                         handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
