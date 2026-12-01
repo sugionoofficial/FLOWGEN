@@ -2755,6 +2755,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // Snapshot everything that exists BEFORE Generate (incl. the uploaded
               // reference tile) so the result inspection only counts NEW media.
               window.__fgGenSnapshot();
+              try { sessionStorage.removeItem('flowgen:openedKeys'); } catch (e) {}
+              window.__flowgenOpenIndex = 0;
               window.__flowgenArmFailureWatch();
               window.__flowgenAutoGenerateClicked = true;
               window.__fgMark(generate, 'tombol Generate');
@@ -2972,24 +2974,47 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return 'WAITING_FOR_DOWNLOAD_MENU';
                   }
                   // Project page: open the next NEW result (never the old/reference media).
+                  // Which results were already opened is remembered by MEDIA IDENTITY in
+                  // sessionStorage: Flow re-renders the grid after the viewer closes, so a
+                  // DOM attribute was lost and the FIRST result was re-opened every time
+                  // (4 downloads of the same photo).
                   const st = window.__fgGenState(expected);
-                  const next = st.readyEls.filter(el => el.getAttribute('data-flowgen-open-clicked') !== '1')
-                    .sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return ra.top - rb.top || ra.left - rb.left; })[0];
-                  if (!next) return 'NO_NEW_RESULT_TO_OPEN';
+                  const mediaKey = el => {
+                    const raw = el.currentSrc || el.src || el.getAttribute('src') || el.poster || '';
+                    return raw.split('#')[0].replace(/=[swh][0-9]+[^/]*$/, '').split('?')[0];
+                  };
+                  let opened = [];
+                  try { opened = JSON.parse(sessionStorage.getItem('flowgen:openedKeys') || '[]'); } catch (e) { opened = []; }
+                  if (!Array.isArray(opened)) opened = [];
+                  const sorted = st.readyEls.slice()
+                    .sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return ra.top - rb.top || ra.left - rb.left; });
+                  let next = sorted.find(el => !opened.includes(mediaKey(el)));
+                  // Keys not stable (e.g. blob URLs re-created on render): none of the
+                  // visible results matches an opened key → fall back to position.
+                  if (opened.length && !sorted.some(el => opened.includes(mediaKey(el)))) {
+                    next = sorted[opened.length] || null;
+                  }
+                  if (!next) return sorted.length ? 'ALL_RESULTS_OPENED|' + opened.length + '/' + sorted.length : 'NO_NEW_RESULT_TO_OPEN';
                   const clickable = next.closest('button,[role="button"],a') || next;
-                  if (!window.__fgClick(clickable, 'hasil baru')) return 'INSPECTING';
-                  next.setAttribute('data-flowgen-open-clicked', '1');
-                  window.__flowgenOpenIndex = (window.__flowgenOpenIndex || 0) + 1;
-                  return 'RESULT_OPENED';
+                  if (!window.__fgClick(clickable, 'hasil baru ' + (opened.length + 1) + '/' + expected)) return 'INSPECTING';
+                  opened.push(mediaKey(next));
+                  try { sessionStorage.setItem('flowgen:openedKeys', JSON.stringify(opened)); } catch (e) {}
+                  window.__flowgenOpenedKey = mediaKey(next);
+                  window.__flowgenOpenIndex = opened.length;
+                  return 'RESULT_OPENED|' + opened.length;
                 })();
             """.trimIndent()
             webView.evaluateJavascript(inspectorJs + script) { raw ->
-                val state = raw?.trim('"').orEmpty()
+                val full = raw?.trim('"').orEmpty()
+                val state = full.substringBefore('|')
+                val why = full.substringAfter('|', "")
+                logStep("unduh", full)
                 val progressText = "Tersimpan: " + downloadedResultCount.get() + "/" + taskOutputCount
                 when (state) {
                     "DOWNLOAD_1K_SELECTED" -> setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText")
                     "DOWNLOAD_MENU_OPENED" -> setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText")
                     "RESULT_OPENED" -> setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText")
+                    "ALL_RESULTS_OPENED" -> setTaskStatus("Menunggu file unduhan", "Semua hasil sudah dibuka ($why). $progressText")
                     "RESULT_MENU_OPENED" -> setTaskStatus("Menu hasil terbuka", "Memilih Download media… $progressText")
                     "BACK_TO_PROJECT" -> setTaskStatus("Hasil tersimpan", "Kembali ke project untuk membuka hasil berikutnya. $progressText")
                     "WAITING_DOWNLOAD_FILE" -> setTaskStatus("Menunggu file unduhan", "Google Flow sedang menyiapkan file 1K. $progressText")
