@@ -1,10 +1,10 @@
 {
-  "versionCode": 4,
-  "versionName": "0.3.1",
+  "versionCode": 5,
+  "versionName": "0.3.2",
   "title": "Pembaruan FlowGen",
-  "message": "Versi baru: perbaikan upload gambar referensi ke Google Flow, tombol batal tugas, dan pembaruan otomatis di dalam aplikasi.",
+  "message": "Versi baru: perbaikan sentuh tombol + upload referensi (koordinat tap lebih akurat) dan unggah gambar ke Google Flow.",
   "forceUpdate": true,
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.1/flowgen-0.3.1.apk",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.1/flowgen-0.3.1.apk",
-  "sha256": "6290c3c58ddfcdb8ee032a037404f35efd11b1d4a1309cdcb3e182b1c3ce0437"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.2/flowgen-0.3.2.apk",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.2/flowgen-0.3.2.apk",
+  "sha256": ""
 }
