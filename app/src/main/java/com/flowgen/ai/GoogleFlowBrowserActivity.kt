@@ -1292,9 +1292,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               }
               window.__flowgenAssetNativeTried = false;
 
-              // Files handed to Chromium but asset row not rendered yet.
+              // Files handed to Chromium but asset row not rendered yet — after a
+              // few polls unlock and re-open Upload (previous feed may have failed).
               if (window.__flowgenRefsFed && !attached && !assetItems.length) {
-                return 'REFS_FED_WAITING';
+                window.__flowgenRefsFedWait = (window.__flowgenRefsFedWait || 0) + 1;
+                if (window.__flowgenRefsFedWait < 8) {
+                  return 'REFS_FED_WAITING';
+                }
+                window.__flowgenRefsFed = false;
+                window.__flowgenRefsFedWait = 0;
+                window.__flowgenPromptUploadOptionClicked = false;
+                window.__flowgenUploadOptionJsTapped = false;
               }
               if (clickAlreadyDone && !attached) {
                 return 'ASSET_SELECTION_WAITING';
@@ -1313,9 +1321,59 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 });
               if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
 
+              const menuOpen = addButton.getAttribute('aria-expanded') === 'true';
+
+              // Direct hit on the mobile add-menu dialog's "Upload media" header
+              // button — controls.find missed it on some renders.
+              const addDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(d =>
+                /tambahkan aset ke project|add assets? to project/i.test(
+                  (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
+                )
+              ) || document.querySelector('[role="dialog"].mobile-overlay');
+              const findUploadIn = (root) => {
+                if (!root) return null;
+                return Array.from(root.querySelectorAll('button,[role="button"]'))
+                  .filter(visible)
+                  .find(b => {
+                    const aria = norm(b.getAttribute('aria-label') || '');
+                    const text = norm((b.innerText || '') + ' ' + (b.textContent || ''));
+                    const icons = Array.from(b.querySelectorAll('mat-icon,.mat-icon'))
+                      .map(i => norm(i.textContent)).join(' ');
+                    return aria === 'upload media'
+                      || aria.includes('upload')
+                      || text === 'upload'
+                      || text.includes('upload media')
+                      || icons.includes('drive_folder_upload')
+                      || icons === 'upload';
+                  }) || null;
+              };
+              const uploadBtn = findUploadIn(addDialog)
+                || (menuOpen ? findUploadIn(addButton.parentElement && addButton.parentElement.parentElement) : null)
+                || controls.find(e => {
+                  if (e === addButton || !visible(e)) return false;
+                  const label = labelOf(e);
+                  const role = norm(e.getAttribute('role'));
+                  return (role === 'menuitem' || e.tagName === 'BUTTON' || role === 'button')
+                    && (label.includes('upload') || label.includes('unggah'));
+                });
+
+              // Dialog open (or + menu open) with no asset yet → press Upload.
+              if (uploadBtn && (addDialog || menuOpen)) {
+                window.__flowgenPromptUploadOptionClicked = true;
+                if (!window.__flowgenUploadOptionJsTapped) {
+                  window.__flowgenUploadOptionJsTapped = true;
+                  tapSequence(uploadBtn);
+                  return 'UPLOAD_OPTION_JS_TAPPED';
+                }
+                const rect = uploadBtn.getBoundingClientRect();
+                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
+                  + '|' + (rect.top + rect.height / 2);
+              }
+              window.__flowgenUploadOptionJsTapped = false;
+
               if (window.__flowgenPromptUploadOptionClicked) return 'WAITING_FOR_NATIVE_FILE_CHOOSER';
 
-              if (addButton.getAttribute('aria-expanded') !== 'true') {
+              if (!menuOpen) {
                 if (!window.__flowgenAddBtnJsTapped) {
                   window.__flowgenAddBtnJsTapped = true;
                   tapSequence(addButton);
@@ -1326,30 +1384,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   + '|' + (rect.top + rect.height / 2);
               }
               window.__flowgenAddBtnJsTapped = false;
-
-              // Menu is open but no asset row yet — trigger Upload (mobile dialog
-              // header button or list item) so the file chooser runs again.
-              const uploadOption = controls.find(e => {
-                if (e === addButton || !visible(e)) return false;
-                const label = labelOf(e);
-                const role = norm(e.getAttribute('role'));
-                const aria = norm(e.getAttribute('aria-label'));
-                return (role === 'menuitem' || e.tagName === 'BUTTON' || role === 'button')
-                  && (label.includes('upload') || label.includes('unggah')
-                    || aria === 'upload media' || aria.includes('upload'));
-              });
-              if (uploadOption && !window.__flowgenRefsFed) {
-                window.__flowgenPromptUploadOptionClicked = true;
-                if (!window.__flowgenUploadOptionJsTapped) {
-                  window.__flowgenUploadOptionJsTapped = true;
-                  tapSequence(uploadOption);
-                  return 'UPLOAD_OPTION_JS_TAPPED';
-                }
-                const rect = uploadOption.getBoundingClientRect();
-                return 'NATIVE_TAP|' + (rect.left + rect.width / 2)
-                  + '|' + (rect.top + rect.height / 2);
-              }
-              window.__flowgenUploadOptionJsTapped = false;
 
               if (window.__flowgenRefsFed) return 'REFS_FED_WAITING';
               return 'PROMPT_ADD_MENU_WAITING';
@@ -2653,30 +2687,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Feed the references already selected on FLOWGEN into Chromium's
                 // file input. Always re-feed while a task is active so a retried
                 // chooser never falls through to a second system picker.
+                // Do NOT drop URIs that fail openFileDescriptor — WebView can often
+                // still read content:// grants that way (filtering caused empty feeds).
                 if (taskReferenceUris.isNotEmpty()) {
-                    val readable = taskReferenceUris.filter { uri ->
-                        runCatching {
-                            contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
-                        }.getOrDefault(false)
-                    }
-                    if (readable.isNotEmpty()) {
-                        taskReferencesDelivered = true
-                        this@GoogleFlowBrowserActivity.fileChooserCallback = null
-                        // Keep the upload-click flag latched and mark refs as fed so
-                        // uploadFlowReferences waits for attachment instead of
-                        // re-opening the + menu (which spawned a stray picker).
-                        webView?.evaluateJavascript(
-                            "window.__flowgenPromptUploadOptionClicked = true;" +
-                                "window.__flowgenRefsFed = true;'FED';",
-                            null
-                        )
-                        setTaskStatus(
-                            "Mengunggah referensi",
-                            "Mengirim ${readable.size} file pilihan pengguna ke Google Flow…"
-                        )
-                        filePathCallback.onReceiveValue(readable.toTypedArray())
-                        return true
-                    }
+                    taskReferencesDelivered = true
+                    this@GoogleFlowBrowserActivity.fileChooserCallback = null
+                    webView?.evaluateJavascript(
+                        "window.__flowgenPromptUploadOptionClicked = true;" +
+                            "window.__flowgenRefsFed = true;" +
+                            "window.__flowgenRefsFedWait = 0;'FED';",
+                        null
+                    )
+                    setTaskStatus(
+                        "Mengunggah referensi",
+                        "Mengirim ${taskReferenceUris.size} file pilihan pengguna ke Google Flow…"
+                    )
+                    filePathCallback.onReceiveValue(taskReferenceUris.toTypedArray())
+                    return true
                 }
                 return try {
                     // Keep Chromium's picker intent and MIME filters unchanged for OEM compatibility.
