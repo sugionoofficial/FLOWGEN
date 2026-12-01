@@ -210,7 +210,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             const r = window.__fgInspect(el, label, opts);
             if (!r.ok && !r.forceable) return false;
             if (!r.ok) window.__flowgenLastInspect.reason = r.reason + ' → klik langsung ke elemen';
-            try { el.click(); } catch (e) { return false; }
+            // Angular Material binds the click handler on the INNER control of
+            // wrappers such as <mat-button-toggle role="presentation">; clicking
+            // the wrapper itself does nothing (the "x1" toggle never got selected).
+            let target = el;
+            try {
+              const tag = (el.tagName || '').toLowerCase();
+              const interactive = el.matches('button,a,input,[role="button"],[role="radio"],[role="option"],[role^="menuitem"],[role="tab"],mat-option');
+              if (!interactive && (/^mat-(button-toggle|chip|radio-button|checkbox)/.test(tag) || tag === 'li'
+                  || el.getAttribute('role') === 'presentation')) {
+                target = el.querySelector('button,[role="radio"],[role="option"],[role^="menuitem"],[role="button"],input') || el;
+              }
+            } catch (e) {}
+            try { target.click(); } catch (e) { return false; }
             return true;
           };
           // Mark the inspected element for a native Android touch; Kotlin
@@ -2388,12 +2400,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const panelOpen = radios.length > 0 || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
                   || popupOptions.length > 0;
                 if (sumModelOk && (sumRatioOk || S.ratioAccepted) && (sumOutOk || S.outputAccepted)) {
-                  if (panelOpen) {
+                  if (panelOpen && (S.closeTries || 0) < 6) {
                     S.closeTries = (S.closeTries || 0) + 1;
                     if (S.closeTries <= 2 && !backdrop) {
                       if (!window.__fgClick(settings, 'tutup setelan')) return 'INSPECTING';
                     } else closeMenus();
                     return 'SETTINGS_PANEL_CLOSING';
+                  }
+                  if (curOut && curOut !== wantedOutputN && !S.outputReported) {
+                    // Flow really shows another count → expect that many results.
+                    S.outputReported = true;
+                    return 'INLINE_OUTPUT_ACCEPTED|' + curOut;
                   }
                   window.__flowgenTaskSettingsVerified = {
                     type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
@@ -2413,6 +2430,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'SETTINGS_OPENED';
                 }
                 const panelOpts = (popupOptions.length ? popupOptions : allOptions).filter(e => e !== settings && !settings.contains(e));
+                // Is a panel option already selected? (inner role=radio aria-checked or
+                // .mat-button-toggle-checked) — then the value IS applied even if the
+                // summary chip has not re-rendered yet.
+                const optChecked = e => {
+                  try {
+                    const r = e.matches('[role="radio"]') ? e : e.querySelector('[role="radio"],button');
+                    return (!!r && (r.getAttribute('aria-checked') === 'true' || r.getAttribute('aria-pressed') === 'true'))
+                      || e.classList.contains('mat-button-toggle-checked') || !!e.closest('.mat-button-toggle-checked')
+                      || e.getAttribute('aria-selected') === 'true';
+                  } catch (err) { return false; }
+                };
                 const optLabel = e => norm((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
                 if (!sumModelOk) {
                   S.modelTries++;
@@ -2441,7 +2469,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return icons.split(' ').includes(norm(ratioTokenInline)) || plain(e) === norm(wantedRatio)
                       || (' ' + optLabel(e) + ' ').includes(' ' + norm(wantedRatio) + ' ');
                   });
-                  if (option) { if (!window.__fgClick(option, 'rasio ' + wantedRatio)) return 'INSPECTING'; return 'RATIO_SET'; }
+                  if (option && optChecked(option)) {
+                    S.ratioCheckedSeen = (S.ratioCheckedSeen || 0) + 1;
+                    if (S.ratioCheckedSeen >= 2) { S.ratioAccepted = norm(ratioTokenInline); return 'RATIO_SET'; }
+                    return 'RATIO_CONTROL_WAIT';
+                  }
+                  if (option && (S.ratioClicks || 0) < 5) {
+                    if (!window.__fgClick(option, 'rasio ' + wantedRatio)) return 'INSPECTING';
+                    S.ratioClicks = (S.ratioClicks || 0) + 1;
+                    return 'RATIO_SET';
+                  }
+                  if (option) {
+                    // Clicked 5× without effect: do not block Generate forever.
+                    S.ratioAccepted = curRatioTok || 'flow';
+                    window.__flowgenSettingsNote = 'Rasio ' + wantedRatio + ' tidak berubah setelah 5× ditekan; memakai rasio Flow ' + (curRatioTok || '?') + '.';
+                    return 'INLINE_RATIO_ACCEPTED';
+                  }
                   if (S.ratioTries > 14) {
                     S.ratioAccepted = curRatioTok || 'flow';
                     window.__flowgenSettingsNote = 'Rasio ' + wantedRatio + ' tidak ditemukan di panel (opsi: ' + describeOptions() + '); memakai rasio Flow ' + (curRatioTok || '?') + '.';
@@ -2452,8 +2495,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 S.outputTries++;
                 const outRe = new RegExp('^(x\\s*' + wantedOutputN + '|' + wantedOutputN + '(\\s*(x|output|outputs|hasil|gambar|images?|video|videos))?)$');
                 const option = panelOpts.find(e => outRe.test(plain(e)) || outRe.test(norm(e.getAttribute('aria-label') || '')));
-                if (option) { if (!window.__fgClick(option, 'output ' + wantedOutput)) return 'INSPECTING'; return 'OUTPUT_SET'; }
-                if (S.outputTries > 14) {
+                if (option && optChecked(option)) {
+                  // x{n} is selected inside the panel → accept and close the panel.
+                  S.outputCheckedSeen = (S.outputCheckedSeen || 0) + 1;
+                  if (S.outputCheckedSeen >= 2) { S.outputAccepted = wantedOutputN; return 'OUTPUT_SET'; }
+                  return 'OUTPUT_CONTROL_WAIT';
+                }
+                if (option && (S.outputClicks || 0) < 5) {
+                  if (!window.__fgClick(option, 'output ' + wantedOutput)) return 'INSPECTING';
+                  S.outputClicks = (S.outputClicks || 0) + 1;
+                  return 'OUTPUT_SET';
+                }
+                if (option || S.outputTries > 14) {
                   S.outputAccepted = curOut || -1;
                   window.__flowgenSettingsNote = 'Jumlah output ' + wantedOutput + ' tidak ditemukan di panel (opsi: ' + describeOptions() + '); memakai x' + (curOut || '?') + ' dari Flow.';
                   return 'INLINE_OUTPUT_ACCEPTED|' + (curOut || 0);
