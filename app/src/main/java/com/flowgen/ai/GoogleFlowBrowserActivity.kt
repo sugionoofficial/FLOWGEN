@@ -1456,7 +1456,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
                     "window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;" +
                     "window.__flowgenReferencesVerified=false;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;" +
-                    "window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenNoNamePolls=0;'RESET';",
+                    "window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenNoNamePolls=0;window.__flowgenConsentClicks=0;'RESET';",
                 null
             )
         }
@@ -1465,18 +1465,40 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const expected = $namesJson;
               const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               if (typeof window.__flowgenDlgCloseDone === 'undefined') window.__flowgenDlgCloseDone = false;
-              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
-                .find(dialog => /hak untuk menggunakan gambar|hak penggunaan gambar|right to use|usage rights for this image|permission to use (this )?image|izin menggunakan gambar/i
-                  .test(dialog.innerText || dialog.textContent || ''));
-              if (uploadConsent) {
-                // Consent dialogs are never accepted automatically — the user
-                // taps the approve button directly on the Flow page.
-                return 'UPLOAD_CONSENT_REQUIRED';
-              }
               const visible = e => {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
               };
+              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
+                .find(dialog => {
+                  const text = dialog.innerText || dialog.textContent || '';
+                  // Rights-consent card triggered by an upload: it must mention both
+                  // usage rights AND the upload/media context, so unrelated legal
+                  // dialogs (terms of service etc.) are not picked up.
+                  return /hak untuk menggunakan (gambar|video|file|konten)|hak penggunaan (gambar|video|file|konten)|right to use|usage rights for (this )?(image|video|file)|permission to use (this )?(image|video|file)|izin menggunakan (gambar|video|file)/i
+                    .test(text) && /upload|unggah|foto|video|file|konten/i.test(text);
+                });
+              if (uploadConsent) {
+                // Upload-rights consent card: click "Saya setuju" / "I agree"
+                // automatically so the upload keeps going instead of stalling
+                // on the card. Fall back to the manual wait only when the agree
+                // button is missing or cannot be inspected.
+                const consentBtn = Array.from(uploadConsent.querySelectorAll('button,[role="button"],a'))
+                  .filter(visible)
+                  .find(b => {
+                    const t = norm(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+                    return t.includes('saya setuju') || t.includes('setujui') || t === 'setuju'
+                      || t.includes('i agree') || (t.includes('agree') && !t.includes('batal') && !t.includes('cancel'));
+                  });
+                if (consentBtn) {
+                  window.__flowgenConsentClicks = (window.__flowgenConsentClicks || 0) + 1;
+                  if (window.__fgClick(consentBtn, 'tombol Saya setuju')) return 'UPLOAD_CONSENT_CLICKED';
+                  if (window.__flowgenConsentClicks >= 8) return 'UPLOAD_CONSENT_REQUIRED';
+                  const li = window.__flowgenLastInspect || {};
+                  return 'INSPECT_WAIT|CONSENT|tombol Saya setuju|' + (li.reason || 'memeriksa');
+                }
+                return 'UPLOAD_CONSENT_REQUIRED';
+              }
               const labelOf = e => norm([
                 e.getAttribute('aria-label'), e.getAttribute('title'),
                 e.getAttribute('alt'), e.getAttribute('data-tooltip'),
@@ -1960,19 +1982,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
             when (state) {
                 "UPLOAD_CONSENT_REQUIRED" -> {
+                    // Fallback only: the consent card was present but the agree
+                    // button could not be found/clicked automatically. Wait for
+                    // the user instead of stalling silently.
                     awaitingManualAction = true
                     consentManualWaits += 1
                     revealFlowForManualTouch()
                     taskResumeUploadView?.visibility = View.VISIBLE
                     setTaskStatus(
                         "Persetujuan upload diperlukan",
-                        "Google Flow meminta persetujuan hak penggunaan gambar. Ketuk “Setujui”/“I agree” langsung pada halaman Flow — tombol tidak diklik otomatis. Setelah disetujui, tekan LANJUTKAN UPLOAD bila diminta.",
+                        "Kartu persetujuan hak penggunaan muncul tetapi tombol “Saya setuju” belum dapat diklik otomatis. Ketuk “Saya setuju” pada halaman Flow, lalu tekan LANJUTKAN UPLOAD bila diminta.",
                         true
                     )
                     if (consentManualWaits < 400) {
                         handler.postDelayed({ uploadFlowReferences(0) }, 1200L)
                     } else {
-                        setTaskStatus("Persetujuan belum diberikan", "Batas waktu persetujuan gambar tercapai. Setujui dialog pada halaman Flow lalu jalankan generate kembali.", false)
+                        setTaskStatus("Persetujuan belum diberikan", "Batas waktu persetujuan tercapai. Setujui kartu pada halaman Flow lalu jalankan generate kembali.", false)
                     }
                 }
                 "REFERENCES_VERIFIED" -> {
@@ -1995,7 +2020,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         false
                     )
                 }
-                "ASSET_SELECTED", "UPLOAD_CONSENT_CLICKED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
+                "UPLOAD_CONSENT_CLICKED" -> {
+                    setTaskStatus(
+                        "Persetujuan upload diklik otomatis",
+                        "Kartu persetujuan hak penggunaan sudah disetujui dengan “Saya setuju” — melanjutkan proses upload…"
+                    )
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
+                }
+                "ASSET_SELECTED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
@@ -2137,6 +2170,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         val detail = "Belum ditekan — $why. FLOWGEN memeriksa ulang sebelum bertindak…"
                         if (phase == "INSERT") {
                             continueInsertPhase(attempt, 450L, title, detail)
+                        } else if (phase == "CONSENT") {
+                            setTaskStatus("Menyetujui kartu persetujuan", "Mengecek posisi tombol “Saya setuju” — akan diklik otomatis segera setelah posisinya stabil…")
+                            if (attempt < 160) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                            else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “Saya setuju” tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
                         } else if (attempt < 160) {
                             setTaskStatus(title, detail)
                             handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
