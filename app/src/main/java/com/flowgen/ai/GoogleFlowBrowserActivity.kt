@@ -1483,19 +1483,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // automatically so the upload keeps going instead of stalling
                 // on the card. Fall back to the manual wait only when the agree
                 // button is missing or cannot be inspected.
-                const consentBtn = Array.from(uploadConsent.querySelectorAll('button,[role="button"],a'))
+                // Prefer "Saya setuju, jangan tampilkan lagi" so the consent card
+                // never appears again for future projects; only fall back to the
+                // plain "Saya setuju" button if the dismiss-forever variant is
+                // not present in this Flow dialog variant.
+                const consentButtons = Array.from(uploadConsent.querySelectorAll('button,[role="button"],a'))
                   .filter(visible)
-                  .find(b => {
-                    const t = norm(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-                    return t.includes('saya setuju') || t.includes('setujui') || t === 'setuju'
-                      || t.includes('i agree') || (t.includes('agree') && !t.includes('batal') && !t.includes('cancel'));
-                  });
+                  .map(b => ({ el: b, t: norm(b.innerText || b.textContent || b.getAttribute('aria-label') || '') }))
+                  .filter(b => b.t.includes('saya setuju') || b.t.includes('setujui') || b.t === 'setuju'
+                    || b.t.includes('i agree') || (b.t.includes('agree') && !b.t.includes('batal') && !b.t.includes('cancel')));
+                const consentBtn = consentButtons.find(b => b.t.includes('jangan tampilkan lagi'))?.el
+                  || consentButtons.find(b => b.t.includes('don\'t show again') || b.t.includes('dont show again'))?.el
+                  || consentButtons[0]?.el
+                  || null;
                 if (consentBtn) {
                   window.__flowgenConsentClicks = (window.__flowgenConsentClicks || 0) + 1;
-                  if (window.__fgClick(consentBtn, 'tombol Saya setuju')) return 'UPLOAD_CONSENT_CLICKED';
+                  if (window.__fgClick(consentBtn, 'tombol Saya setuju, jangan tampilkan lagi')) return 'UPLOAD_CONSENT_CLICKED';
                   if (window.__flowgenConsentClicks >= 8) return 'UPLOAD_CONSENT_REQUIRED';
                   const li = window.__flowgenLastInspect || {};
-                  return 'INSPECT_WAIT|CONSENT|tombol Saya setuju|' + (li.reason || 'memeriksa');
+                  return 'INSPECT_WAIT|CONSENT|tombol Saya setuju, jangan tampilkan lagi|' + (li.reason || 'memeriksa');
                 }
                 return 'UPLOAD_CONSENT_REQUIRED';
               }
@@ -1991,7 +1997,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     taskResumeUploadView?.visibility = View.VISIBLE
                     setTaskStatus(
                         "Persetujuan upload diperlukan",
-                        "Kartu persetujuan hak penggunaan muncul tetapi tombol “Saya setuju” belum dapat diklik otomatis. Ketuk “Saya setuju” pada halaman Flow, lalu tekan LANJUTKAN UPLOAD bila diminta.",
+                        "Kartu persetujuan hak penggunaan muncul tetapi tombol “Saya setuju, jangan tampilkan lagi” belum dapat diklik otomatis. Ketuk tombol tersebut pada halaman Flow, lalu tekan LANJUTKAN UPLOAD bila diminta.",
                         true
                     )
                     if (consentManualWaits < 400) {
@@ -2023,7 +2029,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "UPLOAD_CONSENT_CLICKED" -> {
                     setTaskStatus(
                         "Persetujuan upload diklik otomatis",
-                        "Kartu persetujuan hak penggunaan sudah disetujui dengan “Saya setuju” — melanjutkan proses upload…"
+                        "Kartu persetujuan hak penggunaan sudah disetujui dengan “Saya setuju, jangan tampilkan lagi” — kartu tidak akan muncul lagi dan proses upload dilanjutkan…"
                     )
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
@@ -2171,9 +2177,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         if (phase == "INSERT") {
                             continueInsertPhase(attempt, 450L, title, detail)
                         } else if (phase == "CONSENT") {
-                            setTaskStatus("Menyetujui kartu persetujuan", "Mengecek posisi tombol “Saya setuju” — akan diklik otomatis segera setelah posisinya stabil…")
+                            setTaskStatus("Menyetujui kartu persetujuan", "Mengecek posisi tombol “Saya setuju, jangan tampilkan lagi” — akan diklik otomatis segera setelah posisinya stabil…")
                             if (attempt < 160) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
-                            else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “Saya setuju” tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
+                            else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “Saya setuju, jangan tampilkan lagi” tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
                         } else if (attempt < 160) {
                             setTaskStatus(title, detail)
                             handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
