@@ -1509,10 +1509,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val up = MotionEvent.obtain(downTime, downTime + 80L, MotionEvent.ACTION_UP, xC, yC, 0)
                 down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
                 up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                    down.setToolType(0, MotionEvent.TOOL_TYPE_FINGER)
-                    up.setToolType(0, MotionEvent.TOOL_TYPE_FINGER)
-                }
                 try {
                     webView.dispatchTouchEvent(down)
                     webView.dispatchTouchEvent(up)
