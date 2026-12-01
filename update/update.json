@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.3.8 — perbaikan foto tidak masuk prompt: sistem kini menekan tombol + lalu menekan foto (gambar) di bagian atas secara andal setelah upload selesai; penantian dihitung dari mulai upload; deteksi foto-terpasang diperluas.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.3.8/flowgen-0.3.8.apk",
-  "sha256": "",
+  "sha256": "1b5194869f79055f18b4290f84e08b4733a5b85faba839096d6b2aae608dde12",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.3.8",
   "updatedAt": "2026-12-01T00:00:00Z"
 }
