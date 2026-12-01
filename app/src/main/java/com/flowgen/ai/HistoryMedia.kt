@@ -463,7 +463,7 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
                                 val dx = c.position.x - startX
                                 val dy = c.position.y - startY
                                 if (abs(dx) < 12f && abs(dy) < 12f) {
-                                    val now = c.timeStamp
+                                    val now = System.currentTimeMillis()
                                     if (now - lastTapTime < 300L) {
                                         if (scale > 1.05f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
                                         lastTapTime = 0L
