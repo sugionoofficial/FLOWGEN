@@ -90,6 +90,17 @@ import com.flowgen.ai.update.UpdateInstaller
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 
 private val Bg = Color(0xFF09090B)
 private val Panel = Color(0xFF17171C)
@@ -98,6 +109,18 @@ private val Muted = Color(0xFF96969F)
 
 class MainActivity : ComponentActivity() {
     private var recoveryAccessToken by mutableStateOf<String?>(null)
+    /** True while the app is in the foreground — drives the in-app update check. */
+    private var appResumed by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        appResumed = true
+    }
+
+    override fun onPause() {
+        appResumed = false
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 FlowGenRoot(
+                    appResumed = appResumed,
                     recoveryAccessToken = recoveryAccessToken,
                     onRecoveryComplete = { recoveryAccessToken = null },
                     onOpenGoogleFlow = {
@@ -175,6 +199,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun FlowGenRoot(
+    appResumed: Boolean,
     recoveryAccessToken: String?,
     onRecoveryComplete: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
@@ -192,6 +217,11 @@ private fun FlowGenRoot(
     var accountError by remember { mutableStateOf<String?>(null) }
     val rootScope = rememberCoroutineScope()
     val appContext = LocalContext.current
+    // In-app update notification (banner) while the app is already open.
+    var lastUpdateCheck by remember { mutableLongStateOf(0L) }
+    var bannerUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+    var lastBanner by remember { mutableStateOf<AppUpdate?>(null) }
+    var dismissedBannerCode by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         signedIn = runCatching { AuthRepository.restoreSession() }.getOrDefault(false)
@@ -203,50 +233,102 @@ private fun FlowGenRoot(
         remoteConfig = RemoteConfigRepository.fetch()
         checkingSession = false
         update = runCatching { UpdateChecker.check() }.getOrNull()
+        lastUpdateCheck = System.currentTimeMillis()
         showUpdateDialog = update != null
     }
 
-    if (!recoveryAccessToken.isNullOrBlank()) {
-        ResetPasswordScreen(
-            accessToken = recoveryAccessToken,
-            onComplete = onRecoveryComplete
-        )
-    } else if (checkingSession) {
-        Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Accent)
+    // While the app is open (foreground), re-check every 5 minutes and right
+    // after returning to the app, so a release published during use is
+    // announced inside the app instead of only on the next launch.
+    LaunchedEffect(appResumed, checkingSession) {
+        if (!appResumed || checkingSession) return@LaunchedEffect
+        while (true) {
+            val since = System.currentTimeMillis() - lastUpdateCheck
+            if (since < UPDATE_POLL_MS) delay(UPDATE_POLL_MS - since)
+            lastUpdateCheck = System.currentTimeMillis()
+            val latest = runCatching { UpdateChecker.check() }.getOrNull() ?: continue
+            val known = update
+            if (known == null || latest.versionCode > known.versionCode) {
+                update = latest
+                if (!showUpdateDialog && updateProgress == null) {
+                    bannerUpdate = latest
+                    lastBanner = latest
+                }
+            } else if (!showUpdateDialog && updateProgress == null && bannerUpdate == null &&
+                (latest.forceUpdate || dismissedBannerCode != latest.versionCode)
+            ) {
+                // Still not installed (e.g. "Nanti" was chosen) → remind again.
+                bannerUpdate = latest
+                lastBanner = latest
+            }
         }
-    } else if (signedIn) {
-        FlowGenApp(
-            profile = profile,
-            remoteConfig = remoteConfig,
-            accountError = accountError,
-            updateAvailable = update != null,
-            onUpdateClick = { showUpdateDialog = true },
-            onOpenGoogleFlow = onOpenGoogleFlow,
-            onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
-            onRefreshProfile = {
-                rootScope.launch {
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (!recoveryAccessToken.isNullOrBlank()) {
+            ResetPasswordScreen(
+                accessToken = recoveryAccessToken,
+                onComplete = onRecoveryComplete
+            )
+        } else if (checkingSession) {
+            Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent)
+            }
+        } else if (signedIn) {
+            FlowGenApp(
+                profile = profile,
+                remoteConfig = remoteConfig,
+                accountError = accountError,
+                updateAvailable = update != null,
+                onUpdateClick = { showUpdateDialog = true },
+                onOpenGoogleFlow = onOpenGoogleFlow,
+                onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
+                onRefreshProfile = {
+                    rootScope.launch {
+                        runCatching { ProfileRepository.load() }
+                            .onSuccess { profile = it; accountError = null }
+                            .onFailure { accountError = it.message }
+                    }
+                },
+                onSignOut = {
+                    signedIn = false
+                    profile = null
+                    accountError = null
+                }
+            )
+        } else {
+            AuthScreen(
+                onAuthenticated = {
                     runCatching { ProfileRepository.load() }
                         .onSuccess { profile = it; accountError = null }
                         .onFailure { accountError = it.message }
+                    remoteConfig = RemoteConfigRepository.fetch()
+                    signedIn = true
                 }
-            },
-            onSignOut = {
-                signedIn = false
-                profile = null
-                accountError = null
+            )
+        }
+
+        AnimatedVisibility(
+            visible = bannerUpdate != null && !showUpdateDialog,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            lastBanner?.let { shown ->
+                UpdateBanner(
+                    update = shown,
+                    onUpdate = {
+                        bannerUpdate = null
+                        update = shown
+                        showUpdateDialog = true
+                    },
+                    onDismiss = {
+                        dismissedBannerCode = shown.versionCode
+                        bannerUpdate = null
+                    }
+                )
             }
-        )
-    } else {
-        AuthScreen(
-            onAuthenticated = {
-                runCatching { ProfileRepository.load() }
-                    .onSuccess { profile = it; accountError = null }
-                    .onFailure { accountError = it.message }
-                remoteConfig = RemoteConfigRepository.fetch()
-                signedIn = true
-            }
-        )
+        }
     }
 
     if (showUpdateDialog) update?.let { available ->
@@ -329,6 +411,41 @@ private fun FlowGenRoot(
     }
 }
 
+
+private const val UPDATE_POLL_MS = 5 * 60 * 1000L
+
+/** Floating in-app notification shown when a new version appears while the app is open. */
+@Composable
+private fun UpdateBanner(update: AppUpdate, onUpdate: () -> Unit, onDismiss: () -> Unit) {
+    Surface(
+        color = Panel,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 12.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .clickable { onUpdate() }
+    ) {
+        Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(38.dp).background(Accent.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = Accent) }
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("PEMBARUAN TERSEDIA", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                Text("FLOWGEN " + update.versionName + " siap dipasang", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(update.message, color = Muted, fontSize = 11.sp, maxLines = 2)
+            }
+            TextButton(onClick = onUpdate) { Text("Perbarui", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+            if (!update.forceUpdate) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "Tutup", tint = Muted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ResetPasswordScreen(accessToken: String, onComplete: () -> Unit) {

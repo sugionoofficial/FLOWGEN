@@ -58,8 +58,10 @@ object UpdateChecker {
             AppUpdate(
                 versionCode = latestCode,
                 versionName = json.optString("versionName", "Unknown"),
-                title = json.optString("title", "FLOWGEN update"),
-                message = json.optString("message", "A new version is available."),
+                title = json.optString("title").ifBlank { "Pembaruan FLOWGEN" },
+                // update.json carries the changelog in "releaseNotes".
+                message = json.optString("message").ifBlank { json.optString("releaseNotes") }
+                    .ifBlank { "Versi baru FLOWGEN tersedia." },
                 releaseUrl = releaseUrl,
                 forceUpdate = json.optBoolean("forceUpdate", false),
                 apkUrl = apkUrl,

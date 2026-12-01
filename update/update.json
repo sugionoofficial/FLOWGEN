@@ -1,11 +1,11 @@
 {
-  "versionCode": 18,
-  "versionName": "0.4.5",
+  "versionCode": 19,
+  "versionName": "0.4.6",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.5 — Perbaikan unduhan hasil: sebelumnya setelah kembali dari tampilan hasil, Flow menggambar ulang grid sehingga sistem selalu membuka hasil pertama lagi (4 unduhan foto yang sama). Kini setiap hasil yang sudah dibuka dicatat berdasarkan identitas medianya, sehingga hasil 1, 2, 3, dan 4 diunduh masing-masing satu kali.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.5/flowgen-0.4.5.apk",
+  "releaseNotes": "v0.4.6 — Notifikasi pembaruan kini juga muncul saat aplikasi sedang dipakai: FLOWGEN memeriksa versi baru setiap 5 menit dan setiap kali kembali ke aplikasi, lalu menampilkan banner 'Pembaruan tersedia' di atas layar dengan tombol Perbarui. Dialog pembaruan kini menampilkan catatan rilis.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.6/flowgen-0.4.6.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.5",
-  "updatedAt": "2026-12-01T15:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.6",
+  "updatedAt": "2026-12-01T16:00:00Z"
 }
