@@ -361,7 +361,12 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
         initialValue = HistoryMediaLoader.cached(media, PREVIEW_PX)?.asImageBitmap(),
         media.key, media.url
     ) {
-        if (value == null) value = HistoryMediaLoader.load(media, PREVIEW_PX)?.asImageBitmap()
+        // produceState keeps the previous value when the keys change, so the
+        // guard must not depend on it — otherwise navigating to the next or
+        // previous image keeps showing the old bitmap. Always (re)load for
+        // the current media.
+        value = HistoryMediaLoader.cached(media, PREVIEW_PX)?.asImageBitmap()
+            ?: HistoryMediaLoader.load(media, PREVIEW_PX)?.asImageBitmap()
     }
     var scale by remember(media.key) { mutableFloatStateOf(1f) }
     var offset by remember(media.key) { mutableStateOf(Offset.Zero) }
