@@ -20,8 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,8 +67,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.sqrt
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -234,7 +236,7 @@ fun HistoryThumbnail(media: HistoryMedia, modifier: Modifier = Modifier, onClick
 fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: String, onDismiss: () -> Unit) {
     if (items.isEmpty()) return
     val context = LocalContext.current
-    var index by remember { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
+    var index by remember(items, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
     val media = items[index]
     var pendingDownload by remember { mutableStateOf<HistoryMedia?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -292,7 +294,15 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                             .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (media.isVideo) PreviewVideo(media) else PreviewImage(media)
+                        if (media.isVideo) {
+                            PreviewVideo(media)
+                        } else {
+                            PreviewImage(
+                                media,
+                                onSwipeLeft = { if (index < items.lastIndex) index++ },
+                                onSwipeRight = { if (index > 0) index-- }
+                            )
+                        }
                         if (items.size > 1) {
                             NavArrow(Icons.Filled.ChevronLeft, "Sebelumnya", index > 0, Modifier.align(Alignment.CenterStart)) { index-- }
                             NavArrow(Icons.Filled.ChevronRight, "Berikutnya", index < items.lastIndex, Modifier.align(Alignment.CenterEnd)) { index++ }
@@ -340,8 +350,11 @@ private fun NavArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     ) { Icon(icon, contentDescription = label, tint = Color.White) }
 }
 
+private fun dist(a: Offset, b: Offset): Float =
+    sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+
 @Composable
-private fun PreviewImage(media: HistoryMedia) {
+private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSwipeRight: () -> Unit = {}) {
     val thumb = remember(media.key) { HistoryMediaLoader.cached(media, THUMB_PX)?.asImageBitmap() }
     val full by produceState<ImageBitmap?>(
         initialValue = HistoryMediaLoader.cached(media, PREVIEW_PX)?.asImageBitmap(),
@@ -353,6 +366,7 @@ private fun PreviewImage(media: HistoryMedia) {
     var offset by remember(media.key) { mutableStateOf(Offset.Zero) }
     val shown = full ?: thumb
     if (shown != null) {
+        val swipeThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
         Image(
             shown,
             contentDescription = "Pratinjau hasil",
@@ -361,14 +375,101 @@ private fun PreviewImage(media: HistoryMedia) {
                 .fillMaxWidth()
                 .aspectRatio(shown.width.toFloat() / shown.height.coerceAtLeast(1))
                 .pointerInput(media.key) {
-                    detectTapGestures(onDoubleTap = {
-                        if (scale > 1.05f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
-                    })
-                }
-                .pointerInput(media.key) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 5f)
-                        offset = if (scale <= 1.01f) Offset.Zero else offset + pan
+                    // One gesture for everything: pinch-zoom, drag-pan when
+                    // zoomed, and horizontal swipe to move between results when
+                    // the image is at scale 1 (swipe does not fight the zoom).
+                    awaitEachGesture {
+                        val pointers = mutableListOf<PointerInputChange>()
+                        var startX = 0f
+                        var startY = 0f
+                        var lastX = 0f
+                        var lastY = 0f
+                        var startDist = 0f
+                        var startMid = Offset.Zero
+                        var startScale = 1f
+                        var startOffset = Offset.Zero
+                        var lastTapTime = 0L
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            // Process every change in this event so two-finger
+                            // pinch keeps working even with multi-touch delivery.
+                            var gestureEnded = false
+                            for (change in event.changes) {
+                                if (change.pressed) {
+                                    pointers.add(change)
+                                    if (pointers.size == 1) {
+                                        startX = change.position.x
+                                        startY = change.position.y
+                                        lastX = startX
+                                        lastY = startY
+                                        startOffset = offset
+                                    } else if (pointers.size == 2) {
+                                        val a = pointers[0].position
+                                        val b = pointers[1].position
+                                        startDist = dist(a, b)
+                                        startMid = (a + b) / 2f
+                                        startScale = scale
+                                        startOffset = offset
+                                    }
+                                    change.consume()
+                                } else {
+                                    pointers.remove(change)
+                                    if (pointers.size == 1) {
+                                        // One finger left after a pinch: restart
+                                        // single-finger tracking from its current spot.
+                                        startX = pointers[0].position.x
+                                        startY = pointers[0].position.y
+                                        lastX = startX
+                                        lastY = startY
+                                        startDist = 0f
+                                        startOffset = offset
+                                    } else if (pointers.isEmpty()) {
+                                        // Gesture ended. Single-finger horizontal swipe
+                                        // at scale 1 moves to the next/previous result.
+                                        if (scale <= 1.01f) {
+                                            val dx = change.position.x - startX
+                                            val dy = change.position.y - startY
+                                            if (abs(dx) > swipeThresholdPx && abs(dx) > abs(dy)) {
+                                                if (dx < 0) onSwipeLeft() else onSwipeRight()
+                                            }
+                                        }
+                                        change.consume()
+                                        gestureEnded = true
+                                    }
+                                }
+                            }
+                            // Two-finger move: pinch zoom + pan the zoomed image.
+                            if (pointers.size == 2 && startDist > 0f) {
+                                val a = pointers[0].position
+                                val b = pointers[1].position
+                                val d = dist(a, b)
+                                val mid = (a + b) / 2f
+                                scale = (startScale * (d / startDist)).coerceIn(1f, 5f)
+                                offset = if (scale <= 1.01f) Offset.Zero else startOffset + (mid - startMid)
+                            }
+                            // Single-finger move while zoomed: drag the image.
+                            if (pointers.size == 1 && scale > 1.01f) {
+                                val c = pointers[0]
+                                offset = offset + Offset(c.position.x - lastX, c.position.y - lastY)
+                                lastX = c.position.x
+                                lastY = c.position.y
+                            }
+                            // Single-finger tap: double-tap toggles zoom.
+                            if (gestureEnded) {
+                                val c = event.changes.last()
+                                val dx = c.position.x - startX
+                                val dy = c.position.y - startY
+                                if (abs(dx) < 12f && abs(dy) < 12f) {
+                                    val now = event.timeStamp
+                                    if (now - lastTapTime < 300L) {
+                                        if (scale > 1.05f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
+                                        lastTapTime = 0L
+                                    } else {
+                                        lastTapTime = now
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 .graphicsLayer {
