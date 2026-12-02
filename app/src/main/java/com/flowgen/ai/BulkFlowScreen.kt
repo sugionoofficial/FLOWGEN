@@ -237,8 +237,8 @@ fun BulkFlowScreen(
         minOf(BulkFlowConfig.maxAccounts(planCode, planName), BulkFlowConfig.MAX_SLOTS)
     }
 
-    var items by remember { mutableStateListOf<BulkFlowItem>() }
-    var selectedSlots by remember { mutableStateListOf<Int>() }
+    val items = remember { mutableStateListOf<BulkFlowItem>() }
+    val selectedSlots = remember { mutableStateListOf<Int>() }
     var refPickerItemId by remember { mutableStateOf<String?>(null) }
 
     // Bind launcher ke controller dan bangun Intent per item.
