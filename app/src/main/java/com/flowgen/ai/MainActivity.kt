@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.canvas.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Visibility
@@ -107,6 +108,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -1187,6 +1189,13 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
         loading = false
     }
 
+    val totalImages = accounts.sumOf { it.imageCount }
+    val totalVideos = accounts.sumOf { it.videoCount }
+    val totalMusic = accounts.sumOf { it.musicCount }
+    val totalCreations = totalImages + totalVideos + totalMusic
+    // Share of images among all creations — drives the hero progress ring.
+    val imageShare = if (totalCreations > 0) totalImages.toFloat() / totalCreations else 0f
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Bg).padding(padding),
         contentPadding = PaddingValues(20.dp),
@@ -1202,10 +1211,35 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
                 }
             }
         }
+
+        // Hero card: red neon gradient border + progress ring (design-7 style)
+        item {
+            Surface(
+                color = Panel,
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Accent),
+                shadowElevation = 16.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HomeProgressRing(progress = imageShare, modifier = Modifier.size(72.dp))
+                    Spacer(Modifier.size(16.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("DASHBOARD", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text("Ringkasan karya", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                        Text("Total ${totalCreations} hasil generate dari semua akun.", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Create without limits.", fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
-                Text("One workspace for your AI image and video workflow.", color = Muted, fontSize = 14.sp)
+                Text("Create without limits.", fontSize = 27.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
+                Text("One workspace for your AI image and video workflow.", color = Muted, fontSize = 13.sp)
             }
         }
 
@@ -1240,8 +1274,13 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
             item { Text("Belum ada data akun di dasbor.", color = Muted, fontSize = 12.sp) }
         } else {
             items(accounts, key = { it.userId }) { account ->
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = Panel,
+                    shape = RoundedCornerShape(18.dp),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(account.displayName.ifBlank { "Akun" }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Text(account.email, color = Muted, fontSize = 12.sp)
@@ -1286,6 +1325,43 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
     }
 }
 
+/** Red neon progress ring — the hero visual of the dashboard (design-7 style). */
+@Composable
+private fun HomeProgressRing(progress: Float, modifier: Modifier = Modifier) {
+    val progressState = remember { androidx.compose.animation.core.animateFloatAsState(targetValue = progress, label = "ring") }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = 7.dp.toPx()
+            val radius = (size.minDimension / 2f) - stroke
+            val sweep = progressState.value * 360f
+            drawArc(
+                color = Accent,
+                startAngle = -90f,
+                sweepAngle = sweep,
+                useCenter = false,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.drawscope.StrokeCap.Round),
+                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+                size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
+            )
+            drawArc(
+                color = Color(0xFF35353D),
+                startAngle = sweep,
+                sweepAngle = 360f - sweep,
+                useCenter = false,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.drawscope.StrokeCap.Round),
+                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+                size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
+            )
+        }
+        Text(
+            "${(progressState.value * 100).toInt()}%",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Black
+        )
+    }
+}
+
 @Composable
 private fun HomeStatBlock(label: String, value: Int, icon: ImageVector, modifier: Modifier = Modifier) {
     Box(
@@ -1304,14 +1380,21 @@ private fun HomeStatBlock(label: String, value: Int, icon: ImageVector, modifier
 
 @Composable
 private fun HomeVideoCard(video: DashboardVideo) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        color = Panel,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    Modifier.size(44.dp).background(Accent.copy(alpha = 0.9f), CircleShape),
+                    Modifier.size(44.dp)
+                        .background(Accent, CircleShape)
+                        .shadow(12.dp, Accent, 0f, 0f, 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(22.dp))
