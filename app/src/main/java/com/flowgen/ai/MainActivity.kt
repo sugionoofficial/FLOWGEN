@@ -89,7 +89,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -1397,7 +1396,7 @@ private fun HomeVideoCard(video: DashboardVideo) {
                 Box(
                     Modifier.size(44.dp)
                         .background(Accent, CircleShape)
-                        .shadow(12.dp, Accent, shape = CircleShape, spotRadius = 6.dp, shadowRadius = 12.dp),
+                        .border(2.dp, Accent.copy(alpha = 0.6f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(22.dp))
