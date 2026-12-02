@@ -1,11 +1,11 @@
 {
-  "versionCode": 34,
-  "versionName": "0.4.21",
+  "versionCode": 35,
+  "versionName": "0.4.22",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.21 — Halaman Profile disesuaikan persis dengan desain rekomendasi 1: header card dengan avatar initials, nama, email, dan role chip di kanan; kartu status langganan dengan badge AKTIF, plan name, progress bar, serta baris Mulai/Berakhir; kartu ringkasan 3 kolom (Periode / Tipe / Status); tombol 'Lihat paket langganan' penuh warna merah dan dua tombol kecil 'Kelola langganan' + 'Keluar'.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.21/flowgen-0.4.21.apk",
+  "releaseNotes": "v0.4.22 — Pembaruan halaman User (Admin Center) terkoneksi Supabase: (1) Daftar user dari Supabase real-time dengan role chip dan status akun (AKTIF/SUSPENDED/BANNED). (2) Edit user (nama tampil + role user/admin/owner) sebagai admin. (3) Tombol Aktifkan / Suspend / Banned / Hapus. (4) Kelola langganan per user (status + perpanjang hari) — terkoneksi langsung dengan status langganan di halaman Profile masing-masing user. (5) Halaman Profile menampilkan status akun (suspended/banned) dan status langganan yang sama.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.22/flowgen-0.4.22.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.21",
-  "updatedAt": "2026-12-02T07:30:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.22",
+  "updatedAt": "2026-12-02T08:00:00Z"
 }

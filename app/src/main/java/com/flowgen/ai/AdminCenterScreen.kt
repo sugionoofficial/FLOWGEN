@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -65,9 +66,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 import com.flowgen.ai.BuildConfig
+import com.flowgen.ai.account.AdminUserAccount
+import com.flowgen.ai.account.AdminUserRepository
 import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
 import com.flowgen.ai.account.DashboardVideo
+import com.flowgen.ai.account.SubscriptionAdminRepository
 import com.flowgen.ai.auth.AuthRepository
 
 private val AdminBg = Color(0xFF09090B)
@@ -92,14 +96,6 @@ data class AdminVideoItem(
     val title: String,
     val category: String,
     val url: String
-)
-
-data class AdminUserItem(
-    val userId: String,
-    val name: String,
-    val email: String,
-    val role: String,
-    val status: String // active, banned, suspended
 )
 
 data class AdminPlan(
@@ -156,34 +152,6 @@ object AdminCenterRepository {
                 .put("url", v.url))
         }
         writeList(context, "videos", arr)
-    }
-
-    // Users
-    fun loadUsers(context: Context): List<AdminUserItem> {
-        val rows = readList(context, "users")
-        return (0 until rows.length()).mapNotNull { i ->
-            val r = rows.optJSONObject(i) ?: return@mapNotNull null
-            AdminUserItem(
-                userId = r.optString("user_id", "u$i"),
-                name = r.optString("name", ""),
-                email = r.optString("email", ""),
-                role = r.optString("role", "user"),
-                status = r.optString("status", "active")
-            )
-        }
-    }
-
-    fun saveUsers(context: Context, users: List<AdminUserItem>) {
-        val arr = JSONArray()
-        users.forEach { u ->
-            arr.put(JSONObject()
-                .put("user_id", u.userId)
-                .put("name", u.name)
-                .put("email", u.email)
-                .put("role", u.role)
-                .put("status", u.status))
-        }
-        writeList(context, "users", arr)
     }
 
     // Plans
@@ -289,7 +257,7 @@ fun AdminCenterScreen(
             AdminSection.Dashboard -> AdminDashboardSection(
                 onSubscriptionChanged = onSubscriptionChanged
             )
-            AdminSection.User -> AdminUserSection()
+            AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
             AdminSection.Langganan -> AdminLanggananSection()
         }
     }
@@ -544,103 +512,218 @@ private fun VideoEditDialog(
 // ---- User section ----
 
 @Composable
-private fun AdminUserSection() {
-    val context = LocalContext.current
-    var users by remember { mutableStateOf(AdminCenterRepository.loadUsers(context)) }
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<AdminUserItem?>(null) }
+private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var users by remember { mutableStateOf<List<AdminUserAccount>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<AdminUserAccount?>(null) }
+    var subscriptionTarget by remember { mutableStateOf<AdminUserAccount?>(null) }
 
-    fun persist(list: List<AdminUserItem>) {
-        users = list
-        AdminCenterRepository.saveUsers(context, list)
+    fun refresh() {
+        scope.launch {
+            loading = true
+            error = null
+            runCatching { AdminUserRepository.loadUsers() }
+                .onSuccess { users = it }
+                .onFailure { error = it.message ?: "Gagal memuat daftar user." }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    fun applyStatus(user: AdminUserAccount, status: String, label: String) {
+        if (user.userStatus == status) return
+        scope.launch {
+            busy = true
+            message = null
+            runCatching { AdminUserRepository.setUserStatus(user.userId, status) }
+                .onSuccess {
+                    users = users.map { if (it.userId == user.userId) it.copy(userStatus = status) else it }
+                    message = "User ${user.email} diubah menjadi $label."
+                }
+                .onFailure { message = it.message ?: "Gagal mengubah status user." }
+            busy = false
+        }
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Kelola User", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { adding = true }) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Tambah", color = AdminAccent)
-            }
+            TextButton(onClick = { refresh() }, enabled = !loading) { Text("Muat ulang", color = AdminAccent) }
         }
-        if (users.isEmpty()) {
-            Text("Belum ada akun user. Klik Tambah untuk membuat akun baru.", color = AdminMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+        Text("Edit, suspend, banned, hapus user, kelola role, dan kelola langganan.", color = AdminMuted, fontSize = 11.sp)
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Cari nama atau email user") }
+        )
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = AdminAccent)
+            }
+        } else if (error != null) {
+            Text(error.orEmpty(), color = AdminWarn, fontSize = 12.sp)
         } else {
+            val filtered = users.filter {
+                "${it.email} ${it.displayName}".contains(search, ignoreCase = true)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Total user: ${users.size}", color = AdminMuted, fontSize = 11.sp)
+                Text(
+                    "Aktif: ${users.count { it.userStatus == "active" }} • Suspended: ${users.count { it.userStatus == "suspended" }} • Banned: ${users.count { it.userStatus == "banned" }}",
+                    color = AdminMuted, fontSize = 11.sp
+                )
+            }
+            if (filtered.isEmpty()) {
+                Text("Tidak ada user yang cocok dengan pencarian.", color = AdminMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+            }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(users, key = { it.userId }) { user ->
+                items(filtered, key = { it.userId }) { user ->
                     UserRow(
                         user = user,
                         onEdit = { editing = user },
-                        onDelete = { persist(users.filterNot { it.userId == user.userId }) },
-                        onBan = { persist(users.map { if (it.userId == user.userId) it.copy(status = "banned") else it }) },
-                        onSuspend = { persist(users.map { if (it.userId == user.userId) it.copy(status = "suspended") else it }) },
-                        onActivate = { persist(users.map { if (it.userId == user.userId) it.copy(status = "active") else it }) }
+                        onDelete = { applyStatus(user, "deleted", "dihapus") },
+                        onBan = { applyStatus(user, "banned", "banned") },
+                        onSuspend = { applyStatus(user, "suspended", "suspended") },
+                        onActivate = { applyStatus(user, "active", "aktif") },
+                        onManageSubscription = { subscriptionTarget = user }
                     )
                 }
             }
         }
+        message?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
     }
 
-    if (adding) {
-        UserEditDialog(
-            title = "Tambah user",
-            initial = AdminUserItem(userId = "u${System.currentTimeMillis()}", name = "", email = "", role = "user", status = "active"),
-            onConfirm = { persist(users + it); adding = false },
-            onDismiss = { adding = false }
-        )
-    }
     editing?.let { user ->
         UserEditDialog(
             title = "Edit user",
             initial = user,
-            onConfirm = { updated -> persist(users.map { if (it.userId == user.userId) updated else it }); editing = null },
+            onConfirm = { updated ->
+                scope.launch {
+                    busy = true
+                    message = null
+                    runCatching { AdminUserRepository.updateUser(user.userId, updated.displayName, updated.role) }
+                        .onSuccess {
+                            users = users.map { if (it.userId == user.userId) it.copy(displayName = updated.displayName, role = updated.role) else it }
+                            message = "User ${user.email} berhasil diperbarui."
+                        }
+                        .onFailure { message = it.message ?: "Gagal memperbarui user." }
+                    busy = false
+                }
+                editing = null
+            },
             onDismiss = { editing = null }
+        )
+    }
+
+    subscriptionTarget?.let { user ->
+        UserSubscriptionDialog(
+            account = user,
+            onConfirm = { status, days ->
+                scope.launch {
+                    busy = true
+                    message = null
+                    runCatching { SubscriptionAdminRepository.updateSubscription(user.userId, status, days) }
+                        .onSuccess {
+                            message = "Langganan ${user.email} berhasil diperbarui."
+                            refresh()
+                            onSubscriptionChanged()
+                        }
+                        .onFailure { message = it.message ?: "Gagal memperbarui langganan." }
+                    busy = false
+                }
+                subscriptionTarget = null
+            },
+            onDismiss = { subscriptionTarget = null }
         )
     }
 }
 
 @Composable
 private fun UserRow(
-    user: AdminUserItem,
+    user: AdminUserAccount,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onBan: () -> Unit,
     onSuspend: () -> Unit,
-    onActivate: () -> Unit
+    onActivate: () -> Unit,
+    onManageSubscription: () -> Unit
 ) {
-    val statusColor = when (user.status) {
+    val statusColor = when (user.userStatus) {
         "active" -> AdminGood
         "banned" -> AdminWarn
         "suspended" -> AdminMuted
         else -> AdminMuted
+    }
+    val subColor = when {
+        user.subscriptionStatus == "active" -> AdminGood
+        user.subscriptionStatus == "none" -> AdminMuted
+        else -> AdminWarn
     }
     Card(
         colors = CardDefaults.cardColors(containerColor = AdminPanel),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(user.name.ifBlank { "User" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(user.status.uppercase(), color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    Modifier.size(34.dp).background(AdminAccent.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(user.displayName.take(1).uppercase().ifBlank { "U" }, color = AdminAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(user.displayName.ifBlank { "User" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(user.email.ifBlank { "—" }, color = AdminMuted, fontSize = 11.sp, maxLines = 1)
+                }
+                Box(
+                    Modifier.background(AdminPanelAlt, CircleShape).padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(user.role.uppercase(), color = AdminMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            Text(user.email.ifBlank { "—" }, color = AdminMuted, fontSize = 12.sp)
-            Text("Role: ${user.role.uppercase()}", color = AdminMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Status", color = AdminMuted, fontSize = 10.sp)
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.background(statusColor.copy(alpha = 0.16f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(user.userStatus.uppercase(), color = statusColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.weight(1f))
+                Text("Langganan", color = AdminMuted, fontSize = 10.sp)
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.background(subColor.copy(alpha = 0.16f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(user.subscriptionStatus.uppercase(), color = subColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text("${user.planName} • Berakhir: ${formatExpiry(user.expiresAt)}", color = AdminMuted, fontSize = 10.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (user.status != "active") {
+                if (user.userStatus != "active") {
                     OutlinedButton(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("Aktifkan", color = AdminGood, fontSize = 11.sp) }
                 }
-                OutlinedButton(onClick = onBan, enabled = user.status != "banned", modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = onBan, enabled = user.userStatus != "banned", modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Banned", color = AdminWarn, fontSize = 11.sp)
                 }
-                OutlinedButton(onClick = onSuspend, enabled = user.status != "suspended", modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = onSuspend, enabled = user.userStatus != "suspended", modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Suspend", color = AdminMuted, fontSize = 11.sp)
                 }
+                IconButton(onClick = onManageSubscription) { Icon(Icons.Default.VideoLibrary, contentDescription = "Kelola langganan", tint = AdminAccent) }
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AdminAccent) }
                 IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = AdminWarn) }
             }
@@ -651,12 +734,11 @@ private fun UserRow(
 @Composable
 private fun UserEditDialog(
     title: String,
-    initial: AdminUserItem,
-    onConfirm: (AdminUserItem) -> Unit,
+    initial: AdminUserAccount,
+    onConfirm: (AdminUserAccount) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember(initial.userId) { mutableStateOf(initial.name) }
-    var email by remember(initial.userId) { mutableStateOf(initial.email) }
+    var name by remember(initial.userId) { mutableStateOf(initial.displayName) }
     var role by remember(initial.userId) { mutableStateOf(initial.role) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -664,15 +746,67 @@ private fun UserEditDialog(
         title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama") }, singleLine = true)
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
+                Text(initial.email, color = AdminMuted, fontSize = 11.sp)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama tampil") }, singleLine = true)
                 OutlinedTextField(value = role, onValueChange = { role = it }, label = { Text("Role (user/admin/owner)") }, singleLine = true)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onConfirm(initial.copy(name = name, email = email, role = role))
+                onConfirm(initial.copy(displayName = name, role = role))
             }) { Text("Simpan", color = AdminAccent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
+    )
+}
+
+@Composable
+private fun UserSubscriptionDialog(
+    account: AdminUserAccount,
+    onConfirm: (status: String, days: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var status by remember(account.userId) {
+        mutableStateOf(if (account.subscriptionStatus in setOf("active", "inactive", "cancelled", "expired", "pending")) account.subscriptionStatus else "pending")
+    }
+    var days by remember(account.userId) { mutableStateOf("30") }
+    var localError by remember(account.userId) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminPanel,
+        title = { Text("Kelola langganan", color = Color.White, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(account.email, color = AdminMuted, fontSize = 12.sp)
+                Text("Status langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
+                listOf("active", "inactive", "cancelled", "expired", "pending").forEach { option ->
+                    TextButton(onClick = { status = option }) {
+                        Text(if (status == option) "● ${option.uppercase()}" else option.uppercase(), color = if (status == option) AdminAccent else AdminMuted)
+                    }
+                }
+                OutlinedTextField(
+                    value = days,
+                    onValueChange = { days = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Perpanjang (hari)") },
+                    supportingText = { Text("Isi 0 jika hanya mengubah status. Aktivasi baru minimal 1 hari.") },
+                    singleLine = true
+                )
+                localError?.let { Text(it, color = AdminWarn, fontSize = 11.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val dayCount = days.toIntOrNull()
+                    if (dayCount == null || dayCount !in 0..3650) {
+                        localError = "Masukkan jumlah hari 0 sampai 3650."
+                    } else if (status == "active" && account.subscriptionStatus == "none" && dayCount < 1) {
+                        localError = "Langganan baru yang aktif minimal 1 hari."
+                    } else {
+                        onConfirm(status, dayCount)
+                    }
+                }
+            ) { Text("Simpan", color = AdminAccent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
     )

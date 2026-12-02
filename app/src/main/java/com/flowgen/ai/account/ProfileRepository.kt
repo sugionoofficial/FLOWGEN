@@ -60,10 +60,14 @@ data class UserProfile(
     val email: String,
     val displayName: String,
     val role: String,
+    val userStatus: String,
     val subscription: SubscriptionInfo?
 ) {
     val isStaff: Boolean
         get() = role.lowercase() in setOf("owner", "admin")
+
+    val isBlocked: Boolean
+        get() = userStatus == "suspended" || userStatus == "banned"
 }
 
 object ProfileRepository {
@@ -84,6 +88,7 @@ object ProfileRepository {
         val displayName = sequenceOf("display_name", "full_name", "username")
             .mapNotNull { key -> row.optString(key).takeIf { it.isNotBlank() && it != "null" } }
             .firstOrNull() ?: email.substringBefore("@").ifBlank { "FLOWGEN User" }
+        val userStatus = row.optString("status").takeIf { it.isNotBlank() && it != "null" } ?: "active"
 
         val subscriptionRows = request(
             "subscriptions",
@@ -114,6 +119,7 @@ object ProfileRepository {
             email = email,
             displayName = displayName,
             role = role,
+            userStatus = userStatus,
             subscription = subscription
         )
     }
