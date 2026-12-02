@@ -10,7 +10,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.canvas.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Visibility
@@ -89,6 +88,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -1328,31 +1328,33 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
 /** Red neon progress ring — the hero visual of the dashboard (design-7 style). */
 @Composable
 private fun HomeProgressRing(progress: Float, modifier: Modifier = Modifier) {
-    val progressState = remember { androidx.compose.animation.core.animateFloatAsState(targetValue = progress, label = "ring") }
+    val progressState = animateFloatAsState(targetValue = progress, label = "ring")
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 7.dp.toPx()
-            val radius = (size.minDimension / 2f) - stroke
-            val sweep = progressState.value * 360f
-            drawArc(
-                color = Accent,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.drawscope.StrokeCap.Round),
-                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
-                size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
-            )
-            drawArc(
-                color = Color(0xFF35353D),
-                startAngle = sweep,
-                sweepAngle = 360f - sweep,
-                useCenter = false,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.drawscope.StrokeCap.Round),
-                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
-                size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
-            )
-        }
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                val stroke = 7.dp.toPx()
+                val radius = (size.minDimension / 2f) - stroke
+                val sweep = progressState.value * 360f
+                drawArc(
+                    color = Accent,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                    topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+                    size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
+                )
+                drawArc(
+                    color = Color(0xFF35353D),
+                    startAngle = sweep,
+                    sweepAngle = 360f - sweep,
+                    useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                    topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+                    size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
+                )
+            }
+        )
         Text(
             "${(progressState.value * 100).toInt()}%",
             color = Color.White,
