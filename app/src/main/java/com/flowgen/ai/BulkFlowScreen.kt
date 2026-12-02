@@ -491,7 +491,7 @@ fun BulkFlowScreen(
 
         if (items.isEmpty() && !busy) {
             Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Belum ada item. Tambahkan item di bawah untuk mulai bulk.", color = BulkMuted, fontSize = 10.sp)
                 }
             }
