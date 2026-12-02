@@ -99,6 +99,7 @@ import androidx.compose.ui.window.Dialog
 import com.flowgen.ai.auth.AuthRepository
 import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
+import com.flowgen.ai.account.SubscriptionPlan
 import com.flowgen.ai.account.DashboardVideo
 import com.flowgen.ai.account.ProfileRepository
 import com.flowgen.ai.account.UserProfile
@@ -896,12 +897,6 @@ private fun FlowGenApp(
 
     val subscription = profile?.subscription
     val hasActiveSubscription = subscription?.isActive == true
-    LaunchedEffect(hasActiveSubscription) {
-        if (!hasActiveSubscription) {
-            selectedTab = Tab.Profile
-            showAdminCenter = false
-        }
-    }
 
     val runtimeLabel = formatRemainingRuntime(
         expiresAt = subscription?.expiresAt,
@@ -909,17 +904,15 @@ private fun FlowGenApp(
         nowMillis = nowElapsed
     )
 
+    // Floating "subscribe first" gate — shown when a user without an active
+    // subscription tries to generate content or use Chat AI.
+    var showSubscriptionGate by remember { mutableStateOf(false) }
+
     fun openTab(tab: Tab) {
         showAdminCenter = false
-        // Main workspace tabs require an active subscription; account,
-        // subscription, help and profile sections are always reachable.
-        val alwaysAccessible = tab == Tab.Akun || tab == Tab.Langganan ||
-            tab == Tab.Bantuan || tab == Tab.Profile
-        selectedTab = if (alwaysAccessible || hasActiveSubscription) {
-            tab
-        } else {
-            Tab.Profile
-        }
+        // All tabs are reachable; the subscription gate is shown only when a
+        // user without an active subscription tries to Generate or Chat AI.
+        selectedTab = tab
         scope.launch { drawerState.close() }
     }
 
@@ -1063,9 +1056,19 @@ private fun FlowGenApp(
                         onStartGoogleFlowGeneration,
                         remoteConfig,
                         updateAvailable = updateAvailable,
-                        onUpdateClick = onUpdateClick
+                        onUpdateClick = onUpdateClick,
+                        hasActiveSubscription = hasActiveSubscription,
+                        onRequireSubscription = { showSubscriptionGate = true }
                     )
-                    Tab.ChatAI -> PlaceholderScreen(padding, "Chat AI", "Asisten chat AI untuk membantu membuat prompt dan perencanaan. Fitur ini sedang dalam tahap pengembangan.")
+                    Tab.ChatAI -> if (!hasActiveSubscription) {
+                        // Chat AI requires an active subscription — show the gate.
+                        SubscriptionGateDialog(
+                            onDismiss = { selectedTab = Tab.Dashboard },
+                            onOpenSubscription = { selectedTab = Tab.Langganan }
+                        )
+                    } else {
+                        PlaceholderScreen(padding, "Chat AI", "Asisten chat AI untuk membantu membuat prompt dan perencanaan. Fitur ini sedang dalam tahap pengembangan.")
+                    }
                     Tab.History -> if (remoteConfig.history) {
                         GenerationHistoryScreen(padding)
                     } else {
@@ -1084,6 +1087,16 @@ private fun FlowGenApp(
                 }
             }
         }
+    }
+
+    if (showSubscriptionGate) {
+        SubscriptionGateDialog(
+            onDismiss = { showSubscriptionGate = false },
+            onOpenSubscription = {
+                showSubscriptionGate = false
+                selectedTab = Tab.Langganan
+            }
+        )
     }
 }
 
@@ -1149,6 +1162,91 @@ private fun SubscriptionScreen(padding: PaddingValues, profile: UserProfile?, ru
             }
         }
         Text("Pengelolaan paket dilakukan melalui Admin Center atau administrator akun.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+/**
+ * Floating "subscribe first" gate — shown when a user without an active
+ * subscription tries to Generate or use Chat AI. Lists the available
+ * subscription plans. Compact: small font and small blocks.
+ */
+@Composable
+private fun SubscriptionGateDialog(
+    onDismiss: () -> Unit,
+    onOpenSubscription: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = Panel,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 16.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth().padding(24.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(28.dp).background(Accent.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.size(8.dp))
+                    Text("BERLANGGANAN DULU", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Text(
+                    "Fitur ini membutuhkan langganan aktif. Pilih paket di bawah untuk melanjutkan.",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+
+                if (plans.isEmpty()) {
+                    Text("Belum ada paket langganan yang tersedia.", color = Muted, fontSize = 11.sp)
+                } else {
+                    plans.forEach { plan ->
+                        Surface(
+                            color = Color(0xFF1E1E24),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenSubscription() }
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(plan.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "${plan.currency} ${plan.priceAmount} / ${plan.billingPeriod}",
+                                        color = Accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (plan.description.isNotBlank()) {
+                                    Text(plan.description, color = Muted, fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextButton(onClick = onOpenSubscription, modifier = Modifier.fillMaxWidth()) {
+                    Text("Lihat paket langganan", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -1487,14 +1585,18 @@ private fun CreateScreen(
     onStartGoogleFlowGeneration: (String, String) -> Unit,
     config: RemoteFeatureConfig,
     updateAvailable: Boolean = false,
-    onUpdateClick: () -> Unit = {}
+    onUpdateClick: () -> Unit = {},
+    hasActiveSubscription: Boolean = true,
+    onRequireSubscription: () -> Unit = {}
 ) {
     GoogleFlowGenerateScreen(
         padding = padding,
         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
         enabled = config.googleFlow,
         updateAvailable = updateAvailable,
-        onUpdateClick = onUpdateClick
+        onUpdateClick = onUpdateClick,
+        hasActiveSubscription = hasActiveSubscription,
+        onRequireSubscription = onRequireSubscription
     )
 }
 
