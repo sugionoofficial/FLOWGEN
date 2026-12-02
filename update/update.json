@@ -1,11 +1,11 @@
 {
-  "versionCode": 30,
-  "versionName": "0.4.17",
+  "versionCode": 31,
+  "versionName": "0.4.18",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.17 — Pembaruan Dasbor utama: (1) Dasbor utama (Home) sekarang hanya menampilkan akun milik user yang login — user lain tidak dapat melihat email dan statistik akun orang lain. (2) Hero card menampilkan ringkasan karya dari akun user tersebut. (3) PROGRESS AKUN tetap menampilkan 3 blok statistik: total generate gambar, video, dan music. (4) Contoh video (CONTOH VIDEO) tetap tersedia untuk semua user.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.17/flowgen-0.4.17.apk",
-  "sha256": "1d9913d48b87981cfac11e235faa5c5c6f657249f260e2de10ad222800aebe0d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.17",
-  "updatedAt": "2026-12-02T05:35:00Z"
+  "releaseNotes": "v0.4.18 — Pembaruan Dasbor utama: (1) Bagian CONTOH VIDEO sekarang menampilkan kartu yang diperkecil dengan 2 kartu sejajar per baris. (2) Saat kartu contoh video diklik, muncul pratinjau mengambang dengan video yang autoplay, dilengkapi judul dan kategori. (3) Dasbor utama tetap hanya menampilkan akun milik user yang login.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.18/flowgen-0.4.18.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.18",
+  "updatedAt": "2026-12-02T05:55:00Z"
 }
