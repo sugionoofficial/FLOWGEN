@@ -1143,6 +1143,15 @@ private fun FlowGenDrawerItem(
 @Composable
 private fun SubscriptionScreen(padding: PaddingValues, profile: UserProfile?, runtimeLabel: String) {
     val subscription = profile?.subscription
+    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
+    }
+
+    val sortedPlans = remember(plans) { plans.sortedBy { it.priceAmount.toDoubleOrNull() ?: 0.0 } }
+    val premiumId = sortedPlans.lastOrNull()?.id
+
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1162,7 +1171,58 @@ private fun SubscriptionScreen(padding: PaddingValues, profile: UserProfile?, ru
                 }
             }
         }
+        Text("PAKE LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        if (sortedPlans.isEmpty()) {
+            Text("Belum ada paket langganan yang tersedia.", color = Muted, fontSize = 12.sp)
+        } else {
+            sortedPlans.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { plan ->
+                        SubscriptionPlanCard(
+                            plan = plan,
+                            isPremium = plan.id == premiumId,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
         Text("Pengelolaan paket dilakukan melalui Admin Center atau administrator akun.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+/** Premium subscription plan card — 2 cards sit side by side per row. */
+@Composable
+private fun SubscriptionPlanCard(plan: SubscriptionPlan, isPremium: Boolean, modifier: Modifier = Modifier) {
+    val borderColor = if (isPremium) Accent else Color(0xFF2A2A33)
+    val containerColor = if (isPremium) Color(0xFF1C1216) else Panel
+    Card(
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(if (isPremium) 1.5.dp else 1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(plan.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (isPremium) {
+                    Text(
+                        "PREMIUM",
+                        color = Accent,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        modifier = Modifier
+                            .background(Accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Text(planPriceLabel(plan), color = if (isPremium) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            plan.description.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+            }
+        }
     }
 }
 
