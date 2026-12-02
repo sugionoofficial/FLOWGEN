@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -149,7 +150,7 @@ object BulkFlowController {
     val status: androidx.compose.runtime.MutableState<BulkFlowStatus> =
         mutableStateOf(BulkFlowStatus.IDLE)
     val currentIndex: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
-    val results: androidx.compose.runtime.MutableStateList<BulkFlowItemResult> =
+    val results: androidx.compose.runtime.SnapshotStateList<BulkFlowItemResult> =
         mutableStateListOf()
     val pendingLaunch: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false)
 
