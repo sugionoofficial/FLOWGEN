@@ -576,7 +576,7 @@ private fun BulkFlowItemCard(
                     }
                 }
                 Spacer(Modifier.size(7.dp))
-                Text("ITEM $index", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("ITEM ${index + 1}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = onRemove, contentPadding = PaddingValues(2.dp),

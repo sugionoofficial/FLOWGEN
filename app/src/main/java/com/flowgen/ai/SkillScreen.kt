@@ -1,5 +1,6 @@
 package com.flowgen.ai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,11 +26,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,7 +55,36 @@ fun SkillScreen(
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {}
 ) {
-    var openBulk by remember { mutableStateOf(false) }
+    var openBulk by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    // Bulk Flow Studio dirender sebagai halaman penuh tersendiri — BUKAN di dalam
+    // Column yang bisa di-scroll. Studio punya verticalScroll sendiri; menaruhnya
+    // di dalam parent verticalScroll menyebabkan IllegalStateException
+    // ("measured with an infinity maximum height constraints") → aplikasi keluar.
+    if (openBulk) {
+        val closeBulk: () -> Unit = {
+            if (BulkFlowController.isRunning) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Bulk sedang berjalan. Batalkan bulk terlebih dahulu untuk kembali.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                openBulk = false
+            }
+        }
+        BackHandler(onBack = closeBulk)
+        BulkFlowScreen(
+            padding = padding,
+            planCode = planCode,
+            planName = planName,
+            hasActiveSubscription = hasActiveSubscription,
+            onRequireSubscription = onRequireSubscription,
+            onBack = closeBulk
+        )
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().background(SkillBg).padding(padding)
@@ -87,21 +118,10 @@ fun SkillScreen(
             )
         }
 
-        if (openBulk) {
-            BulkFlowScreen(
-                padding = PaddingValues(0.dp),
-                planCode = planCode,
-                planName = planName,
-                hasActiveSubscription = hasActiveSubscription,
-                onRequireSubscription = onRequireSubscription,
-                onBack = { openBulk = false }
-            )
-        } else {
-            Text(
-                "Skill lain akan tersedia dan tampil sejajar di sini.",
-                color = SkillMuted, fontSize = 10.sp
-            )
-        }
+        Text(
+            "Skill lain akan tersedia dan tampil sejajar di sini.",
+            color = SkillMuted, fontSize = 10.sp
+        )
     }
 }
 
@@ -134,7 +154,7 @@ private fun SkillTile(
                 Text(subtitle, color = SkillMuted, fontSize = 10.sp)
             }
             Spacer(Modifier.weight(1f))
-            Text("BUKAL ›", color = SkillAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text("BUKA ›", color = SkillAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
