@@ -386,9 +386,10 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                                 onEdit = { editingVideo = item },
                                 onDelete = {
                                     scope.launch {
-                                        runCatching { DashboardRepository.deleteVideo(item.id) }.onSuccess {
+                                        try {
+                                            DashboardRepository.deleteVideo(item.id)
                                             videos = videos.filterNot { it.id == item.id }
-                                        }
+                                        } catch (_: Exception) { }
                                     }
                                 }
                             )
@@ -419,7 +420,7 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        runCatching {
+                        try {
                             DashboardRepository.updateAccountStats(
                                 userId = account.userId,
                                 displayName = account.displayName,
@@ -428,7 +429,9 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                                 videoCount = vid.toIntOrNull() ?: 0,
                                 musicCount = mus.toIntOrNull() ?: 0
                             )
-                        }.onSuccess { stats = stats.map { if (it.userId == account.userId) account.copy(imageCount = img.toIntOrNull() ?: 0, videoCount = vid.toIntOrNull() ?: 0, musicCount = mus.toIntOrNull() ?: 0) else it }; onSubscriptionChanged() }
+                            stats = stats.map { if (it.userId == account.userId) account.copy(imageCount = img.toIntOrNull() ?: 0, videoCount = vid.toIntOrNull() ?: 0, musicCount = mus.toIntOrNull() ?: 0) else it }
+                            onSubscriptionChanged()
+                        } catch (_: Exception) { }
                     }
                     editingAccount = null
                 }) { Text("Simpan", color = AdminAccent) }
@@ -444,9 +447,10 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
             categories = VideoCategories,
             onConfirm = { item ->
                 scope.launch {
-                    runCatching {
+                    try {
                         DashboardRepository.insertVideo(DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url))
-                    }.onSuccess { videos = videos + item }
+                        videos = videos + item
+                    } catch (_: Exception) { }
                 }
                 addingVideo = false
             },
@@ -461,9 +465,10 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
             categories = VideoCategories,
             onConfirm = { updated ->
                 scope.launch {
-                    runCatching {
+                    try {
                         DashboardRepository.updateVideo(DashboardVideo(id = item.id, title = updated.title, category = updated.category, url = updated.url))
-                    }.onSuccess { videos = videos.map { if (it.id == item.id) it.copy(title = updated.title, category = updated.category, url = updated.url) else it } }
+                        videos = videos.map { if (it.id == item.id) it.copy(title = updated.title, category = updated.category, url = updated.url) else it }
+                    } catch (_: Exception) { }
                 }
                 editingVideo = null
             },
