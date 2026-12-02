@@ -3,6 +3,8 @@ package com.flowgen.ai
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.VideoView
+import androidx.compose.ui.viewinterop.AndroidView
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.Locale
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.flowgen.ai.auth.AuthRepository
 import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
@@ -1174,6 +1177,7 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
     var videos by remember { mutableStateOf<List<DashboardVideo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var previewVideo by remember { mutableStateOf<DashboardVideo?>(null) }
 
     LaunchedEffect(Unit) {
         loading = true
@@ -1313,9 +1317,25 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
                             Text("${items.size}", color = Muted, fontSize = 11.sp)
                         }
                     }
-                    items.forEach { video ->
+                    // 2 kartu sejajar per baris
+                    for (chunk in items.chunked(2)) {
                         item {
-                            HomeVideoCard(video = video)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                chunk.forEach { video ->
+                                    HomeVideoCard(
+                                        video = video,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { previewVideo = video }
+                                    )
+                                }
+                                // Jika ganjil, tambahkan card kosong agar rata
+                                if (chunk.size == 1) {
+                                    Box(Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
@@ -1325,6 +1345,39 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
         if (config.announcement.isNotBlank()) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Text(config.announcement, color = Color.White, modifier = Modifier.padding(16.dp), fontSize = 13.sp)
+            }
+        }
+    }
+
+    // Floating preview dengan autoplay saat kartu contoh video diklik
+    previewVideo?.let { video ->
+        Dialog(onDismissRequest = { previewVideo = null }) {
+            Column(
+                Modifier.fillMaxWidth().background(Panel).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(video.title.ifBlank { "Tanpa judul" }, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { previewVideo = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted)
+                    }
+                }
+                AndroidView(
+                    factory = { context ->
+                        VideoView(context).apply {
+                            setVideoURI(Uri.parse(video.url))
+                            setOnPreparedListener { it.start() } // autoplay
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black, RoundedCornerShape(12.dp))
+                )
+                Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                    Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                }
             }
         }
     }
@@ -1386,31 +1439,42 @@ private fun HomeStatBlock(label: String, value: Int, icon: ImageVector, modifier
 }
 
 @Composable
-private fun HomeVideoCard(video: DashboardVideo) {
+private fun HomeVideoCard(video: DashboardVideo, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         color = Panel,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 6.dp,
+        modifier = modifier.clickable(onClick = onClick)
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(10.dp)),
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    Modifier.size(44.dp)
+                    Modifier.size(34.dp)
                         .background(Accent, CircleShape)
                         .border(2.dp, Accent.copy(alpha = 0.6f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(video.title.ifBlank { "Tanpa judul" }, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                Text(
+                    video.title.ifBlank { "Tanpa judul" },
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
                 Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
-                    Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    Text(
+                        video.category.uppercase(),
+                        color = Accent,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
