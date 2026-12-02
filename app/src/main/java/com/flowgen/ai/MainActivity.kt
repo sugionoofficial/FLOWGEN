@@ -1397,7 +1397,7 @@ private fun HomeVideoCard(video: DashboardVideo) {
                 Box(
                     Modifier.size(44.dp)
                         .background(Accent, CircleShape)
-                        .shadow(12.dp, Accent, 0f, 0f, 12.dp),
+                        .shadow(12.dp, Accent, shape = CircleShape, spotRadius = 6.dp, shadowRadius = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(22.dp))
