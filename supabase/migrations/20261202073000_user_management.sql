@@ -38,7 +38,7 @@ begin
   return query
   select
     u.id,
-    coalesce(u.email, ''),
+    coalesce(u.email::text, ''),
     coalesce(p.display_name, ''),
     coalesce(r.role, 'user'),
     coalesce(p.status, 'active'),
