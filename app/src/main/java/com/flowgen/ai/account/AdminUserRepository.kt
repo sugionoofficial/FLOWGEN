@@ -1,5 +1,6 @@
 package com.flowgen.ai.account
 
+import android.util.Log
 import com.flowgen.ai.BuildConfig
 import com.flowgen.ai.auth.AuthRepository
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +21,23 @@ data class AdminUserAccount(
     val expiresAt: String?
 )
 
+/** Hasil pemanggilan RPC: status HTTP, body mentah, dan hasil parse. */
+private data class RpcResult(val status: Int, val body: String, val parsed: Any?)
+
 object AdminUserRepository {
+    private const val TAG = "AdminUserRepository"
+
     suspend fun loadUsers(): List<AdminUserAccount> = withContext(Dispatchers.IO) {
-        val rows = request("admin_list_users", JSONObject(), "POST") as? JSONArray
-            ?: JSONArray()
+        val result = request("admin_list_users", JSONObject(), "POST")
+        // Jangan pernah kembalikan list kosong diam-diam. Jika respons Supabase
+        // bukan array JSON (misal error 2xx, body HTML, atau objek), lempar
+        // error yang menyertakan status + body mentah sehingga halaman User
+        // menampilkan apa yang sebenarnya dikembalikan Supabase.
+        val rows = result.parsed as? JSONArray
+            ?: throw IllegalStateException(
+                "Respons admin_list_users tidak valid (HTTP ${result.status}). " +
+                    "Body: ${result.body.take(500)}"
+            )
         buildList {
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
@@ -62,7 +76,7 @@ object AdminUserRepository {
         }
     }
 
-    private fun request(function: String, body: JSONObject, method: String): Any? {
+    private fun request(function: String, body: JSONObject, method: String): RpcResult {
         val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
         val token = AuthRepository.currentAccessToken()
@@ -82,19 +96,17 @@ object AdminUserRepository {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            Log.d(TAG, "RPC $function -> HTTP $code: ${response.take(800)}")
             if (code !in 200..299) {
                 val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
                     ?: "Permintaan pengelolaan user gagal ($code).")
             }
-            if (response.isBlank()) return null
-            // Robust parse: try array first, then object, then scalar. The old
-            // prefix check silently returned null (=> empty list) whenever the
-            // response did not start exactly with '[' or '{', which could make
-            // the User list appear empty even when Supabase returned data.
-            return runCatching { JSONArray(response) }.getOrNull()
+            val parsed = if (response.isBlank()) null
+            else runCatching { JSONArray(response) }.getOrNull()
                 ?: runCatching { JSONObject(response) }.getOrNull()
                 ?: response.trim().trim('"')
+            return RpcResult(code, response, parsed)
         } finally {
             connection.disconnect()
         }
