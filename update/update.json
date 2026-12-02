@@ -1,11 +1,11 @@
 {
-  "versionCode": 36,
-  "versionName": "0.4.23",
+  "versionCode": 37,
+  "versionName": "0.4.24",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.23 — Perbaikan halaman User (Admin Center): (1) Rebuild release setelah RPC admin_list_users benar-benar deployed ke Supabase, sehingga daftar user terisi real-time dari Supabase (auth.users + profiles + user_roles + subscriptions). (2) Perbaikan parsing respons RPC yang lebih robust agar halaman User tidak bisa kosong diam-diam saat respons Supabase bukan array bersih. (3) Pola parsing yang sama diperbaiki di halaman pengelolaan langganan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.23/flowgen-0.4.23.apk",
+  "releaseNotes": "v0.4.24 — Perbaikan halaman User (Admin Center) yang tetap kosong: (1) RPC admin_list_users sekarang tidak pernah kembalikan daftar kosong diam-diam — jika respons Supabase bukan array JSON (error/HTML/objek), halaman menampilkan status HTTP + body mentah sehingga masalah terlihat jelas. (2) Tambah logging Logcat untuk respons RPC admin_list_users. (3) Pola yang sama diterapkan di halaman pengelolaan langganan. (4) Rebuild release setelah RPC admin_list_users dipastikan deployed.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.24/flowgen-0.4.24.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.23",
-  "updatedAt": "2026-12-02T09:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.24",
+  "updatedAt": "2026-12-02T10:00:00Z"
 }

@@ -1,5 +1,6 @@
 package com.flowgen.ai.account
 
+import android.util.Log
 import com.flowgen.ai.BuildConfig
 import com.flowgen.ai.auth.AuthRepository
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,19 @@ data class SubscriptionAccount(
     val planName: String
 )
 
+/** Hasil pemanggilan RPC: status HTTP, body mentah, dan hasil parse. */
+private data class RpcResult(val status: Int, val body: String, val parsed: Any?)
+
 object SubscriptionAdminRepository {
+    private const val TAG = "SubscriptionAdminRepository"
+
     suspend fun loadAccounts(): List<SubscriptionAccount> = withContext(Dispatchers.IO) {
-        val rows = request("admin_list_subscription_accounts", JSONObject(), "POST") as? JSONArray
-            ?: JSONArray()
+        val result = request("admin_list_subscription_accounts", JSONObject(), "POST")
+        val rows = result.parsed as? JSONArray
+            ?: throw IllegalStateException(
+                "Respons admin_list_subscription_accounts tidak valid (HTTP ${result.status}). " +
+                    "Body: ${result.body.take(500)}"
+            )
         buildList {
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
@@ -51,7 +61,7 @@ object SubscriptionAdminRepository {
         }
     }
 
-    private fun request(function: String, body: JSONObject, method: String): Any? {
+    private fun request(function: String, body: JSONObject, method: String): RpcResult {
         val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
         val token = AuthRepository.currentAccessToken()
@@ -71,18 +81,17 @@ object SubscriptionAdminRepository {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            Log.d(TAG, "RPC $function -> HTTP $code: ${response.take(800)}")
             if (code !in 200..299) {
                 val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
                     ?: "Permintaan pengelolaan langganan gagal ($code).")
             }
-            if (response.isBlank()) return null
-            // Robust parse: try array first, then object, then scalar (see
-            // AdminUserRepository) so a non-array 2xx response never silently
-            // collapses to an empty list.
-            return runCatching { JSONArray(response) }.getOrNull()
+            val parsed = if (response.isBlank()) null
+            else runCatching { JSONArray(response) }.getOrNull()
                 ?: runCatching { JSONObject(response) }.getOrNull()
                 ?: response.trim().trim('"')
+            return RpcResult(code, response, parsed)
         } finally {
             connection.disconnect()
         }
