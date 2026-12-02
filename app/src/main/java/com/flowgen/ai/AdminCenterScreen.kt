@@ -61,6 +61,14 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+import com.flowgen.ai.BuildConfig
+import com.flowgen.ai.account.DashboardAccountStats
+import com.flowgen.ai.account.DashboardRepository
+import com.flowgen.ai.account.DashboardVideo
+import com.flowgen.ai.auth.AuthRepository
 
 private val AdminBg = Color(0xFF09090B)
 private val AdminPanel = Color(0xFF17171C)
@@ -293,79 +301,117 @@ private val VideoCategories = listOf("vlog", "ugc", "motion", "drama", "produk")
 
 @Composable
 private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var stats by remember { mutableStateOf(AdminCenterRepository.loadStats(context)) }
-    var videos by remember { mutableStateOf(AdminCenterRepository.loadVideos(context)) }
-    var editing by remember { mutableStateOf<AdminVideoItem?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var statsOpen by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf<List<DashboardAccountStats>>(emptyList()) }
+    var videos by remember { mutableStateOf<List<DashboardVideo>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var editingVideo by remember { mutableStateOf<DashboardVideo?>(null) }
+    var addingVideo by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<DashboardAccountStats?>(null) }
 
-    fun persistVideos(list: List<AdminVideoItem>) {
-        videos = list
-        AdminCenterRepository.saveVideos(context, list)
+    fun reload() {
+        scope.launch {
+            loading = true
+            error = null
+            try {
+                stats = DashboardRepository.loadAccountStats()
+                videos = DashboardRepository.loadVideos()
+            } catch (e: Exception) {
+                error = e.message ?: "Gagal memuat dashboard."
+            }
+            loading = false
+        }
     }
 
-    fun persistStats(s: AdminStats) {
-        stats = s
-        AdminCenterRepository.saveStats(context, s)
-        onSubscriptionChanged()
-    }
+    LaunchedEffect(Unit) { reload() }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 3 stats blocks in a row
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatBlock("Gambar", stats.imageCount, Icons.Default.Collections, modifier = Modifier.weight(1f))
-            StatBlock("Video", stats.videoCount, Icons.Default.VideoLibrary, modifier = Modifier.weight(1f))
-            StatBlock("Music", stats.musicCount, Icons.Default.PlayArrow, modifier = Modifier.weight(1f))
-        }
-        Button(
-            onClick = { statsOpen = true },
-            colors = ButtonDefaults.buttonColors(containerColor = AdminPanelAlt),
-            modifier = Modifier.align(Alignment.Start)
-        ) {
-            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Edit statistik", color = Color.White, fontSize = 12.sp)
-        }
-
-        // Example videos per category
-        Text("Contoh Video (dapat diedit admin/owner)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        VideoCategories.forEach { category ->
-            val items = videos.filter { it.category == category }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(category.uppercase(), color = AdminAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${items.size}", color = AdminMuted, fontSize = 11.sp)
-                    IconButton(onClick = { adding = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Tambah", tint = AdminAccent)
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = AdminAccent)
+            }
+        } else if (error != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Dashboard belum dapat dimuat", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp)
+                    Text(error.orEmpty(), color = AdminMuted, fontSize = 12.sp)
+                    TextButton(onClick = { reload() }) { Text("Coba lagi", color = AdminAccent) }
+                }
+            }
+        } else {
+            // Per-account: each account shows 3 stat blocks in a row
+            if (stats.isEmpty()) {
+                Text("Belum ada data akun dashboard.", color = AdminMuted, fontSize = 12.sp)
+            }
+            stats.forEach { account ->
+                Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(account.displayName.ifBlank { "Akun" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(account.email, color = AdminMuted, fontSize = 12.sp)
+                            }
+                            IconButton(onClick = { editingAccount = account }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit statistik", tint = AdminAccent)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatBlock("Gambar", account.imageCount, Icons.Default.Collections, modifier = Modifier.weight(1f))
+                            StatBlock("Video", account.videoCount, Icons.Default.VideoLibrary, modifier = Modifier.weight(1f))
+                            StatBlock("Music", account.musicCount, Icons.Default.PlayArrow, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
-                if (items.isEmpty()) {
-                    Text("Belum ada contoh video untuk kategori ini.", color = AdminMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp))
-                } else {
-                    items.forEach { item ->
-                        VideoRow(
-                            item = item,
-                            onEdit = { editing = item },
-                            onDelete = { persistVideos(videos.filterNot { it.key == item.key }) }
-                        )
+            }
+
+            // Example videos per category
+            Text("Contoh Video (dapat diedit admin/owner)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            VideoCategories.forEach { category ->
+                val items = videos.filter { it.category == category }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(category.uppercase(), color = AdminAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("${items.size}", color = AdminMuted, fontSize = 11.sp)
+                        IconButton(onClick = { addingVideo = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "Tambah", tint = AdminAccent)
+                        }
+                    }
+                    if (items.isEmpty()) {
+                        Text("Belum ada contoh video untuk kategori ini.", color = AdminMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    } else {
+                        items.forEach { item ->
+                            VideoRow(
+                                item = AdminVideoItem(item.id, item.title, item.category, item.url),
+                                onEdit = { editingVideo = item },
+                                onDelete = {
+                                    scope.launch {
+                                        try {
+                                            DashboardRepository.deleteVideo(item.id)
+                                            videos = videos.filterNot { it.id == item.id }
+                                        } catch (_: Exception) { }
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    if (statsOpen) {
-        var img by remember { mutableStateOf(stats.imageCount.toString()) }
-        var vid by remember { mutableStateOf(stats.videoCount.toString()) }
-        var mus by remember { mutableStateOf(stats.musicCount.toString()) }
+    if (editingAccount != null) {
+        val account = editingAccount!!
+        var img by remember(account.userId) { mutableStateOf(account.imageCount.toString()) }
+        var vid by remember(account.userId) { mutableStateOf(account.videoCount.toString()) }
+        var mus by remember(account.userId) { mutableStateOf(account.musicCount.toString()) }
         AlertDialog(
-            onDismissRequest = { statsOpen = false },
+            onDismissRequest = { editingAccount = null },
             containerColor = AdminPanel,
-            title = { Text("Edit statistik dashboard", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Edit statistik akun", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(account.email, color = AdminMuted, fontSize = 12.sp)
                     OutlinedTextField(value = img, onValueChange = { img = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate gambar") }, singleLine = true)
                     OutlinedTextField(value = vid, onValueChange = { vid = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate video") }, singleLine = true)
                     OutlinedTextField(value = mus, onValueChange = { mus = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate music") }, singleLine = true)
@@ -373,31 +419,60 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    persistStats(AdminStats(img.toIntOrNull() ?: 0, vid.toIntOrNull() ?: 0, mus.toIntOrNull() ?: 0))
-                    statsOpen = false
+                    scope.launch {
+                        try {
+                            DashboardRepository.updateAccountStats(
+                                userId = account.userId,
+                                displayName = account.displayName,
+                                email = account.email,
+                                imageCount = img.toIntOrNull() ?: 0,
+                                videoCount = vid.toIntOrNull() ?: 0,
+                                musicCount = mus.toIntOrNull() ?: 0
+                            )
+                            stats = stats.map { if (it.userId == account.userId) account.copy(imageCount = img.toIntOrNull() ?: 0, videoCount = vid.toIntOrNull() ?: 0, musicCount = mus.toIntOrNull() ?: 0) else it }
+                            onSubscriptionChanged()
+                        } catch (_: Exception) { }
+                    }
+                    editingAccount = null
                 }) { Text("Simpan", color = AdminAccent) }
             },
-            dismissButton = { TextButton(onClick = { statsOpen = false }) { Text("Batal", color = AdminMuted) } }
+            dismissButton = { TextButton(onClick = { editingAccount = null }) { Text("Batal", color = AdminMuted) } }
         )
     }
 
-    if (adding) {
+    if (addingVideo) {
         VideoEditDialog(
             title = "Tambah contoh video",
             initial = AdminVideoItem(key = "v${System.currentTimeMillis()}", title = "", category = VideoCategories.first(), url = ""),
             categories = VideoCategories,
-            onConfirm = { item -> persistVideos(videos + item); adding = false },
-            onDismiss = { adding = false }
+            onConfirm = { item ->
+                scope.launch {
+                    try {
+                        DashboardRepository.insertVideo(DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url))
+                        videos = videos + DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url)
+                    } catch (_: Exception) { }
+                }
+                addingVideo = false
+            },
+            onDismiss = { addingVideo = false }
         )
     }
 
-    editing?.let { item ->
+    editingVideo?.let { item ->
         VideoEditDialog(
             title = "Edit contoh video",
-            initial = item,
+            initial = AdminVideoItem(item.id, item.title, item.category, item.url),
             categories = VideoCategories,
-            onConfirm = { updated -> persistVideos(videos.map { if (it.key == item.key) updated else it }); editing = null },
-            onDismiss = { editing = null }
+            onConfirm = { updated ->
+                scope.launch {
+                    try {
+                        DashboardRepository.updateVideo(DashboardVideo(id = item.id, title = updated.title, category = updated.category, url = updated.url))
+                        videos = videos.map { if (it.id == item.id) it.copy(title = updated.title, category = updated.category, url = updated.url) else it }
+                    } catch (_: Exception) { }
+                }
+                editingVideo = null
+            },
+            onDismiss = { editingVideo = null }
         )
     }
 }

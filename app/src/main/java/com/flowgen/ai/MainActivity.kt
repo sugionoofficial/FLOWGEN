@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,6 +90,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowgen.ai.auth.AuthRepository
+import com.flowgen.ai.account.DashboardAccountStats
+import com.flowgen.ai.account.DashboardRepository
+import com.flowgen.ai.account.DashboardVideo
 import com.flowgen.ai.account.ProfileRepository
 import com.flowgen.ai.account.UserProfile
 import com.flowgen.ai.config.RemoteConfigRepository
@@ -1156,6 +1161,26 @@ private fun ToolsScreen(padding: PaddingValues) {
 
 @Composable
 private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
+    val scope = rememberCoroutineScope()
+    var accounts by remember { mutableStateOf<List<DashboardAccountStats>>(emptyList()) }
+    var videos by remember { mutableStateOf<List<DashboardVideo>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        loading = true
+        error = null
+        try {
+            val acc = DashboardRepository.loadAccountStats()
+            val vids = DashboardRepository.loadVideos()
+            accounts = acc
+            videos = vids
+        } catch (e: Exception) {
+            error = e.message ?: "Gagal memuat dasbor."
+        }
+        loading = false
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Bg).padding(padding),
         contentPadding = PaddingValues(20.dp),
@@ -1197,15 +1222,122 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
                 }
             }
         }
-        item { Text("CREATE WITH AI", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp) }
-        if (config.imageGenerator) item { FeatureCard("Image Generator", "Create images with connected AI providers.", Icons.Default.Collections, "Enabled") }
-        if (config.videoGenerator) item { FeatureCard("Video Generator", "Generate video through configured providers.", Icons.Default.VideoLibrary, "Enabled") }
+
+        // Per-account stat blocks
+        item { Text("PROGRESS AKUN", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp) }
+        if (loading) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Accent)
+                }
+            }
+        } else if (error != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Dasbor belum dapat dimuat", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(error.orEmpty(), color = Muted, fontSize = 12.sp)
+                        TextButton(onClick = { scope.launch {
+                            loading = true
+                            try {
+                                accounts = DashboardRepository.loadAccountStats()
+                                videos = DashboardRepository.loadVideos()
+                            } catch (_: Exception) {
+                                error = "Gagal memuat dasbor."
+                            }
+                            loading = false
+                        } }) { Text("Coba lagi", color = Accent) }
+                    }
+                }
+            }
+        } else if (accounts.isEmpty()) {
+            item { Text("Belum ada data akun di dasbor.", color = Muted, fontSize = 12.sp) }
+        } else {
+            items(accounts, key = { it.userId }) { account ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(account.displayName.ifBlank { "Akun" }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(account.email, color = Muted, fontSize = 12.sp)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HomeStatBlock("Gambar", account.imageCount, Icons.Default.Collections, Modifier.weight(1f))
+                            HomeStatBlock("Video", account.videoCount, Icons.Default.VideoLibrary, Modifier.weight(1f))
+                            HomeStatBlock("Music", account.musicCount, Icons.Default.PlayArrow, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Example videos (managed from Admin Center Dashboard, sourced from Supabase)
+        if (!loading && videos.isNotEmpty()) {
+            item { Text("CONTOH VIDEO", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp) }
+            val categories = listOf("vlog", "ugc", "motion", "drama", "produk")
+            categories.forEach { category ->
+                val items = videos.filter { it.category == category }
+                if (items.isNotEmpty()) {
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(category.uppercase(), color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text("${items.size}", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    items.forEach { video ->
+                        item {
+                            HomeVideoCard(video = video)
+                        }
+                    }
+                }
+            }
+        }
+
         if (config.announcement.isNotBlank()) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Text(config.announcement, color = Color.White, modifier = Modifier.padding(16.dp), fontSize = 13.sp)
             }
         }
-        item { Text("Workspace foundation is ready. Authentication and generation services are the next implementation stage.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+    }
+}
+
+@Composable
+private fun HomeStatBlock(label: String, value: Int, icon: ImageVector, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(Color(0xFF202027), RoundedCornerShape(14.dp))
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(icon, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+            Text(value.toString(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            Text(label, color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun HomeVideoCard(video: DashboardVideo) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier.size(44.dp).background(Accent.copy(alpha = 0.9f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Putar video", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(video.title.ifBlank { "Tanpa judul" }, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                    Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+            }
+        }
     }
 }
 
