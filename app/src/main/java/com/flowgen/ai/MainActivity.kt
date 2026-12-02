@@ -1229,7 +1229,7 @@ private fun SubscriptionGateDialog(
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(plan.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                     Text(
-                                        "${plan.currency} ${plan.priceAmount} / ${plan.billingPeriod}",
+                                        planPriceLabel(plan),
                                         color = Accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
