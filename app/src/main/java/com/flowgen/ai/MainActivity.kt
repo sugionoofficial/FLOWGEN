@@ -1723,11 +1723,11 @@ private fun ProfileScreen(
         // Plan summary card — three small columns: Periode / Tipe / Status
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
             Row(Modifier.fillMaxWidth().padding(18.dp)) {
-                ProfileSummaryColumn("Periode", subscription?.billingPeriod?.takeIf { it.isNotBlank() } ?: "—")
+                ProfileSummaryColumn("Periode", subscription?.billingPeriod?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
-                ProfileSummaryColumn("Tipe", subscription?.planName?.takeIf { it.isNotBlank() } ?: "—")
+                ProfileSummaryColumn("Tipe", subscription?.planName?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
-                ProfileSummaryColumn("Status", if (isActive) "AKTIF" else "TIDAK AKTIF")
+                ProfileSummaryColumn("Status", if (isActive) "AKTIF" else "TIDAK AKTIF", Modifier.weight(1f))
             }
         }
 
@@ -1762,9 +1762,9 @@ private fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileSummaryColumn(label: String, value: String) {
+private fun ProfileSummaryColumn(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier.weight(1f),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
