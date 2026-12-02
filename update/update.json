@@ -1,11 +1,11 @@
 {
-  "versionCode": 32,
-  "versionName": "0.4.19",
+  "versionCode": 33,
+  "versionName": "0.4.20",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.19 — Pembaruan akses dan langganan: (1) Semua halaman (Dashboard, Generate, Chat AI, History, Tools, Skill) dapat dibuka oleh user baru tanpa langganan. (2) Saat user belum berlangganan mencoba Generate atau Chat AI, muncul kartu mengambang dengan informasi untuk berlangganan terlebih dahulu. (3) Kartu gate menampilkan tipe langganan yang tersedia (Starter, Pro, Elite) dengan font dan blok kecil. (4) Paket langganan (Starter/Pro/Elite) ditambahkan di Supabase.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.19/flowgen-0.4.19.apk",
+  "releaseNotes": "v0.4.20 — Pembaruan halaman Profil: (1) Header profil baru dengan avatar initials, nama, email, dan role chip (USER/OWNER/ADMIN). (2) Kartu status langganan dengan badge AKTIF/TIDAK AKTIF, plan name, progress bar periode berjalan, dan detail Mulai/Berakhir/Periode. (3) Tombol 'Lihat paket langganan' untuk akun belum berlangganan. (4) Admin Center card dan aksi Keluar akun yang lebih rapi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.20/flowgen-0.4.20.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.19",
-  "updatedAt": "2026-12-02T06:10:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.20",
+  "updatedAt": "2026-12-02T07:00:00Z"
 }

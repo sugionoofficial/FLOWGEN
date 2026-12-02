@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1082,7 +1083,8 @@ private fun FlowGenApp(
                     Tab.Profile -> ProfileScreen(
                         padding, profile, accountError, remoteConfig, runtimeLabel,
                         onOpenAdminCenter = { showAdminCenter = true },
-                        onSignOut = ::logout
+                        onSignOut = ::logout,
+                        onOpenSubscription = { selectedTab = Tab.Langganan }
                     )
                 }
             }
@@ -1622,50 +1624,148 @@ private fun FeatureCard(title: String, description: String, icon: ImageVector, s
 }
 
 @Composable
-private fun ProfileScreen(padding: PaddingValues, profile: UserProfile?, accountError: String?, config: RemoteFeatureConfig, runtimeLabel: String, onOpenAdminCenter: () -> Unit, onSignOut: () -> Unit) {
+private fun ProfileScreen(
+    padding: PaddingValues,
+    profile: UserProfile?,
+    accountError: String?,
+    config: RemoteFeatureConfig,
+    runtimeLabel: String,
+    onOpenAdminCenter: () -> Unit,
+    onSignOut: () -> Unit,
+    onOpenSubscription: () -> Unit
+) {
     Column(
-        Modifier.fillMaxSize().background(Bg).padding(padding).padding(24.dp),
-        verticalArrangement = Arrangement.Center
+        Modifier.fillMaxSize().background(Bg).padding(padding).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Your Profile", fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Account, subscription, runtime, and settings.", color = Muted)
-        Spacer(Modifier.height(22.dp))
-        Text(profile?.displayName ?: "FLOWGEN User", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(10.dp))
-        ProfileInfoRow("Sisa langganan", runtimeLabel)
-        ProfileInfoRow("Role", profile?.role?.uppercase() ?: "USER")
-        Spacer(Modifier.height(16.dp))
-        Text("SUBSCRIPTION", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-        val subscription = profile?.subscription
-        ProfileInfoRow("Paket", subscription?.planName ?: "Belum berlangganan")
-        ProfileInfoRow("Status", subscription?.let { if (it.isActive) "AKTIF" else it.status.uppercase() } ?: "TIDAK AKTIF")
-        ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
-        ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
-        if (!subscription?.billingPeriod.isNullOrBlank()) {
-            ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
+        // Header card: avatar + name + email + role chip
+        val roleLabel = profile?.role?.uppercase() ?: "USER"
+        val isStaff = profile?.isStaff == true
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(22.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(68.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        (profile?.displayName ?: "FLOWGEN User").take(1).uppercase(),
+                        color = Accent,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.background(if (isStaff) Accent else Color(0xFF2A2A33), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(roleLabel, color = if (isStaff) Accent else Color(0xFFB7B7C0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                }
+            }
         }
+
         if (accountError != null) {
-            Spacer(Modifier.height(8.dp))
-            Text("Data akun belum dapat dimuat: $accountError", color = Color(0xFFFFB454), fontSize = 11.sp)
+            Surface(color = Color(0xFF3A2E14), shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "Data akun belum dapat dimuat: $accountError",
+                    color = Color(0xFFFFB454),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(13.dp)
+                )
+            }
         }
+
+        // Subscription status card
+        val subscription = profile?.subscription
+        val isActive = subscription?.isActive == true
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier.background(if (isActive) Accent else Color(0xFF2A2A33), CircleShape)
+                            .padding(horizontal = 11.dp, vertical = 4.dp)
+                    ) {
+                        Text(if (isActive) "AKTIF" else "TIDAK AKTIF", color = if (isActive) Accent else Color(0xFFB7B7C0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(subscription?.planName ?: "Belum berlangganan", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(4.dp))
+                Text(runtimeLabel, color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                if (isActive) {
+                    val progress = (subscription?.progressFraction() ?: 0f).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp),
+                        color = Accent,
+                        trackColor = Color(0xFF24242B),
+                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "${(progress * 100).toInt()}% periode berjalan",
+                        color = Muted,
+                        fontSize = 10.sp
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
+                ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
+                if (!subscription?.billingPeriod.isNullOrBlank()) {
+                    ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
+                }
+            }
+        }
+
+        // Quick actions
+        if (!isActive) {
+            Button(
+                onClick = onOpenSubscription,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Lihat paket langganan", fontWeight = FontWeight.Bold)
+            }
+        }
+
         if (profile?.isStaff == true && config.adminCenter) {
-            Spacer(Modifier.height(18.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("ADMIN CENTER", color = Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text("ADMIN CENTER", color = Accent, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.4.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("Akses staff terverifikasi dari tabel user_roles.", color = Color.White, fontSize = 13.sp)
                     Text("Kelola status dan masa berlaku langganan semua akun.", color = Muted, fontSize = 11.sp)
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = onOpenAdminCenter,
                         colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Buka Subscription Control", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+
+        Surface(color = Panel, shape = RoundedCornerShape(22.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onSignOut() }.padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Logout, contentDescription = null, tint = Color(0xFFFF777D))
+                Spacer(Modifier.size(12.dp))
+                Text("Keluar akun", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
