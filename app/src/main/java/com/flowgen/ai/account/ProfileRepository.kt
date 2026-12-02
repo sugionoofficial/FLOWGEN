@@ -31,6 +31,18 @@ data class SubscriptionInfo(
     fun formattedStart(): String = formatDate(startedAt)
     fun formattedExpiry(): String = if (expiresAt.isNullOrBlank()) "Tidak terbatas" else formatDate(expiresAt)
 
+    /** Fraksi periode langganan yang sudah berjalan (0f = baru mulai, 1f = hampir berakhir). */
+    fun progressFraction(): Float {
+        val start = startedAt?.takeIf { it.isNotBlank() } ?: return 0f
+        val end = expiresAt?.takeIf { it.isNotBlank() } ?: return 0f
+        return runCatching {
+            val startMs = OffsetDateTime.parse(start).toInstant().toEpochMilli()
+            val endMs = OffsetDateTime.parse(end).toInstant().toEpochMilli()
+            if (endMs <= startMs) 0f
+            else ((System.currentTimeMillis() - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
+        }.getOrDefault(0f)
+    }
+
     companion object {
         private fun formatDate(value: String?): String {
             if (value.isNullOrBlank()) return "—"
