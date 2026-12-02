@@ -1054,7 +1054,7 @@ private fun FlowGenApp(
                 )
             } else {
                 when (selectedTab) {
-                    Tab.Dashboard -> HomeScreen(padding, remoteConfig)
+                    Tab.Dashboard -> HomeScreen(padding, remoteConfig, profile?.userId)
                     Tab.Generate -> CreateScreen(
                         padding,
                         onStartGoogleFlowGeneration,
@@ -1168,7 +1168,7 @@ private fun ToolsScreen(padding: PaddingValues) {
 }
 
 @Composable
-private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
+private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, currentUserId: String?) {
     val scope = rememberCoroutineScope()
     var accounts by remember { mutableStateOf<List<DashboardAccountStats>>(emptyList()) }
     var videos by remember { mutableStateOf<List<DashboardVideo>>(emptyList()) }
@@ -1189,9 +1189,13 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
         loading = false
     }
 
-    val totalImages = accounts.sumOf { it.imageCount }
-    val totalVideos = accounts.sumOf { it.videoCount }
-    val totalMusic = accounts.sumOf { it.musicCount }
+    // Dashboard utama hanya menampilkan akun milik user yang login —
+    // user lain tidak boleh melihat email/statistik akun orang lain.
+    val myAccount = accounts.firstOrNull { it.userId == currentUserId }
+
+    val totalImages = myAccount?.imageCount ?: 0
+    val totalVideos = myAccount?.videoCount ?: 0
+    val totalMusic = myAccount?.musicCount ?: 0
     val totalCreations = totalImages + totalVideos + totalMusic
     // Share of images among all creations — drives the hero progress ring.
     val imageShare = if (totalCreations > 0) totalImages.toFloat() / totalCreations else 0f
@@ -1243,7 +1247,7 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
             }
         }
 
-        // Per-account stat blocks
+        // Per-account stat blocks — hanya akun milik user yang login
         item { Text("PROGRESS AKUN", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp) }
         if (loading) {
             item {
@@ -1270,10 +1274,11 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
                     }
                 }
             }
-        } else if (accounts.isEmpty()) {
+        } else if (myAccount == null) {
             item { Text("Belum ada data akun di dasbor.", color = Muted, fontSize = 12.sp) }
         } else {
-            items(accounts, key = { it.userId }) { account ->
+            item {
+                val account = myAccount
                 Surface(
                     color = Panel,
                     shape = RoundedCornerShape(18.dp),
