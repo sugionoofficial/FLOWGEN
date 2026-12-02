@@ -3576,9 +3576,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (!isFinishing && !isDestroyed) {
                         setTaskStatus(
                             "GENERATE BERHASIL",
-                            uploadedResultUrls.size.toString() + " hasil sudah tersimpan di Supabase. File akan dihapus setelah 24 jam.",
+                            uploadedResultUrls.size.toString() + " hasil sudah tersimpan di Supabase. Kembali ke halaman Generate…",
                             false
                         )
+                        // Generate selesai: kembali otomatis ke halaman Generate Google
+                        // Flow di dalam aplikasi FLOWGEN, alih-alih tetap tertahan di
+                        // halaman Google Flow. Biarkan pesan sukses terlihat sebentar
+                        // sebelum aktivitas ditutup.
+                        handler.postDelayed({
+                            if (!isFinishing && !isDestroyed) {
+                                setResult(RESULT_OK)
+                                finish()
+                            }
+                        }, 2000L)
                     }
                 } else if (!isFinishing && !isDestroyed) {
                     setTaskStatus("Hasil tersimpan, riwayat sedang dicoba ulang", lastError?.message ?: "Pembaruan riwayat Supabase gagal.", true)
