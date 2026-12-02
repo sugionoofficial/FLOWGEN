@@ -78,7 +78,7 @@ private val BulkMuted = Color(0xFF96969F)
 private val BulkOk = Color(0xFF3CE08A)
 private val BulkBad = Color(0xFFFF7779)
 
-private enum class BulkFlowType { IMAGE, VIDEO }
+enum class BulkFlowType { IMAGE, VIDEO }
 
 /** One row in the bulk-generate list. */
 data class BulkFlowItem(
@@ -95,7 +95,7 @@ data class BulkFlowItem(
 /** Outcome of one finished bulk item. */
 data class BulkFlowItemResult(val index: Int, val success: Boolean, val slot: Int)
 
-private enum class BulkFlowStatus { IDLE, RUNNING, DONE, CANCELLED }
+enum class BulkFlowStatus { IDLE, RUNNING, DONE, CANCELLED }
 
 /** Model / ratio option sets — mirrors the single-generate Google Flow screen. */
 private val BULK_IMAGE_MODELS = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
