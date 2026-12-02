@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.18 — Pembaruan Dasbor utama: (1) Bagian CONTOH VIDEO sekarang menampilkan kartu yang diperkecil dengan 2 kartu sejajar per baris. (2) Saat kartu contoh video diklik, muncul pratinjau mengambang dengan video yang autoplay, dilengkapi judul dan kategori. (3) Dasbor utama tetap hanya menampilkan akun milik user yang login.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.18/flowgen-0.4.18.apk",
-  "sha256": "",
+  "sha256": "3b11202d43f352c700a87912f21ca8b44dca5de16c76994b26a658ade2104d7a",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.18",
   "updatedAt": "2026-12-02T05:55:00Z"
 }
