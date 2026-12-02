@@ -51,12 +51,15 @@ object SubscriptionAdminRepository {
         }
     }
 
-    suspend fun updateSubscription(userId: String, status: String, extendDays: Int) {
+    suspend fun updateSubscription(userId: String, status: String, extendDays: Int, planId: String? = null) {
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("p_user_id", userId)
                 .put("p_status", status)
                 .put("p_extend_days", extendDays)
+            if (!planId.isNullOrBlank()) {
+                body.put("p_plan_id", planId)
+            }
             request("admin_manage_subscription", body, "POST")
         }
     }

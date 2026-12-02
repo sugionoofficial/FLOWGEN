@@ -20,6 +20,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,13 +30,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowgen.ai.account.DashboardRepository
 import com.flowgen.ai.account.SubscriptionAccount
 import com.flowgen.ai.account.SubscriptionAdminRepository
+import com.flowgen.ai.account.SubscriptionPlan
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -141,10 +145,22 @@ fun SubscriptionAdminScreen(
 
     selected?.let { account ->
         var status by remember(account.userId) {
-            mutableStateOf(if (account.status in setOf("active", "inactive", "cancelled", "expired", "pending")) account.status else "active")
+            mutableStateOf(if (account.status in setOf("active", "pending", "expired", "cancelled", "failed")) account.status else "active")
         }
         var days by remember(account.userId) { mutableStateOf("30") }
         var localError by remember(account.userId) { mutableStateOf<String?>(null) }
+        var plans by remember(account.userId) { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+        var selectedPlanId by remember(account.userId) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(account.userId) {
+            plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
+            val current = plans.firstOrNull {
+                it.name.equals(account.planName, ignoreCase = true) ||
+                    it.code.equals(account.planName, ignoreCase = true)
+            }
+            selectedPlanId = current?.id ?: plans.firstOrNull()?.id ?: null
+        }
+
         AlertDialog(
             onDismissRequest = { if (!busy) selected = null },
             containerColor = AdminPanel,
@@ -153,9 +169,36 @@ fun SubscriptionAdminScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(account.email, color = AdminMuted, fontSize = 12.sp)
                     Text("Status langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    listOf("active", "inactive", "cancelled", "expired", "pending").forEach { option ->
+                    listOf("active", "pending", "expired", "cancelled", "failed").forEach { option ->
                         TextButton(onClick = { status = option }) {
                             Text(if (status == option) "● ${option.uppercase(Locale.ROOT)}" else option.uppercase(Locale.ROOT), color = if (status == option) AdminAccent else AdminMuted)
+                        }
+                    }
+                    Text("Paket langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    if (plans.isEmpty()) {
+                        Text("Tidak ada paket yang tersedia.", color = AdminMuted, fontSize = 11.sp)
+                    } else {
+                        plans.forEach { plan ->
+                            val selected = selectedPlanId == plan.id
+                            Surface(
+                                onClick = { selectedPlanId = plan.id },
+                                color = if (selected) AdminAccent.copy(alpha = 0.18f) else AdminPanel,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(plan.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        if (selected) {
+                                            Text("● Terpilih", color = AdminAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Text(planPriceLabel(plan), color = AdminMuted, fontSize = 10.sp)
+                                    plan.description.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, color = AdminMuted, fontSize = 9.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                     OutlinedTextField(
@@ -182,7 +225,7 @@ fun SubscriptionAdminScreen(
                                 busy = true
                                 localError = null
                                 runCatching {
-                                    SubscriptionAdminRepository.updateSubscription(account.userId, status, dayCount)
+                                    SubscriptionAdminRepository.updateSubscription(account.userId, status, dayCount, selectedPlanId)
                                 }.onSuccess {
                                     selected = null
                                     message = "Langganan ${account.email} berhasil diperbarui."
