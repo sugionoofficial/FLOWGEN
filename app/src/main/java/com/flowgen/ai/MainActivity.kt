@@ -23,16 +23,19 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -288,27 +291,27 @@ private fun FlowGenRoot(
                 CircularProgressIndicator(color = Accent)
             }
         } else if (signedIn) {
-            FlowGenApp(
-                profile = profile,
-                remoteConfig = remoteConfig,
-                accountError = accountError,
-                updateAvailable = update != null,
-                onUpdateClick = { showUpdateDialog = true },
-                onOpenGoogleFlow = onOpenGoogleFlow,
-                onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
-                onRefreshProfile = {
-                    rootScope.launch {
-                        runCatching { ProfileRepository.load() }
-                            .onSuccess { profile = it; accountError = null }
-                            .onFailure { accountError = it.message }
+                FlowGenApp(
+                    profile = profile,
+                    remoteConfig = remoteConfig,
+                    accountError = accountError,
+                    updateAvailable = update != null,
+                    onUpdateClick = { showUpdateDialog = true },
+                    onOpenGoogleFlow = onOpenGoogleFlow,
+                    onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
+                    onRefreshProfile = {
+                        rootScope.launch {
+                            runCatching { ProfileRepository.load() }
+                                .onSuccess { profile = it; accountError = null }
+                                .onFailure { accountError = it.message }
+                        }
+                    },
+                    onSignOut = {
+                        signedIn = false
+                        profile = null
+                        accountError = null
                     }
-                },
-                onSignOut = {
-                    signedIn = false
-                    profile = null
-                    accountError = null
-                }
-            )
+                )
         } else {
             AuthScreen(
                 onAuthenticated = {
@@ -927,11 +930,13 @@ private fun FlowGenApp(
         drawerState = drawerState,
         gesturesEnabled = true,
         drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = Panel,
-                drawerContentColor = Color.White,
-                modifier = Modifier.fillMaxSize()
-            ) {
+            BoxWithConstraints {
+                Surface(
+                    color = Panel,
+                    shape = RoundedCornerShape(0.dp),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.fillMaxHeight().width(maxWidth / 2)
+                ) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(12.dp)
                 ) {
@@ -1027,6 +1032,7 @@ private fun FlowGenApp(
                     }
                 }
             }
+            }
         }
     ) {
         Scaffold(
@@ -1046,7 +1052,7 @@ private fun FlowGenApp(
                 )
             } else {
                 when (selectedTab) {
-                    Tab.Dashboard -> HomeScreen(padding, onOpenGoogleFlow, remoteConfig)
+                    Tab.Dashboard -> HomeScreen(padding, remoteConfig)
                     Tab.Generate -> CreateScreen(
                         padding,
                         onStartGoogleFlowGeneration,
@@ -1160,7 +1166,7 @@ private fun ToolsScreen(padding: PaddingValues) {
 }
 
 @Composable
-private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, config: RemoteFeatureConfig) {
+private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig) {
     val scope = rememberCoroutineScope()
     var accounts by remember { mutableStateOf<List<DashboardAccountStats>>(emptyList()) }
     var videos by remember { mutableStateOf<List<DashboardVideo>>(emptyList()) }
@@ -1200,26 +1206,6 @@ private fun HomeScreen(padding: PaddingValues, onOpenGoogleFlow: () -> Unit, con
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Create without limits.", fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
                 Text("One workspace for your AI image and video workflow.", color = Muted, fontSize = 14.sp)
-            }
-        }
-        if (config.googleFlow) item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).background(Accent.copy(alpha = 0.14f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Accent)
-                        }
-                        Spacer(Modifier.size(12.dp))
-                        Column {
-                            Text("GOOGLE FLOW", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                            Text("Official Flow workspace", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    Text("Continue to Google Flow using the secure browser sign-in flow.", color = Muted, fontSize = 13.sp)
-                    Button(onClick = onOpenGoogleFlow, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent), shape = RoundedCornerShape(12.dp)) {
-                        Text("Open Google Flow", fontWeight = FontWeight.Bold)
-                    }
-                }
             }
         }
 
