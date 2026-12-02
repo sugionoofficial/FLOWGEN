@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.30 — Perbaikan proses unduhan hasil: sistem kini menginspeksi tiap 5 detik hingga fungsi unduh (opsi 1K / Download media) muncul, lalu mengunduh seperti biasa. Ditambahkan pemulihan otomatis agar tidak stuck di proses unduhan.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.30/flowgen-0.4.30.apk",
-  "sha256": "",
+  "sha256": "9a765c1155cb0cec9d0a1c7add5564f2802322add2e967bd08a8ad83785ffbc3",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.30",
-  "updatedAt": "2026-12-02T13:10:00Z"
+  "updatedAt": "2026-12-02T13:12:00Z"
 }
