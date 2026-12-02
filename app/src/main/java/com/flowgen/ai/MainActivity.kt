@@ -1081,8 +1081,7 @@ private fun FlowGenApp(
                     Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.Profile -> ProfileScreen(
-                        padding, profile, accountError, remoteConfig, runtimeLabel,
-                        onOpenAdminCenter = { showAdminCenter = true },
+                        padding, profile, accountError, runtimeLabel,
                         onSignOut = ::logout,
                         onOpenSubscription = { selectedTab = Tab.Langganan }
                     )
@@ -1628,9 +1627,7 @@ private fun ProfileScreen(
     padding: PaddingValues,
     profile: UserProfile?,
     accountError: String?,
-    config: RemoteFeatureConfig,
     runtimeLabel: String,
-    onOpenAdminCenter: () -> Unit,
     onSignOut: () -> Unit,
     onOpenSubscription: () -> Unit
 ) {
@@ -1638,29 +1635,33 @@ private fun ProfileScreen(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header card: avatar + name + email + role chip
+        // Header card — avatar, name, email, role chip (exactly design-8)
         val roleLabel = profile?.role?.uppercase() ?: "USER"
         val isStaff = profile?.isStaff == true
         Card(
             colors = CardDefaults.cardColors(containerColor = Panel),
             shape = RoundedCornerShape(22.dp)
         ) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.fillMaxWidth().padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
-                    Modifier.size(68.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
+                    Modifier.size(56.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         (profile?.displayName ?: "FLOWGEN User").take(1).uppercase(),
                         color = Accent,
-                        fontSize = 26.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Black
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.size(14.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
+                }
                 Box(
                     Modifier.background(if (isStaff) Accent else Color(0xFF2A2A33), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -1681,7 +1682,7 @@ private fun ProfileScreen(
             }
         }
 
-        // Subscription status card
+        // Subscription status card — plan name, AKTIF chip, progress bar, Mulai/Berakhir
         val subscription = profile?.subscription
         val isActive = subscription?.isActive == true
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
@@ -1698,8 +1699,6 @@ private fun ProfileScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(subscription?.planName ?: "Belum berlangganan", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(4.dp))
-                Text(runtimeLabel, color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
                 if (isActive) {
                     val progress = (subscription?.progressFraction() ?: 0f).coerceIn(0f, 1f)
@@ -1711,63 +1710,66 @@ private fun ProfileScreen(
                         strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        "${(progress * 100).toInt()}% periode berjalan",
-                        color = Muted,
-                        fontSize = 10.sp
-                    )
+                    Text(runtimeLabel, color = Muted, fontSize = 10.sp)
+                } else {
+                    Text(runtimeLabel, color = Muted, fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(12.dp))
                 ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
                 ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
-                if (!subscription?.billingPeriod.isNullOrBlank()) {
-                    ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
-                }
             }
         }
 
-        // Quick actions
-        if (!isActive) {
-            Button(
+        // Plan summary card — three small columns: Periode / Tipe / Status
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Row(Modifier.fillMaxWidth().padding(18.dp)) {
+                ProfileSummaryColumn("Periode", subscription?.billingPeriod?.takeIf { it.isNotBlank() } ?: "—")
+                Spacer(Modifier.weight(1f))
+                ProfileSummaryColumn("Tipe", subscription?.planName?.takeIf { it.isNotBlank() } ?: "—")
+                Spacer(Modifier.weight(1f))
+                ProfileSummaryColumn("Status", if (isActive) "AKTIF" else "TIDAK AKTIF")
+            }
+        }
+
+        // Bottom actions — full-width red button + two small buttons
+        Button(
+            onClick = onOpenSubscription,
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text("Lihat paket langganan", fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(
                 onClick = onOpenSubscription,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
             ) {
-                Text("Lihat paket langganan", fontWeight = FontWeight.Bold)
+                Text("Kelola langganan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-        }
-
-        if (profile?.isStaff == true && config.adminCenter) {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                    Text("ADMIN CENTER", color = Accent, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.4.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Akses staff terverifikasi dari tabel user_roles.", color = Color.White, fontSize = 13.sp)
-                    Text("Kelola status dan masa berlaku langganan semua akun.", color = Muted, fontSize = 11.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = onOpenAdminCenter,
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Buka Subscription Control", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        Surface(color = Panel, shape = RoundedCornerShape(22.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable { onSignOut() }.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically
+            TextButton(
+                onClick = onSignOut,
+                modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF777D))
             ) {
-                Icon(Icons.Default.Logout, contentDescription = null, tint = Color(0xFFFF777D))
-                Spacer(Modifier.size(12.dp))
-                Text("Keluar akun", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Keluar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileSummaryColumn(label: String, value: String) {
+    Column(
+        modifier = Modifier.weight(1f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Muted, fontSize = 9.sp, letterSpacing = 0.8.sp)
     }
 }
 
