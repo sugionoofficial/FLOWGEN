@@ -1,0 +1,852 @@
+package com.flowgen.ai
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.flowgen.ai.auth.AuthRepository
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+// ── Bulk Flow Studio — palette (mirrors the app's dark theme) ───────────────────
+private val BulkBg = Color(0xFF09090B)
+private val BulkPanel = Color(0xFF17171C)
+private val BulkPanelAlt = Color(0xFF222229)
+private val BulkAccent = Color(0xFFFF3038)
+private val BulkMuted = Color(0xFF96969F)
+private val BulkOk = Color(0xFF3CE08A)
+private val BulkBad = Color(0xFFFF7779)
+
+enum class BulkFlowType { IMAGE, VIDEO }
+
+/** One row in the bulk-generate list. */
+data class BulkFlowItem(
+    val id: String = UUID.randomUUID().toString(),
+    val type: BulkFlowType = BulkFlowType.IMAGE,
+    val model: String = BULK_IMAGE_MODELS.first(),
+    val ratio: String = "9:16",
+    val output: Int = 1,
+    val prompt: String = "",
+    val references: List<Uri> = emptyList(),
+    val referenceNames: List<String> = emptyList()
+)
+
+/** Outcome of one finished bulk item. */
+data class BulkFlowItemResult(val index: Int, val success: Boolean, val slot: Int)
+
+enum class BulkFlowStatus { IDLE, RUNNING, DONE, CANCELLED }
+
+/** Model / ratio option sets — mirrors the single-generate Google Flow screen. */
+private val BULK_IMAGE_MODELS = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
+private val BULK_VIDEO_MODELS = listOf("Omni 1.1 flash", "Omni 1.2 flash", "Veo 3.1 lite", "Veo 3.1 fast")
+private val BULK_IMAGE_RATIOS = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
+private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
+
+/**
+ * Menentukan batas maksimal akun Google Flow yang bisa dipakai bulk sesuai paket
+ * langganan user. Karena kolom `features` pada subscription_plans belum terisi
+ * secara default, kita pakai pemetaan berjenjang berdasarkan kode/nama paket.
+ * Pemetaan ini bisa dipindah ke data-driven (features.max_bulk_accounts) nanti.
+ */
+object BulkFlowConfig {
+    const val MAX_SLOTS = GoogleFlowAccountStore.MAX_ACCOUNTS
+
+    fun maxAccounts(planCode: String?, planName: String?): Int {
+        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
+        return when {
+            raw.contains("enterprise") || raw.contains("business") ||
+                raw.contains("ultimate") || raw.contains("unlimited") -> 6
+            raw.contains("pro") || raw.contains("premium") || raw.contains("plus") -> 3
+            raw.contains("starter") || raw.contains("basic") || raw.contains("lite") -> 1
+            else -> 2
+        }
+    }
+
+    /** Activity kelas browser untuk slot tertentu (setiap slot di process terpisah). */
+    fun browserActivityClass(slot: Int): Class<*> = when (slot) {
+        0 -> GoogleFlowBrowserSlot0Activity::class.java
+        1 -> GoogleFlowBrowserSlot1Activity::class.java
+        2 -> GoogleFlowBrowserSlot2Activity::class.java
+        3 -> GoogleFlowBrowserSlot3Activity::class.java
+        4 -> GoogleFlowBrowserSlot4Activity::class.java
+        5 -> GoogleFlowBrowserSlot5Activity::class.java
+        6 -> GoogleFlowBrowserSlot6Activity::class.java
+        else -> GoogleFlowBrowserSlot7Activity::class.java
+    }
+}
+
+/**
+ * Singleton controller untuk menjalankan daftar bulk satu per satu. Setiap item
+ * menjalankan GoogleFlowBrowserActivity (satu akun slot) dan hasilnya otomatis
+ * ditulis ke generation_history oleh aktivitas browser tersebut. State disimpan di
+ * sini agar tetap utuh meskipun studio di-recompose (misal proses direstart).
+ */
+object BulkFlowController {
+    val items: androidx.compose.runtime.MutableState<List<BulkFlowItem>> =
+        mutableStateOf(emptyList())
+    val slots: androidx.compose.runtime.MutableState<List<Int>> = mutableStateOf(emptyList())
+    val status: androidx.compose.runtime.MutableState<BulkFlowStatus> =
+        mutableStateOf(BulkFlowStatus.IDLE)
+    val currentIndex: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
+    val results = mutableStateListOf<BulkFlowItemResult>()
+    val pendingLaunch: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false)
+
+    private var launcher: ((BulkFlowItem, Int) -> Unit)? = null
+
+    /** Studio mengikat launcher (membuat Intent + startActivityForResult) ke controller. */
+    fun bindLauncher(l: ((BulkFlowItem, Int) -> Unit)?) {
+        launcher = l
+    }
+
+    val isRunning: Boolean get() = status.value == BulkFlowStatus.RUNNING
+
+    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>) {
+        if (status.value == BulkFlowStatus.RUNNING) return
+        items.value = newItems.toList()
+        slots.value = newSlots.toList()
+        currentIndex.value = 0
+        results.clear()
+        pendingLaunch.value = false
+        status.value = BulkFlowStatus.RUNNING
+        launchNext()
+    }
+
+    private fun slotFor(index: Int): Int {
+        val s = slots.value
+        return if (s.isEmpty()) 0 else s[index % s.size]
+    }
+
+    private fun launchNext() {
+        if (status.value != BulkFlowStatus.RUNNING) return
+        if (currentIndex.value >= items.value.size) {
+            status.value = BulkFlowStatus.DONE
+            pendingLaunch.value = false
+            return
+        }
+        if (pendingLaunch.value) return
+        pendingLaunch.value = true
+        val item = items.value[currentIndex.value]
+        val slot = slotFor(currentIndex.value)
+        launcher?.invoke(item, slot)
+    }
+
+    /** Dipanggil saat browser activity kembali (OK = sukses, selain itu = gagal/dibatalkan). */
+    fun onBrowserReturned(success: Boolean) {
+        if (status.value != BulkFlowStatus.RUNNING) return
+        if (!pendingLaunch.value) return
+        pendingLaunch.value = false
+        val idx = currentIndex.value
+        results.add(BulkFlowItemResult(idx, success, slotFor(idx)))
+        currentIndex.value = idx + 1
+        if (status.value == BulkFlowStatus.RUNNING) launchNext()
+    }
+
+    fun cancel() {
+        if (status.value != BulkFlowStatus.RUNNING) return
+        status.value = BulkFlowStatus.CANCELLED
+        pendingLaunch.value = false
+    }
+
+    fun reset() {
+        status.value = BulkFlowStatus.IDLE
+        currentIndex.value = 0
+        results.clear()
+        pendingLaunch.value = false
+    }
+}
+
+/**
+ * Studio khusus untuk skill **Bulk Flow** — hanya provider Google Flow.
+ * Menampilkan generate dengan sistem daftar; setiap item dijalankan berurutan
+ * pada akun slot yang dipilih (round-robin) dan hasilnya masuk History.
+ */
+@Composable
+fun BulkFlowScreen(
+    padding: PaddingValues,
+    planCode: String? = null,
+    planName: String? = null,
+    hasActiveSubscription: Boolean = true,
+    onRequireSubscription: () -> Unit = {},
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val accounts = remember(context) { GoogleFlowAccountStore.load(context) }
+    val maxAccounts = remember(planCode, planName) {
+        minOf(BulkFlowConfig.maxAccounts(planCode, planName), BulkFlowConfig.MAX_SLOTS)
+    }
+
+    val items = remember { mutableStateListOf<BulkFlowItem>() }
+    val selectedSlots = remember { mutableStateListOf<Int>() }
+    var refPickerItemId by remember { mutableStateOf<String?>(null) }
+
+    // Bind launcher ke controller dan bangun Intent per item.
+    val taskLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        BulkFlowController.onBrowserReturned(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+
+    DisposableEffect(Unit) {
+        BulkFlowController.bindLauncher { item, slot ->
+            val intent = buildBulkTaskIntent(context, slot, item)
+            taskLauncher.launch(intent)
+        }
+        onDispose { BulkFlowController.bindLauncher(null) }
+    }
+
+    // Pemulihan: jika proses restart saat bulk berjalan dan sebuah browser telah
+    // diluncurkan tapi tidak kembali, lanjutkan ke item berikutnya.
+    LaunchedEffect(Unit) {
+        if (BulkFlowController.isRunning && BulkFlowController.pendingLaunch.value) {
+            BulkFlowController.onBrowserReturned(true)
+        }
+    }
+
+    // Pilih akun pertama otomatis; bersihkan slot yang sudah tidak ada.
+    LaunchedEffect(accounts) {
+        selectedSlots.removeAll { slot -> accounts.none { it.slot == slot } }
+        if (selectedSlots.isEmpty() && accounts.isNotEmpty()) {
+            selectedSlots.add(accounts.first().slot)
+        }
+    }
+
+    val running = BulkFlowController.isRunning
+    val done = BulkFlowController.status.value == BulkFlowStatus.DONE
+    val cancelled = BulkFlowController.status.value == BulkFlowStatus.CANCELLED
+    val busy = running || done || cancelled
+
+    // Ref picker (satu launcher untuk semua item; item target disimpan di refPickerItemId).
+    val refPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val targetId = refPickerItemId
+        refPickerItemId = null
+        val idx = items.indexOfFirst { it.id == targetId }
+        if (idx >= 0 && uris.isNotEmpty()) {
+            val cur = items[idx]
+            val newOnes = uris.filterNot { cur.references.contains(it) }
+            if (newOnes.isNotEmpty()) {
+                val mergedRefs = (cur.references + newOnes).toList()
+                val mergedNames = (cur.referenceNames + newOnes.map { resolveReferenceDisplayName(context, it) })
+                    .toList()
+                items[idx] = cur.copy(references = mergedRefs, referenceNames = mergedNames)
+            }
+        }
+    }
+
+    fun updateItem(item: BulkFlowItem) {
+        val idx = items.indexOfFirst { it.id == item.id }
+        if (idx >= 0) items[idx] = item
+    }
+
+    fun toggleSlot(slot: Int) {
+        if (running) return
+        val existing = selectedSlots.contains(slot)
+        if (existing) {
+            selectedSlots.remove(slot)
+        } else {
+            if (selectedSlots.size >= maxAccounts) return
+            selectedSlots.add(slot)
+        }
+    }
+
+    fun runBulk() {
+        if (!hasActiveSubscription) {
+            onRequireSubscription()
+            return
+        }
+        val prepared = items.filter { it.prompt.isNotBlank() }
+        if (prepared.isEmpty()) return
+        val skipped = items.size - prepared.size
+        BulkFlowController.start(prepared, selectedSlots.toList())
+        if (skipped > 0) {
+            android.widget.Toast.makeText(
+                context, "$skipped item kosong dilewati.", android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(BulkBg).padding(padding).verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = onBack, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Icon(Icons.Default.ArrowBack, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
+                Text("KEMBALI", color = BulkAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("GOOGLE FLOW", color = BulkAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+        Text("BULK FLOW STUDIO", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Generate daftar gambar/video Google Flow secara berurutan. Hasil setiap item otomatis tersimpan di History.",
+            color = BulkMuted, fontSize = 10.sp
+        )
+
+        // ── Progress panel (saat berjalan / selesai) ───────────────────────────
+        if (busy) {
+            val total = BulkFlowController.items.value.size
+            val idx = BulkFlowController.currentIndex.value
+            val progress = if (total == 0) 0f else (idx.toFloat() / total.coerceAtLeast(1))
+            val succ = BulkFlowController.results.count { it.success }
+            val fail = BulkFlowController.results.count { !it.success }
+            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (running) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp), color = BulkAccent, strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Tune, null, tint = BulkOk, modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            if (running) "MENJALANKAN BULK" else if (done) "SELESAI" else "DIBATALKAN",
+                            color = if (running) BulkAccent else if (done) BulkOk else BulkBad,
+                            fontWeight = FontWeight.Bold, fontSize = 11.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text("$succ ✓ • $fail ✗", color = BulkMuted, fontSize = 10.sp)
+                    }
+                    if (total > 0) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(5.dp),
+                            color = BulkAccent,
+                            trackColor = Color(0xFF24242B),
+                            strokeCap = StrokeCap.Round
+                        )
+                        Text("Item $idx dari $total • ${selectedSlots.size} akun", color = BulkMuted, fontSize = 9.sp)
+                    }
+                    if (BulkFlowController.results.isNotEmpty()) {
+                        Surface(color = Color(0xFF1B1B22), shape = RoundedCornerShape(8.dp)) {
+                            Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                BulkFlowController.results.forEach { r ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            if (r.success) "✓" else "✗",
+                                            color = if (r.success) BulkOk else BulkBad,
+                                            fontSize = 10.sp, fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.size(7.dp))
+                                        Text(
+                                            "Item #${r.index + 1} • slot ${r.slot + 1}",
+                                            color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (done || cancelled) {
+                        Text(
+                            if (cancelled) "Bulk dihentikan. Item yang sudah selesai tersimpan di History."
+                            else "Semua item selesai. Hasil tersimpan di History.",
+                            color = BulkMuted, fontSize = 9.sp
+                        )
+                    }
+                    if (running) {
+                        TextButton(
+                            onClick = { BulkFlowController.cancel() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Stop, null, tint = BulkBad, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.size(5.dp))
+                            Text("BATALKAN BULK", color = BulkBad, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { BulkFlowController.reset() },
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BulkPanelAlt),
+                            shape = RoundedCornerShape(9.dp)
+                        ) {
+                            Text("SIAPKAN LAGI", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Akun Google Flow (multi-select, maks sesuai langganan) ──────────────
+        Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.AccountCircle, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("${selectedSlots.size}/$maxAccounts dipilih", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+                if (accounts.isEmpty()) {
+                    Text(
+                        "Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.",
+                        color = BulkMuted, fontSize = 10.sp
+                    )
+                } else {
+                    accounts.forEach { account ->
+                        val checked = selectedSlots.contains(account.slot)
+                        val disabled = !checked && selectedSlots.size >= maxAccounts
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = !busy && !disabled) { toggleSlot(account.slot) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = if (checked) BulkAccent else Color(0xFF33333A),
+                                shape = RoundedCornerShape(50)
+                            ) { Box(Modifier.size(8.dp)) }
+                            Spacer(Modifier.size(8.dp))
+                            Text(
+                                account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
+                                color = if (disabled) BulkMuted else Color.White, fontSize = 10.sp
+                            )
+                        }
+                    }
+                    Text(
+                        "Pilih 1 atau lebih akun (maks $maxAccounts sesuai paket). Item dikerjakan round-robin.",
+                        color = BulkMuted, fontSize = 9.sp
+                    )
+                }
+            }
+        }
+
+        // ── Daftar item ─────────────────────────────────────────────────────────
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("DAFTAR HASILAN", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Spacer(Modifier.weight(1f))
+            Text("${items.size} item", color = BulkMuted, fontSize = 9.sp)
+        }
+
+        if (items.isEmpty() && !busy) {
+            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Belum ada item. Tambahkan item di bawah untuk mulai bulk.", color = BulkMuted, fontSize = 10.sp)
+                }
+            }
+        }
+
+        items.forEachIndexed { index, item ->
+            BulkFlowItemCard(
+                index = index,
+                item = item,
+                editable = !busy,
+                onChange = ::updateItem,
+                onRemove = {
+                    if (!busy) items.removeAt(index)
+                },
+                onAddReference = {
+                    if (!busy) {
+                        refPickerItemId = item.id
+                        refPicker.launch(arrayOf("image/*", "video/*"))
+                    }
+                }
+            )
+        }
+
+        if (!busy) {
+            Button(
+                onClick = { items.add(BulkFlowItem()) },
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BulkPanelAlt),
+                shape = RoundedCornerShape(9.dp)
+            ) {
+                Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp), tint = BulkAccent)
+                Spacer(Modifier.size(5.dp))
+                Text("TAMBAH ITEM", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // ── Generate ─────────────────────────────────────────────────────────────
+        val canGenerate = !busy && hasActiveSubscription && selectedSlots.isNotEmpty() &&
+            items.any { it.prompt.isNotBlank() }
+        Button(
+            onClick = ::runBulk,
+            enabled = canGenerate,
+            modifier = Modifier.fillMaxWidth().height(43.dp),
+            contentPadding = PaddingValues(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = BulkAccent, disabledContainerColor = Color(0xFF633035)
+            ),
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("HASILKAN DAFTAR BULK", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        if (!hasActiveSubscription && !busy) {
+            Text(
+                "Bulk Flow memerlukan langganan aktif. Lakukan langganan untuk menggunakan skill ini.",
+                color = BulkBad, fontSize = 9.sp
+            )
+        }
+    }
+}
+
+/** Satu kartu item dalam daftar bulk: tipe, model, rasio, output, referensi, prompt. */
+@Composable
+private fun BulkFlowItemCard(
+    index: Int,
+    item: BulkFlowItem,
+    editable: Boolean,
+    onChange: (BulkFlowItem) -> Unit,
+    onRemove: () -> Unit,
+    onAddReference: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BulkPanel),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = BulkAccent, shape = RoundedCornerShape(8.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
+                        Text("#", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.size(7.dp))
+                Text("ITEM $index", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onRemove, contentPadding = PaddingValues(2.dp),
+                    enabled = editable
+                ) {
+                    Icon(Icons.Default.Delete, null, tint = BulkBad, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.size(3.dp))
+                    Text("HAPUS", color = BulkBad, fontSize = 8.sp)
+                }
+            }
+
+            // Tipe
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf(BulkFlowType.IMAGE, BulkFlowType.VIDEO).forEach { option ->
+                    FilterChip(
+                        selected = item.type == option,
+                        onClick = {
+                            if (!editable) return@FilterChip
+                            val model = if (option == BulkFlowType.IMAGE) BULK_IMAGE_MODELS.first() else BULK_VIDEO_MODELS.first()
+                            val ratio = if (option == BulkFlowType.IMAGE) "9:16" else "9:16"
+                            onChange(item.copy(type = option, model = model, ratio = ratio))
+                        },
+                        label = {
+                            Text(
+                                if (option == BulkFlowType.IMAGE) "Image" else "Video", fontSize = 10.sp
+                            )
+                        },
+                        enabled = editable,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                            selectedLabelColor = Color.White, labelColor = BulkMuted
+                        )
+                    )
+                }
+            }
+
+            // Model
+            BulkModelDropdown(
+                selectedModel = item.model,
+                models = if (item.type == BulkFlowType.IMAGE) BULK_IMAGE_MODELS else BULK_VIDEO_MODELS,
+                enabled = editable,
+                onModelSelected = { onChange(item.copy(model = it)) }
+            )
+
+            // Rasio
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                (if (item.type == BulkFlowType.IMAGE) BULK_IMAGE_RATIOS else BULK_VIDEO_RATIOS).forEach { ratio ->
+                    FilterChip(
+                        selected = item.ratio == ratio,
+                        onClick = { if (editable) onChange(item.copy(ratio = ratio)) },
+                        label = { Text(ratio, fontSize = 9.sp) },
+                        enabled = editable,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                            selectedLabelColor = Color.White, labelColor = BulkMuted
+                        )
+                    )
+                }
+            }
+
+            // Output
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.size(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..4).forEach { out ->
+                        FilterChip(
+                            selected = item.output == out,
+                            onClick = { if (editable) onChange(item.copy(output = out)) },
+                            label = { Text(out.toString(), fontSize = 10.sp) },
+                            enabled = editable,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Referensi
+            BulkReferenceSection(
+                item = item,
+                editable = editable,
+                onChange = onChange,
+                onAdd = onAddReference
+            )
+
+            // Prompt
+            OutlinedTextField(
+                value = item.prompt,
+                onValueChange = { if (editable) onChange(item.copy(prompt = it)) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Prompt", fontSize = 11.sp) },
+                placeholder = { Text("Instruksi gambar/video untuk item ini...", fontSize = 10.sp) },
+                minLines = 2,
+                maxLines = 4,
+                enabled = editable,
+                shape = RoundedCornerShape(10.dp)
+            )
+            Text("${item.prompt.length} karakter", color = BulkMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+        }
+    }
+}
+
+/** Referensi per item: tambah, daftar, dan penanda @imageN yang menyisip ke prompt. */
+@Composable
+private fun BulkReferenceSection(
+    item: BulkFlowItem,
+    editable: Boolean,
+    onChange: (BulkFlowItem) -> Unit,
+    onAdd: () -> Unit
+) {
+    if (item.references.isEmpty()) {
+        Button(
+            onClick = onAdd,
+            enabled = editable,
+            modifier = Modifier.fillMaxWidth().height(34.dp),
+            contentPadding = PaddingValues(6.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
+            shape = RoundedCornerShape(9.dp)
+        ) {
+            Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp), tint = BulkAccent)
+            Spacer(Modifier.size(5.dp))
+            Text("UPLOAD REFERENSI (dari mana saja)", fontSize = 9.sp)
+        }
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item.referenceNames.forEachIndexed { i, name ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Image, null, tint = BulkAccent, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.size(5.dp))
+                Text(name, color = BulkMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(
+                    onClick = {
+                        if (editable) onChange(
+                            item.copy(
+                                references = item.references.filterIndexed { idx, _ -> idx != i },
+                                referenceNames = item.referenceNames.filterIndexed { idx, _ -> idx != i }
+                            )
+                        )
+                    },
+                    contentPadding = PaddingValues(2.dp)
+                ) { Text("HAPUS", color = BulkAccent, fontSize = 8.sp) }
+            }
+        }
+        Text("SIAPKAN PENANDA", color = BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item.referenceNames.forEachIndexed { i, name ->
+                val tag = "@image${i + 1}"
+                FilterChip(
+                    selected = item.prompt.contains(tag, ignoreCase = true),
+                    onClick = {
+                        if (editable) {
+                            val next = if (item.prompt.isBlank()) tag else item.prompt.trimEnd() + " " + tag
+                            onChange(item.copy(prompt = next))
+                        }
+                    },
+                    label = { Text("$tag • ${name.take(14)}", fontSize = 8.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                        selectedLabelColor = Color.White, labelColor = BulkMuted
+                    )
+                )
+            }
+        }
+        Button(
+            onClick = onAdd,
+            enabled = editable,
+            modifier = Modifier.fillMaxWidth().height(32.dp),
+            contentPadding = PaddingValues(5.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
+            shape = RoundedCornerShape(9.dp)
+        ) {
+            Text("TAMBAH REFERENSI LAIN", fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun BulkModelDropdown(
+    selectedModel: String,
+    models: List<String>,
+    enabled: Boolean,
+    onModelSelected: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { expanded = true },
+            color = Color(0xFF222229),
+            shape = RoundedCornerShape(9.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF44444D))
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(selectedModel, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.ExpandMore, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(Color(0xFF222229))
+        ) {
+            models.forEach { model ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            model,
+                            color = if (model == selectedModel) BulkAccent else Color.White,
+                            fontSize = 11.sp
+                        )
+                    },
+                    onClick = {
+                        onModelSelected(model)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** Membangun Intent browser activity untuk satu item bulk dengan akun slot tertentu. */
+private fun buildBulkTaskIntent(context: Context, slot: Int, item: BulkFlowItem): Intent {
+    val account = GoogleFlowAccountStore.load(context).firstOrNull { it.slot == slot }
+    val accountLabel = account?.email?.ifBlank { "Akun #${slot + 1}" } ?: "Akun #${slot + 1}"
+    val duration = if (item.type == BulkFlowType.VIDEO) {
+        if (item.model.startsWith("Veo")) "8" else "10"
+    } else ""
+    val taskJson = JSONObject()
+        .put("taskId", UUID.randomUUID().toString())
+        .put("type", item.type.name)
+        .put("model", item.model)
+        .put("ratio", item.ratio)
+        .put("output", item.output)
+        .put("duration", duration)
+        .put("prompt", item.prompt.trim())
+        .put("account", accountLabel)
+        .put("accountSlot", slot)
+        .put("references", JSONArray(item.references.map { it.toString() }))
+        .put("referenceNames", JSONArray(item.referenceNames))
+        .toString()
+    return Intent(context, BulkFlowConfig.browserActivityClass(slot))
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account?.email.orEmpty())
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_USER_ID, AuthRepository.currentUserId().orEmpty())
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_ACCESS_TOKEN, AuthRepository.currentAccessToken().orEmpty())
+}
+
+private fun resolveReferenceDisplayName(context: Context, uri: Uri): String {
+    val displayName = runCatching {
+        context.contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else null
+        }
+    }.getOrNull()
+    return displayName?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: "File referensi"
+}
