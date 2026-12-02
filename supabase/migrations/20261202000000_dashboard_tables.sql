@@ -90,9 +90,16 @@ create policy dashboard_account_stats_staff_all on public.dashboard_account_stat
   using (private.has_staff_role())
   with check (private.has_staff_role());
 
--- Staff manages all dashboard videos.
-drop policy if exists dashboard_videos_staff_all on public.dashboard_videos;
-create policy dashboard_videos_staff_all on public.dashboard_videos
+-- Contoh video tampil di dashboard untuk semua authenticated user (read).
+drop policy if exists dashboard_videos_select_all on public.dashboard_videos;
+create policy dashboard_videos_select_all on public.dashboard_videos
+  for select
+  to authenticated
+  using (true);
+
+-- Hanya staff yang dapat mengelola contoh video (Admin Center → Dashboard).
+drop policy if exists dashboard_videos_staff_manage on public.dashboard_videos;
+create policy dashboard_videos_staff_manage on public.dashboard_videos
   for all
   to authenticated
   using (private.has_staff_role())
