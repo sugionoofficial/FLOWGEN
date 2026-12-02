@@ -21,7 +21,7 @@ data class SubscriptionAccount(
 )
 
 /** Hasil pemanggilan RPC: status HTTP, body mentah, dan hasil parse. */
-private data class RpcResult(val status: Int, val body: String, val parsed: Any?)
+private data class SubscriptionRpcResult(val status: Int, val body: String, val parsed: Any?)
 
 object SubscriptionAdminRepository {
     private const val TAG = "SubscriptionAdminRepository"
@@ -61,7 +61,7 @@ object SubscriptionAdminRepository {
         }
     }
 
-    private fun request(function: String, body: JSONObject, method: String): RpcResult {
+    private fun request(function: String, body: JSONObject, method: String): SubscriptionRpcResult {
         val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
         val token = AuthRepository.currentAccessToken()
@@ -91,7 +91,7 @@ object SubscriptionAdminRepository {
             else runCatching { JSONArray(response) }.getOrNull()
                 ?: runCatching { JSONObject(response) }.getOrNull()
                 ?: response.trim().trim('"')
-            return RpcResult(code, response, parsed)
+            return SubscriptionRpcResult(code, response, parsed)
         } finally {
             connection.disconnect()
         }

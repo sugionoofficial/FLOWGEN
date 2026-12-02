@@ -22,7 +22,7 @@ data class AdminUserAccount(
 )
 
 /** Hasil pemanggilan RPC: status HTTP, body mentah, dan hasil parse. */
-private data class RpcResult(val status: Int, val body: String, val parsed: Any?)
+private data class AdminRpcResult(val status: Int, val body: String, val parsed: Any?)
 
 object AdminUserRepository {
     private const val TAG = "AdminUserRepository"
@@ -76,7 +76,7 @@ object AdminUserRepository {
         }
     }
 
-    private fun request(function: String, body: JSONObject, method: String): RpcResult {
+    private fun request(function: String, body: JSONObject, method: String): AdminRpcResult {
         val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
         val token = AuthRepository.currentAccessToken()
@@ -106,7 +106,7 @@ object AdminUserRepository {
             else runCatching { JSONArray(response) }.getOrNull()
                 ?: runCatching { JSONObject(response) }.getOrNull()
                 ?: response.trim().trim('"')
-            return RpcResult(code, response, parsed)
+            return AdminRpcResult(code, response, parsed)
         } finally {
             connection.disconnect()
         }
