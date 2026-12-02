@@ -1,11 +1,11 @@
 {
-  "versionCode": 26,
-  "versionName": "0.4.13",
+  "versionCode": 27,
+  "versionName": "0.4.14",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.13 — Pembaruan otomatis: (1) Admin Center sekarang memiliki anak navigasi di bawahnya: Dashboard, User, Langganan. (2) Dashboard: 3 blok statistik sejajar (total generate gambar/video/music per akun) dan contoh video yang dapat diedit admin/owner, dipisahkan per kategori (vlog, ugc, motion, drama, produk). (3) User: edit, hapus, tambah akun user, dengan fitur banned dan suspend. (4) Langganan: 3 kartu paket (Premium 10 akun, Pertamax 30 akun, Turbo unlimited) yang tampil di menu Langganan navigasi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.13/flowgen-0.4.13.apk",
-  "sha256": "a799d8a2c3dc7138221202e52d2d628826fd7cb81025e5d14a089a2be8e2b9d9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.13",
-  "updatedAt": "2026-12-01T20:00:00Z"
+  "releaseNotes": "v0.4.14 — Pembaruan Dasbor utama: (1) Dasbor utama (Home) menampilkan blok statistik per akun: 3 blok sejajar untuk total generate gambar, video, dan music. (2) Di bawahnya, contoh video (CONTOH VIDEO) yang dikelompokkan per kategori (vlog, ugc, motion, drama, produk). (3) Data dasbor disiapkan di Supabase (dashboard_account_stats dan dashboard_videos). (4) Admin Center Dasbor diperbarui agar mengelola statistik per akun dan contoh video yang sama via Supabase.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.14/flowgen-0.4.14.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.14",
+  "updatedAt": "2026-12-02T02:50:00Z"
 }
