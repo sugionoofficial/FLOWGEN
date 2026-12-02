@@ -104,3 +104,11 @@ create policy dashboard_videos_staff_manage on public.dashboard_videos
   to authenticated
   using (private.has_staff_role())
   with check (private.has_staff_role());
+
+-- The RLS policies above rely on private.has_staff_role(). Role
+-- 'authenticated' must hold EXECUTE on the helper functions, otherwise
+-- policy evaluation fails with "permission denied" for every authenticated
+-- request (staff or not).
+grant execute on function private.has_staff_role() to authenticated;
+grant execute on function private.has_owner_role() to authenticated;
+grant execute on function private.has_active_subscription() to authenticated;
