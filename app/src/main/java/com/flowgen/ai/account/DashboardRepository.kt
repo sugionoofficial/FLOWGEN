@@ -151,7 +151,7 @@ object DashboardRepository {
     }
 
     private fun httpJson(url: String, method: String, token: String, body: JSONObject?): JSONArray {
-        val connection = (URL(url).openConnection as HttpURLConnection).apply {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
             readTimeout = 15_000

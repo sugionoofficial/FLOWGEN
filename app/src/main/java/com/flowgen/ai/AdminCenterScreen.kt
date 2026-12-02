@@ -449,7 +449,7 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                 scope.launch {
                     try {
                         DashboardRepository.insertVideo(DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url))
-                        videos = videos + item
+                        videos = videos + DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url)
                     } catch (_: Exception) { }
                 }
                 addingVideo = false
