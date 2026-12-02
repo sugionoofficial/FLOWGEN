@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.32 — Perbaikan: aplikasi tidak lagi keluar (force close) saat membuka skill Bulk Flow. Bulk Flow Studio kini tampil sebagai halaman penuh, tombol Back Android berfungsi, dan penomoran item dimulai dari 1.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.32/flowgen-0.4.32.apk",
-  "sha256": "",
+  "sha256": "6bd4e7642a3b5b9515b353f2388a009a523252160ee2bd36df28495dd75871a8",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.32",
   "updatedAt": "2026-12-02T16:00:00Z"
 }
