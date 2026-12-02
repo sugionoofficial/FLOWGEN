@@ -36,6 +36,17 @@ data class DashboardVideo(
     val url: String
 )
 
+/** Available subscription plan shown in the "subscribe first" gate card. */
+data class SubscriptionPlan(
+    val id: String,
+    val code: String,
+    val name: String,
+    val description: String,
+    val priceAmount: String,
+    val currency: String,
+    val billingPeriod: String
+)
+
 object DashboardRepository {
     suspend fun loadAccountStats(): List<DashboardAccountStats> = withContext(Dispatchers.IO) {
         val rows = request("dashboard_account_stats", "select=user_id,display_name,email,image_count,video_count,music_count&order=created_at.asc", "GET")
@@ -67,6 +78,32 @@ object DashboardRepository {
                         title = r.optString("title"),
                         category = r.optString("category", "vlog"),
                         url = r.optString("url")
+                    )
+                )
+            }
+        }
+    }
+
+    /** Active subscription plans — read by any authenticated user (RLS: is_active or staff). */
+    suspend fun loadPlans(): List<SubscriptionPlan> = withContext(Dispatchers.IO) {
+        val rows = request(
+            "subscription_plans",
+            "select=id,code,name,description,price_amount,currency,billing_period,is_active&order=price_amount.asc",
+            "GET"
+        )
+        buildList {
+            for (i in 0 until rows.length()) {
+                val r = rows.optJSONObject(i) ?: continue
+                if (!r.optBoolean("is_active", false)) continue
+                add(
+                    SubscriptionPlan(
+                        id = r.optString("id"),
+                        code = r.optString("code"),
+                        name = r.optString("name").ifBlank { r.optString("code") },
+                        description = r.optString("description"),
+                        priceAmount = r.optString("price_amount").ifBlank { "0" },
+                        currency = r.optString("currency").ifBlank { "IDR" },
+                        billingPeriod = r.optString("billing_period").ifBlank { "monthly" }
                     )
                 )
             }

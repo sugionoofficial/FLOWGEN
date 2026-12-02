@@ -74,7 +74,9 @@ fun GoogleFlowGenerateScreen(
     onStartGoogleFlowGeneration: (String, String) -> Unit,
     enabled: Boolean,
     updateAvailable: Boolean = false,
-    onUpdateClick: () -> Unit = {}
+    onUpdateClick: () -> Unit = {},
+    hasActiveSubscription: Boolean = true,
+    onRequireSubscription: () -> Unit = {}
 ) {
     var showFlowWorkspace by remember { mutableStateOf(false) }
 
@@ -361,6 +363,12 @@ fun GoogleFlowGenerateScreen(
 
             Button(
                 onClick = {
+                    // Generate requires an active subscription — show the
+                    // subscription gate if the user hasn't subscribed yet.
+                    if (!hasActiveSubscription) {
+                        onRequireSubscription()
+                        return@Button
+                    }
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
                     val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val taskJson = JSONObject()
