@@ -87,12 +87,14 @@ object AdminUserRepository {
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
                     ?: "Permintaan pengelolaan user gagal ($code).")
             }
-            return when {
-                response.isBlank() -> null
-                response.trimStart().startsWith("[") -> JSONArray(response)
-                response.trimStart().startsWith("{") -> JSONObject(response)
-                else -> response.trim().trim('"')
-            }
+            if (response.isBlank()) return null
+            // Robust parse: try array first, then object, then scalar. The old
+            // prefix check silently returned null (=> empty list) whenever the
+            // response did not start exactly with '[' or '{', which could make
+            // the User list appear empty even when Supabase returned data.
+            return runCatching { JSONArray(response) }.getOrNull()
+                ?: runCatching { JSONObject(response) }.getOrNull()
+                ?: response.trim().trim('"')
         } finally {
             connection.disconnect()
         }
