@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.15 — Pembaruan Dasbor utama: (1) Dasbor utama (Home) menampilkan blok statistik per akun: 3 blok sejajar untuk total generate gambar, video, dan music. (2) Di bawahnya, contoh video (CONTOH VIDEO) yang dikelompokkan per kategori (vlog, ugc, motion, drama, produk). (3) Kartu Google Flow dihapus dari Dasbor utama. (4) Navigasi samping (drawer) kini terbuka hanya setengah lebar layar, bukan penuh. (5) Admin Center Dasbor diperbarui agar mengelola statistik per akun dan contoh video yang sama via Supabase.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.15/flowgen-0.4.15.apk",
-  "sha256": "",
+  "sha256": "d7b125a4c5804a697a463e90a8b64d1feca5be24f5e2a533e68cfe59d44a80c5",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.15",
   "updatedAt": "2026-12-02T03:30:00Z"
 }
