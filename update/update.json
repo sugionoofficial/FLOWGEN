@@ -1,11 +1,11 @@
 {
-  "versionCode": 41,
-  "versionName": "0.4.28",
+  "versionCode": 42,
+  "versionName": "0.4.29",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.28 — Halaman Langganan (navigasi) sekarang menampilkan kartu-kartu paket langganan yang tersedia, disusun 2 sejajar per baris dengan tampilan kartu premium (badge PREMIUM pada paket tertinggi, border aksen, harga format ribuan).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.28/flowgen-0.4.28.apk",
-  "sha256": "c583a3f71355568ad52871174e293b9c8a4a1c202ce70d92188fdc020f4614fc",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.28",
-  "updatedAt": "2026-12-02T11:55:00Z"
+  "releaseNotes": "v0.4.29 — Setelah generate Google Flow berhasil, aplikasi sekarang otomatis kembali ke halaman Generate Google Flow di dalam FLOWGEN (tidak lagi tertahan di halaman Google Flow). Tombol KEMBALI KE GENERATE tetap tersedia untuk kembali lebih cepat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.29/flowgen-0.4.29.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.29",
+  "updatedAt": "2026-12-02T12:20:00Z"
 }
