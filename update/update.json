@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.29 — Setelah generate Google Flow berhasil, aplikasi sekarang otomatis kembali ke halaman Generate Google Flow di dalam FLOWGEN (tidak lagi tertahan di halaman Google Flow). Tombol KEMBALI KE GENERATE tetap tersedia untuk kembali lebih cepat.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.29/flowgen-0.4.29.apk",
-  "sha256": "",
+  "sha256": "f21fc04fe4e5b4f75a907158d21e30668c82e3e12067681d5305c34d8a10644b",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.29",
-  "updatedAt": "2026-12-02T12:20:00Z"
+  "updatedAt": "2026-12-02T12:25:00Z"
 }
