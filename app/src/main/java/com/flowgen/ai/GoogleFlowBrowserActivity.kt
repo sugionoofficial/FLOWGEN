@@ -2997,6 +2997,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         completionMonitorRunning = true
         var inspections = 0
         var downloadPolls = 0
+        var downloadStuckCount = 0
         var lastSignature = ""
         var stableInspections = 0
         val expected = taskOutputCount.coerceIn(1, 4)
@@ -3014,7 +3015,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             if (!completionMonitorRunning || isFinishing || isDestroyed) return
             if (finishIfDone()) return
             if (activeResultDownloads.get() > 0) {
-                handler.postDelayed({ downloadStep() }, 2000L)
+                handler.postDelayed({ downloadStep() }, 5000L)
                 return
             }
             val saved = downloadedResultCount.get()
@@ -3106,25 +3107,54 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val why = full.substringAfter('|', "")
                 logStep("unduh", full)
                 val progressText = "Tersimpan: " + downloadedResultCount.get() + "/" + taskOutputCount
+                // Laporan status tiap fase unduhan.
                 when (state) {
-                    "DOWNLOAD_1K_SELECTED" -> setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText")
-                    "DOWNLOAD_MENU_OPENED" -> setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText")
-                    "RESULT_OPENED" -> setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText")
+                    "DOWNLOAD_1K_SELECTED" -> { downloadStuckCount = 0
+                        setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText") }
+                    "DOWNLOAD_MENU_OPENED" -> { downloadStuckCount = 0
+                        setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText") }
+                    "RESULT_OPENED" -> { downloadStuckCount = 0
+                        setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText") }
                     "ALL_RESULTS_OPENED" -> setTaskStatus("Menunggu file unduhan", "Semua hasil sudah dibuka ($why). $progressText")
-                    "RESULT_MENU_OPENED" -> setTaskStatus("Menu hasil terbuka", "Memilih Download media… $progressText")
-                    "BACK_TO_PROJECT" -> setTaskStatus("Hasil tersimpan", "Kembali ke project untuk membuka hasil berikutnya. $progressText")
+                    "RESULT_MENU_OPENED" -> { downloadStuckCount = 0
+                        setTaskStatus("Menu hasil terbuka", "Memilih Download media… $progressText") }
+                    "BACK_TO_PROJECT" -> { downloadStuckCount = 0
+                        setTaskStatus("Hasil tersimpan", "Kembali ke project untuk membuka hasil berikutnya. $progressText") }
                     "WAITING_DOWNLOAD_FILE" -> setTaskStatus("Menunggu file unduhan", "Google Flow sedang menyiapkan file 1K. $progressText")
                     "INSPECTING" -> setTaskStatus("Inspeksi sebelum menekan", "Memastikan kontrol unduhan terlihat dan tidak tertutup… $progressText")
+                    "WAITING_FOR_DOWNLOAD_MENU" -> setTaskStatus("Menunggu menu unduhan", "Memeriksa tombol opsi hasil tiap 5 dtk hingga fungsi unduh muncul… $progressText")
                     else -> if (downloadPolls % 5 == 0) setTaskStatus("Menyiapkan unduhan hasil", "Status: $state. $progressText")
                 }
                 downloadPolls += 1
                 if (finishIfDone()) return@evaluateJavascript
+
+                // Jangan stuck di proses unduhan: sistem menginspeksi tiap 5 dtk sampai
+                // fungsi unduh muncul, lalu mengunduh seperti biasa. Bila fungsi unduh
+                // tak kunjung terpicu (menu terbuka tanpa opsi, atau 1K diklik namun
+                // file tak pernah mulai), reset flag per-hasil dan picu ulang menu unduh
+                // PADA HASIL YANG SAMA agar hasil lain tidak terlewati.
+                val stuckWaiting = state == "WAITING_FOR_DOWNLOAD_MENU" || state == "INSPECTING" ||
+                    (state == "WAITING_DOWNLOAD_FILE" && activeResultDownloads.get() == 0)
+                if (stuckWaiting) downloadStuckCount += 1 else downloadStuckCount = 0
+
                 if (downloadPolls >= 450) {
                     completionMonitorRunning = false
                     setTaskStatus("Hasil belum berhasil diunduh", "Generate selesai, tetapi file 1K tidak terkirim dalam 15 menit. $progressText", false)
                     updateGenerationHistoryFailure("Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K.")
+                } else if (downloadStuckCount >= 12) {
+                    downloadStuckCount = 0
+                    setTaskStatus("Mencoba ulang unduhan", "Fungsi unduh belum terpicu — memicu ulang menu unduh pada hasil ini… $progressText")
+                    webView.evaluateJavascript(
+                        "(function(){" +
+                        "document.querySelectorAll('[data-flowgen-1k-clicked],[data-flowgen-download-menu-clicked],[data-flowgen-more-clicked]')" +
+                        ".forEach(function(el){el.removeAttribute('data-flowgen-1k-clicked');el.removeAttribute('data-flowgen-download-menu-clicked');el.removeAttribute('data-flowgen-more-clicked');});" +
+                        "try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true}));}catch(e){}" +
+                        "})();", null)
+                    handler.postDelayed({ downloadStep() }, 1500L)
                 } else {
-                    handler.postDelayed({ downloadStep() }, 2000L)
+                    // Inspeksi rutin tiap 5 dtk; bila fungsi unduh sudah muncul,
+                    // langkah selanjutnya (klik 1K / Download media) langsung berjalan.
+                    handler.postDelayed({ downloadStep() }, 5000L)
                 }
             }
         }
