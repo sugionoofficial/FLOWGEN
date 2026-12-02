@@ -735,13 +735,14 @@ private fun UserSubscriptionDialog(
 }
 
 internal fun planPriceLabel(plan: SubscriptionPlan): String {
-    val amount = plan.priceAmount.removeSuffix(".00")
+    val amount = plan.priceAmount.toDoubleOrNull() ?: 0.0
+    val formatted = amount.toLong().toString().replace("\\B(?=(\\d{3})+(?!\\d))", ".")
     val period = when (plan.billingPeriod.lowercase()) {
         "monthly" -> "bulan"
         "yearly", "year" -> "tahun"
         else -> plan.billingPeriod
     }
-    return "Rp $amount / $period"
+    return "Rp $formatted / $period"
 }
 
 // ---- Langganan section ----

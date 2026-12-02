@@ -1,11 +1,11 @@
 {
-  "versionCode": 39,
-  "versionName": "0.4.26",
+  "versionCode": 40,
+  "versionName": "0.4.27",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.26 — Menyatukan sumber paket langganan. Admin Center → Langganan sekarang mengelola paket langsung di Supabase subscription_plans (bukan SharedPreferences lokal), sehingga nominal yang diedit muncul konsisten di menu Langganan app dan di dialog Kelola langganan halaman User. Tambahkan/hapus/aktifkan paket, dan pilih paket saat mengelola user.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.26/flowgen-0.4.26.apk",
-  "sha256": "25b141eee57514703091ae01212c7919ed196b9f0d9858442df40d22b27ed212",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.26",
-  "updatedAt": "2026-12-02T11:15:00Z"
+  "releaseNotes": "v0.4.27 — Perbaikan format nominal harga paket: menampilkan format ribuan (misal Rp 29.000 / bulan) tanpa desimal .00 di belakang, konsisten di kartu paket (menu Langganan, Admin Langganan, dan dialog Kelola langganan halaman User).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.27/flowgen-0.4.27.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.27",
+  "updatedAt": "2026-12-02T11:30:00Z"
 }
