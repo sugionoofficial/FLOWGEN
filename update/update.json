@@ -1,11 +1,11 @@
 {
-  "versionCode": 35,
-  "versionName": "0.4.22",
+  "versionCode": 36,
+  "versionName": "0.4.23",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.22 — Pembaruan halaman User (Admin Center) terkoneksi Supabase: (1) Daftar user dari Supabase real-time dengan role chip dan status akun (AKTIF/SUSPENDED/BANNED). (2) Edit user (nama tampil + role user/admin/owner) sebagai admin. (3) Tombol Aktifkan / Suspend / Banned / Hapus. (4) Kelola langganan per user (status + perpanjang hari) — terkoneksi langsung dengan status langganan di halaman Profile masing-masing user. (5) Halaman Profile menampilkan status akun (suspended/banned) dan status langganan yang sama.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.22/flowgen-0.4.22.apk",
+  "releaseNotes": "v0.4.23 — Perbaikan halaman User (Admin Center): (1) Rebuild release setelah RPC admin_list_users benar-benar deployed ke Supabase, sehingga daftar user terisi real-time dari Supabase (auth.users + profiles + user_roles + subscriptions). (2) Perbaikan parsing respons RPC yang lebih robust agar halaman User tidak bisa kosong diam-diam saat respons Supabase bukan array bersih. (3) Pola parsing yang sama diperbaiki di halaman pengelolaan langganan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.23/flowgen-0.4.23.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.22",
-  "updatedAt": "2026-12-02T08:00:00Z"
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.23",
+  "updatedAt": "2026-12-02T09:00:00Z"
 }
