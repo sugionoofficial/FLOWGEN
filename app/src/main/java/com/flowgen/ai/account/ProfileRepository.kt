@@ -16,6 +16,7 @@ import java.util.Locale
 
 data class SubscriptionInfo(
     val planName: String,
+    val planCode: String,
     val status: String,
     val startedAt: String?,
     val expiresAt: String?,
@@ -107,6 +108,7 @@ object ProfileRepository {
                 planName = plan.optString("name").takeIf { it.isNotBlank() && it != "null" }
                     ?: plan.optString("code").takeIf { it.isNotBlank() && it != "null" }
                     ?: "Paket tidak diketahui",
+                planCode = plan.optString("code").takeIf { it.isNotBlank() && it != "null" },
                 status = item.optString("status").ifBlank { "unknown" },
                 startedAt = item.optString("started_at").takeIf { it.isNotBlank() && it != "null" },
                 expiresAt = item.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },

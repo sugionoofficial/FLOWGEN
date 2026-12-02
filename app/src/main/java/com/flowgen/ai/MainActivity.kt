@@ -1076,7 +1076,13 @@ private fun FlowGenApp(
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
                     Tab.Tools -> ToolsScreen(padding)
-                    Tab.Skill -> PlaceholderScreen(padding, "Skill", "Pustaka skill yang dapat Anda aktifkan untuk alur kerja generate. Fitur ini sedang dalam tahap pengembangan.")
+                    Tab.Skill -> SkillScreen(
+                        padding = padding,
+                        planCode = subscription?.planCode,
+                        planName = subscription?.planName,
+                        hasActiveSubscription = hasActiveSubscription,
+                        onRequireSubscription = { showSubscriptionGate = true }
+                    )
                     Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
                     Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
