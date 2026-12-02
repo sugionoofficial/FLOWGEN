@@ -208,7 +208,7 @@ private fun isExpired(value: String?): Boolean = runCatching {
     value.isNullOrBlank() || !OffsetDateTime.parse(value).isAfter(OffsetDateTime.now())
 }.getOrDefault(true)
 
-private fun formatExpiry(value: String?): String {
+internal fun formatExpiry(value: String?): String {
     if (value.isNullOrBlank()) return "—"
     return runCatching {
         OffsetDateTime.parse(value).format(DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale("id", "ID")))

@@ -1635,41 +1635,55 @@ private fun ProfileScreen(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header card — avatar, name, email, role chip (exactly design-8)
-        val roleLabel = profile?.role?.uppercase() ?: "USER"
-        val isStaff = profile?.isStaff == true
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Panel),
-            shape = RoundedCornerShape(22.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(56.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center
+                // Header card — avatar, name, email, role chip + account status chip (connected to User page)
+                val roleLabel = profile?.role?.uppercase() ?: "USER"
+                val isStaff = profile?.isStaff == true
+                val accountStatus = profile?.userStatus?.uppercase() ?: "ACTIVE"
+                val accountStatusColor = when (accountStatus) {
+                    "ACTIVE" -> Color(0xFF65D69A)
+                    "SUSPENDED" -> Color(0xFFFFB454)
+                    "BANNED", "DELETED" -> Color(0xFFFF3038)
+                    else -> Color(0xFFB7B7C0)
+                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(22.dp)
                 ) {
-                    Text(
-                        (profile?.displayName ?: "FLOWGEN User").take(1).uppercase(),
-                        color = Accent,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(56.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                (profile?.displayName ?: "FLOWGEN User").take(1).uppercase(),
+                                color = Accent,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                        Spacer(Modifier.size(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
+                        }
+                        Box(
+                            Modifier.background(accountStatusColor.copy(alpha = 0.16f), CircleShape)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(accountStatus, color = accountStatusColor, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                        }
+                        Spacer(Modifier.size(6.dp))
+                        Box(
+                            Modifier.background(if (isStaff) Accent else Color(0xFF2A2A33), CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(roleLabel, color = if (isStaff) Accent else Color(0xFFB7B7C0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                        }
+                    }
                 }
-                Spacer(Modifier.size(14.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(profile?.displayName ?: "FLOWGEN User", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(profile?.email ?: AuthRepository.currentEmail().orEmpty(), color = Muted, fontSize = 11.sp)
-                }
-                Box(
-                    Modifier.background(if (isStaff) Accent else Color(0xFF2A2A33), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    Text(roleLabel, color = if (isStaff) Accent else Color(0xFFB7B7C0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                }
-            }
-        }
 
         if (accountError != null) {
             Surface(color = Color(0xFF3A2E14), shape = RoundedCornerShape(12.dp)) {
