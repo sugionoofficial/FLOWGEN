@@ -1,6 +1,5 @@
 package com.flowgen.ai
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,15 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 import com.flowgen.ai.BuildConfig
 import com.flowgen.ai.account.AdminUserAccount
@@ -98,119 +93,6 @@ data class AdminVideoItem(
     val category: String,
     val url: String
 )
-
-data class AdminPlan(
-    val code: String,
-    val name: String,
-    val price: String,
-    val maxAccounts: Int,
-    val description: String
-)
-
-data class AdminStats(
-    val imageCount: Int,
-    val videoCount: Int,
-    val musicCount: Int
-)
-
-/** Persistent local storage so admin edits survive app restarts. */
-object AdminCenterRepository {
-    private const val PREF = "flowgen_admin_center"
-
-    private fun prefs(context: Context) =
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-
-    private fun readList(context: Context, key: String): JSONArray {
-        val raw = prefs(context).getString(key, null) ?: return JSONArray()
-        return runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
-    }
-
-    private fun writeList(context: Context, key: String, array: JSONArray) {
-        prefs(context).edit().putString(key, array.toString()).apply()
-    }
-
-    // Videos
-    fun loadVideos(context: Context): List<AdminVideoItem> {
-        val rows = readList(context, "videos")
-        return (0 until rows.length()).mapNotNull { i ->
-            val r = rows.optJSONObject(i) ?: return@mapNotNull null
-            AdminVideoItem(
-                key = r.optString("key", "v$i"),
-                title = r.optString("title", ""),
-                category = r.optString("category", "vlog"),
-                url = r.optString("url", "")
-            )
-        }
-    }
-
-    fun saveVideos(context: Context, videos: List<AdminVideoItem>) {
-        val arr = JSONArray()
-        videos.forEach { v ->
-            arr.put(JSONObject()
-                .put("key", v.key)
-                .put("title", v.title)
-                .put("category", v.category)
-                .put("url", v.url))
-        }
-        writeList(context, "videos", arr)
-    }
-
-    // Plans
-    fun loadPlans(context: Context): List<AdminPlan> {
-        val rows = readList(context, "plans")
-        return if (rows.length() == 0) defaultPlans() else (0 until rows.length()).mapNotNull { i ->
-            val r = rows.optJSONObject(i) ?: return@mapNotNull null
-            AdminPlan(
-                code = r.optString("code", ""),
-                name = r.optString("name", ""),
-                price = r.optString("price", ""),
-                maxAccounts = r.optInt("max_accounts", 0),
-                description = r.optString("description", "")
-            )
-        }
-    }
-
-    fun savePlans(context: Context, plans: List<AdminPlan>) {
-        val arr = JSONArray()
-        plans.forEach { p ->
-            arr.put(JSONObject()
-                .put("code", p.code)
-                .put("name", p.name)
-                .put("price", p.price)
-                .put("max_accounts", p.maxAccounts)
-                .put("description", p.description))
-        }
-        writeList(context, "plans", arr)
-    }
-
-    // Stats
-    fun loadStats(context: Context): AdminStats {
-        val raw = prefs(context).getString("stats", null) ?: return AdminStats(0, 0, 0)
-        return runCatching {
-            val o = JSONObject(raw)
-            AdminStats(o.optInt("image", 0), o.optInt("video", 0), o.optInt("music", 0))
-        }.getOrDefault(AdminStats(0, 0, 0))
-    }
-
-    fun saveStats(context: Context, stats: AdminStats) {
-        prefs(context).edit()
-            .putString("stats", JSONObject()
-                .put("image", stats.imageCount)
-                .put("video", stats.videoCount)
-                .put("music", stats.musicCount).toString())
-            .apply()
-    }
-
-    private fun defaultPlans(): List<AdminPlan> = listOf(
-        AdminPlan("premium", "Premium", "Rp 49.000", 10, "10 akun, fitur lengkap generate."),
-        AdminPlan("pertamax", "Pertamax", "Rp 99.000", 30, "30 akun, kapasitas lebih besar."),
-        AdminPlan("turbo", "Turbo", "Rp 249.000", Int.MAX_VALUE, "Unlimited akun, akses penuh.")
-    )
-
-    fun reset(context: Context) {
-        prefs(context).edit().clear().apply()
-    }
-}
 
 // ---- Admin Center entry ----
 
@@ -866,41 +748,90 @@ internal fun planPriceLabel(plan: SubscriptionPlan): String {
 
 @Composable
 private fun AdminLanggananSection() {
-    val context = LocalContext.current
-    var plans by remember { mutableStateOf(AdminCenterRepository.loadPlans(context)) }
-    var editing by remember { mutableStateOf<AdminPlan?>(null) }
+    val scope = rememberCoroutineScope()
+    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SubscriptionPlan?>(null) }
 
-    fun persist(list: List<AdminPlan>) {
-        plans = list
-        AdminCenterRepository.savePlans(context, list)
+    fun refresh() {
+        scope.launch {
+            loading = true
+            error = null
+            runCatching { DashboardRepository.loadAllPlans() }
+                .onSuccess { plans = it }
+                .onFailure { error = it.message ?: "Gagal memuat daftar paket." }
+            loading = false
+        }
     }
 
+    LaunchedEffect(Unit) { refresh() }
+
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Kelola Paket Langganan", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text("Tampilan kartu ini muncul di menu Langganan pada navigasi.", color = AdminMuted, fontSize = 12.sp)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(plans, key = { it.code }) { plan ->
-                PlanCard(
-                    plan = plan,
-                    onEdit = { editing = plan },
-                    onDelete = { persist(plans.filterNot { it.code == plan.code }) }
-                )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Kelola Paket Langganan", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { refresh() }, enabled = !loading) { Text("Muat ulang", color = AdminAccent) }
+        }
+        Text("Paket ini muncul di menu Langganan dan sebagai pilihan paket saat mengelola user.", color = AdminMuted, fontSize = 11.sp)
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = AdminAccent)
+            }
+        } else if (error != null) {
+            Text(error.orEmpty(), color = AdminWarn, fontSize = 12.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(plans, key = { it.id }) { plan ->
+                    PlanCard(
+                        plan = plan,
+                        onEdit = { editing = plan },
+                        onDelete = {
+                            scope.launch {
+                                busy = true
+                                message = null
+                                runCatching { DashboardRepository.deletePlan(plan.id) }
+                                    .onSuccess {
+                                        refresh()
+                                        message = "Paket ${plan.name} dihapus."
+                                    }
+                                    .onFailure { message = it.message ?: "Gagal menghapus paket." }
+                                busy = false
+                            }
+                        }
+                    )
+                }
             }
         }
+        message?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
     }
 
     editing?.let { plan ->
         PlanEditDialog(
             title = "Edit paket langganan",
             initial = plan,
-            onConfirm = { updated -> persist(plans.map { if (it.code == plan.code) updated else it }); editing = null },
+            onConfirm = { updated ->
+                scope.launch {
+                    busy = true
+                    message = null
+                    runCatching { DashboardRepository.savePlan(updated) }
+                        .onSuccess {
+                            refresh()
+                            message = "Paket ${updated.name} disimpan."
+                        }
+                        .onFailure { message = it.message ?: "Gagal menyimpan paket." }
+                    busy = false
+                }
+                editing = null
+            },
             onDismiss = { editing = null }
         )
     }
 }
 
 @Composable
-private fun PlanCard(plan: AdminPlan, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun PlanCard(plan: SubscriptionPlan, onEdit: () -> Unit, onDelete: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = AdminPanel),
         shape = RoundedCornerShape(16.dp),
@@ -910,13 +841,14 @@ private fun PlanCard(plan: AdminPlan, onEdit: () -> Unit, onDelete: () -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(plan.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text(plan.code.uppercase(), color = AdminAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                if (plan.isActive) {
+                    Text("AKTIF", color = AdminGood, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            Text(plan.price, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
-            Text(
-                if (plan.maxAccounts == Int.MAX_VALUE) "Unlimited akun" else "${plan.maxAccounts} akun",
-                color = AdminMuted, fontSize = 12.sp
-            )
-            Text(plan.description, color = AdminMuted, fontSize = 12.sp)
+            Text(planPriceLabel(plan), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            plan.description.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = AdminMuted, fontSize = 12.sp)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AdminAccent) }
                 IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = AdminWarn) }
@@ -928,14 +860,16 @@ private fun PlanCard(plan: AdminPlan, onEdit: () -> Unit, onDelete: () -> Unit) 
 @Composable
 private fun PlanEditDialog(
     title: String,
-    initial: AdminPlan,
-    onConfirm: (AdminPlan) -> Unit,
+    initial: SubscriptionPlan,
+    onConfirm: (SubscriptionPlan) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember(initial.code) { mutableStateOf(initial.name) }
-    var price by remember(initial.code) { mutableStateOf(initial.price) }
-    var max by remember(initial.code) { mutableStateOf(if (initial.maxAccounts == Int.MAX_VALUE) "0" else initial.maxAccounts.toString()) }
-    var desc by remember(initial.code) { mutableStateOf(initial.description) }
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var code by remember(initial.id) { mutableStateOf(initial.code) }
+    var price by remember(initial.id) { mutableStateOf(initial.priceAmount) }
+    var active by remember(initial.id) { mutableStateOf(initial.isActive) }
+    var desc by remember(initial.id) { mutableStateOf(initial.description) }
+    var localError by remember(initial.id) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AdminPanel,
@@ -943,20 +877,42 @@ private fun PlanEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama paket") }, singleLine = true)
-                OutlinedTextField(value = price, onValueChange = { price = it }, label = { Text("Harga") }, singleLine = true)
                 OutlinedTextField(
-                    value = max,
-                    onValueChange = { max = it.filter(Char::isDigit).take(5) },
-                    label = { Text("Jumlah akun (0 = unlimited)") },
+                    value = code,
+                    onValueChange = { code = it.lowercase().replace(Regex("[^a-z0-9_]"), "_") },
+                    label = { Text("Kode (lowercase)") },
                     singleLine = true
                 )
+                OutlinedTextField(
+                    value = price,
+                    onValueChange = { price = it.filter(Char::isDigit) },
+                    label = { Text("Harga (nominal)") },
+                    singleLine = true
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Aktif", color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.weight(1f))
+                    Switch(checked = active, onCheckedChange = { active = it })
+                }
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Deskripsi") })
+                localError?.let { Text(it, color = AdminWarn, fontSize = 11.sp) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val maxVal = max.toIntOrNull() ?: 0
-                onConfirm(initial.copy(name = name, price = price, maxAccounts = if (maxVal == 0) Int.MAX_VALUE else maxVal, description = desc))
+                if (name.isBlank()) {
+                    localError = "Nama paket wajib diisi."
+                } else if (code.isBlank()) {
+                    localError = "Kode paket wajib diisi."
+                } else {
+                    onConfirm(initial.copy(
+                        code = code,
+                        name = name,
+                        description = desc,
+                        priceAmount = price.ifBlank { "0" },
+                        isActive = active
+                    ))
+                }
             }) { Text("Simpan", color = AdminAccent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
