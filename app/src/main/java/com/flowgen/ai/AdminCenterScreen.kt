@@ -72,6 +72,7 @@ import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
 import com.flowgen.ai.account.DashboardVideo
 import com.flowgen.ai.account.SubscriptionAdminRepository
+import com.flowgen.ai.account.SubscriptionPlan
 import com.flowgen.ai.auth.AuthRepository
 
 private val AdminBg = Color(0xFF09090B)
@@ -626,11 +627,11 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
     subscriptionTarget?.let { user ->
         UserSubscriptionDialog(
             account = user,
-            onConfirm = { status, days ->
+            onConfirm = { status, days, planId ->
                 scope.launch {
                     busy = true
                     message = null
-                    runCatching { SubscriptionAdminRepository.updateSubscription(user.userId, status, days) }
+                    runCatching { SubscriptionAdminRepository.updateSubscription(user.userId, status, days, planId) }
                         .onSuccess {
                             message = "Langganan ${user.email} berhasil diperbarui."
                             refresh()
@@ -763,14 +764,26 @@ private fun UserEditDialog(
 @Composable
 private fun UserSubscriptionDialog(
     account: AdminUserAccount,
-    onConfirm: (status: String, days: Int) -> Unit,
+    onConfirm: (status: String, days: Int, planId: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var status by remember(account.userId) {
-        mutableStateOf(if (account.subscriptionStatus in setOf("active", "inactive", "cancelled", "expired", "pending")) account.subscriptionStatus else "pending")
+        mutableStateOf(if (account.subscriptionStatus in setOf("active", "pending", "expired", "cancelled", "failed")) account.subscriptionStatus else "pending")
     }
     var days by remember(account.userId) { mutableStateOf("30") }
     var localError by remember(account.userId) { mutableStateOf<String?>(null) }
+    var plans by remember(account.userId) { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+    var selectedPlanId by remember(account.userId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(account.userId) {
+        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
+        val current = plans.firstOrNull {
+            it.name.equals(account.planName, ignoreCase = true) ||
+                it.code.equals(account.planName, ignoreCase = true)
+        }
+        selectedPlanId = current?.id ?: plans.firstOrNull()?.id ?: null
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AdminPanel,
@@ -779,9 +792,36 @@ private fun UserSubscriptionDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(account.email, color = AdminMuted, fontSize = 12.sp)
                 Text("Status langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
-                listOf("active", "inactive", "cancelled", "expired", "pending").forEach { option ->
+                listOf("active", "pending", "expired", "cancelled", "failed").forEach { option ->
                     TextButton(onClick = { status = option }) {
                         Text(if (status == option) "● ${option.uppercase()}" else option.uppercase(), color = if (status == option) AdminAccent else AdminMuted)
+                    }
+                }
+                Text("Paket langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (plans.isEmpty()) {
+                    Text("Tidak ada paket yang tersedia.", color = AdminMuted, fontSize = 11.sp)
+                } else {
+                    plans.forEach { plan ->
+                        val selected = selectedPlanId == plan.id
+                        Surface(
+                            onClick = { selectedPlanId = plan.id },
+                            color = if (selected) AdminAccent.copy(alpha = 0.18f) else AdminPanelAlt,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(plan.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    if (selected) {
+                                        Text("● Terpilih", color = AdminAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(planPriceLabel(plan), color = AdminMuted, fontSize = 10.sp)
+                                plan.description.takeIf { it.isNotBlank() }?.let {
+                                    Text(it, color = AdminMuted, fontSize = 9.sp)
+                                }
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -803,13 +843,23 @@ private fun UserSubscriptionDialog(
                     } else if (status == "active" && account.subscriptionStatus == "none" && dayCount < 1) {
                         localError = "Langganan baru yang aktif minimal 1 hari."
                     } else {
-                        onConfirm(status, dayCount)
+                        onConfirm(status, dayCount, selectedPlanId)
                     }
                 }
             ) { Text("Simpan", color = AdminAccent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
     )
+}
+
+internal fun planPriceLabel(plan: SubscriptionPlan): String {
+    val amount = plan.priceAmount.removeSuffix(".00")
+    val period = when (plan.billingPeriod.lowercase()) {
+        "monthly" -> "bulan"
+        "yearly", "year" -> "tahun"
+        else -> plan.billingPeriod
+    }
+    return "Rp $amount / $period"
 }
 
 // ---- Langganan section ----
