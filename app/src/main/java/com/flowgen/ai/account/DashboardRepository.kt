@@ -44,7 +44,8 @@ data class SubscriptionPlan(
     val description: String,
     val priceAmount: String,
     val currency: String,
-    val billingPeriod: String
+    val billingPeriod: String,
+    val isActive: Boolean = false
 )
 
 object DashboardRepository {
@@ -95,20 +96,62 @@ object DashboardRepository {
             for (i in 0 until rows.length()) {
                 val r = rows.optJSONObject(i) ?: continue
                 if (!r.optBoolean("is_active", false)) continue
-                add(
-                    SubscriptionPlan(
-                        id = r.optString("id"),
-                        code = r.optString("code"),
-                        name = r.optString("name").ifBlank { r.optString("code") },
-                        description = r.optString("description"),
-                        priceAmount = r.optString("price_amount").ifBlank { "0" },
-                        currency = r.optString("currency").ifBlank { "IDR" },
-                        billingPeriod = r.optString("billing_period").ifBlank { "monthly" }
-                    )
-                )
+                add(planFromRow(r))
             }
         }
     }
+
+    /** All subscription plans (including inactive) for admin management. Staff RLS allows full read. */
+    suspend fun loadAllPlans(): List<SubscriptionPlan> = withContext(Dispatchers.IO) {
+        val rows = request(
+            "subscription_plans",
+            "select=id,code,name,description,price_amount,currency,billing_period,is_active&order=price_amount.asc",
+            "GET"
+        )
+        buildList {
+            for (i in 0 until rows.length()) {
+                val r = rows.optJSONObject(i) ?: continue
+                add(planFromRow(r))
+            }
+        }
+    }
+
+    /** Create or update a subscription plan (staff only, RLS-gated). */
+    suspend fun savePlan(plan: SubscriptionPlan) {
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("code", plan.code)
+                .put("name", plan.name)
+                .put("description", plan.description)
+                .put("price_amount", plan.priceAmount.toDoubleOrNull() ?: 0)
+                .put("currency", plan.currency)
+                .put("billing_period", plan.billingPeriod)
+                .put("is_active", plan.isActive)
+            if (plan.id.isBlank()) {
+                postRow("subscription_plans", body)
+            } else {
+                patchRow("subscription_plans", body, "id=eq.${encode(plan.id)}")
+            }
+        }
+    }
+
+    /** Delete a subscription plan (staff only, RLS-gated). */
+    suspend fun deletePlan(id: String) {
+        withContext(Dispatchers.IO) {
+            deleteRow("subscription_plans", id)
+        }
+    }
+
+    private fun planFromRow(r: JSONObject): SubscriptionPlan = SubscriptionPlan(
+        id = r.optString("id"),
+        code = r.optString("code"),
+        name = r.optString("name").ifBlank { r.optString("code") },
+        description = r.optString("description"),
+        priceAmount = r.optString("price_amount").ifBlank { "0" },
+        currency = r.optString("currency").ifBlank { "IDR" },
+        billingPeriod = r.optString("billing_period").ifBlank { "monthly" },
+        isActive = r.optBoolean("is_active", false)
+    )
 
     suspend fun insertVideo(video: DashboardVideo) {
         withContext(Dispatchers.IO) {
