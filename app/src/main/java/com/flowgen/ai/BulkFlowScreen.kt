@@ -150,8 +150,7 @@ object BulkFlowController {
     val status: androidx.compose.runtime.MutableState<BulkFlowStatus> =
         mutableStateOf(BulkFlowStatus.IDLE)
     val currentIndex: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
-    val results: androidx.compose.runtime.SnapshotStateList<BulkFlowItemResult> =
-        mutableStateListOf()
+    val results = mutableStateListOf<BulkFlowItemResult>()
     val pendingLaunch: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false)
 
     private var launcher: ((BulkFlowItem, Int) -> Unit)? = null
