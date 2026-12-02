@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "v0.4.25 — Admin Center → User sekarang bisa menetapkan paket langganan ke akun user. Dialog Kelola langganan menampilkan kartu-kartu paket (Starter/Pro/Elite) yang tersedia sebagai pilihan, dan paket yang dipilih diterapkan ke subscription user. Status langganan diselaraskan dengan constraint DB (active/pending/expired/cancelled/failed). RPC admin_manage_subscription menambahkan parameter p_plan_id.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.25/flowgen-0.4.25.apk",
-  "sha256": "",
+  "sha256": "875cd2844cff6d0d8360d078e33999704c7d05d63cb5e7c308cf875ba0d7da27",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.25",
   "updatedAt": "2026-12-02T10:30:00Z"
 }
