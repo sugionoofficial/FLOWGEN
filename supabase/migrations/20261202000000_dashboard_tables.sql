@@ -112,3 +112,10 @@ create policy dashboard_videos_staff_manage on public.dashboard_videos
 grant execute on function private.has_staff_role() to authenticated;
 grant execute on function private.has_owner_role() to authenticated;
 grant execute on function private.has_active_subscription() to authenticated;
+
+-- RLS only controls which rows are visible. PostgreSQL also requires
+-- table-level privileges for the authenticated role to run SELECT/INSERT/
+-- UPDATE/DELETE at all — without these grants every write (and read) fails
+-- with "permission denied" even when the RLS policy would allow it.
+grant select, insert, update, delete on public.dashboard_account_stats to authenticated;
+grant select, insert, update, delete on public.dashboard_videos to authenticated;
