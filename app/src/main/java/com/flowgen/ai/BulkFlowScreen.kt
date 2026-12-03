@@ -416,6 +416,50 @@ fun BulkFlowScreen(
     val cancelled = BulkFlowController.status.value == BulkFlowStatus.CANCELLED
     val busy = running || done || cancelled
 
+    // ── Notifikasi (Toast) untuk event-event penting selama bulk berjalan ──────
+    // Memberi feedback saat bulk mulai, setiap batch selesai/gagal, bulk selesai,
+    // dan bulk dihentikan — agar pengguna yang berada di layar Bulk Flow selalu
+    // diberi tahu kemajuan proses yang berjalan di background.
+    val notify = fun(message: String, long: Boolean = false) {
+        android.widget.Toast.makeText(
+            context, message,
+            android.widget.Toast.LENGTH_LONG.takeIf { long } ?: android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
+    // Status berubah → notifikasi awal / akhir.
+    LaunchedEffect(BulkFlowController.status.value) {
+        when (BulkFlowController.status.value) {
+            BulkFlowStatus.RUNNING -> {
+                val batches = BulkFlowController.batches.value.size
+                val target = BulkFlowController.totalTarget.value
+                val slots = BulkFlowController.slots.value.size
+                notify("Bulk dimulai: $batches batch, $target gambar, $slots akun aktif.")
+            }
+            BulkFlowStatus.DONE -> {
+                val doneCount = BulkFlowController.doneImages.value
+                notify("Bulk selesai: $doneCount gambar tersimpan di History.", true)
+            }
+            BulkFlowStatus.CANCELLED -> {
+                notify("Bulk dihentikan. Hasil yang sudah selesai tersimpan di History.")
+            }
+            else -> {}
+        }
+    }
+    // Setiap batch kembali → notifikasi hasil batch tersebut (sukses/gagal).
+    val lastNotifiedResults = remember { mutableStateOf(0) }
+    LaunchedEffect(BulkFlowController.results.size) {
+        val size = BulkFlowController.results.size
+        if (size > 0 && size != lastNotifiedResults.value) {
+            val r = BulkFlowController.results.last()
+            if (r.success) {
+                notify("Batch #${r.index + 1} selesai: ${r.urls.size} gambar.")
+            } else {
+                notify("Batch #${r.index + 1} gagal pada akun slot ${r.slot + 1}.")
+            }
+            lastNotifiedResults.value = size
+        }
+    }
+
     // Pratinjau hasil: gabung semua URL hasil batch (berurut) jadi daftar media.
     bulkPreview?.let { (media, start) ->
         HistoryPreviewDialog(
