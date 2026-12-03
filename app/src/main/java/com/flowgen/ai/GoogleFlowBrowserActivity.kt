@@ -1890,7 +1890,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "NOT_HOME" -> Toast.makeText(this, "Buka halaman utama Google Flow atau project editor.", Toast.LENGTH_LONG).show()
                 "UNSUPPORTED" -> Toast.makeText(this, "Jenis kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
                 else -> {
-                    val reason = raw?.substringAfter('|')?.trim('"')?.orEmpty()
+                    val reason = raw?.substringAfter('|')?.trim('"') ?: ""
                     if (reason.isNotBlank()) setTaskStatus("Inspeksi step", "Menunggu target step: $reason…")
                     rescheduleStep(prompt, attempt, step)
                 }
