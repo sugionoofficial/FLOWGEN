@@ -1,11 +1,11 @@
 {
-  "versionCode": 54,
-  "versionName": "0.4.41",
+  "versionCode": 55,
+  "versionName": "0.4.42",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.41 — Credit diambil dari Google Flow, bukan credit buatan Flowgen. Credit yang ditampilkan pada blok akun (AKUN, Bulk Flow, Generate Google Flow) sekarang dibaca dari sesi WebView flow.google.com yang aktif (kuota/credit Google Flow), bukan dari credit_ledger atau paket langganan Flowgen. Credit disimpan per slot akun saat sesi Flow READY.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.41/flowgen-0.4.41.apk",
-  "sha256": "d110554a8db1c6889803f1a10fd208b5c7e805126220e73dc28a3c2d9d09e5ac",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.41",
-  "updatedAt": "2026-12-03T09:04:00Z"
+  "releaseNotes": "v0.4.42 — Perbaikan tampilan email dan credit Google Flow di blok akun. Email nama akun dan credit Google Flow sekarang muncul di setiap blok akun (AKUN, Bulk Flow, Generate Google Flow). Perbaikan akar masalah: akun disimpan di file (dibaca lintas proses browser slot) sehingga email/credit dari sesi Google Flow terbaca di proses utama, ditambah pembacaan email dari sesi Flow dan auto-refresh daftar akun.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.42/flowgen-0.4.42.apk",
+  "sha256": "aa5cdef21425a37daabccee6a70a7506588a06a259c96dcb7b656b46eb748cdf",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.42",
+  "updatedAt": "2026-12-03T09:32:00Z"
 }
