@@ -169,8 +169,10 @@ object BulkFlowConfig {
     fun maxAccounts(planCode: String?, planName: String?): Int {
         val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
         return when {
-            raw.contains("enterprise") || raw.contains("business") ||
-                raw.contains("ultimate") || raw.contains("unlimited") -> 6
+            // Turbo / unlimited → semua akun tersedia (tak terbatas).
+            raw.contains("turbo") || raw.contains("unlimited") ||
+                raw.contains("enterprise") || raw.contains("business") ||
+                raw.contains("ultimate") -> MAX_SLOTS
             raw.contains("pro") || raw.contains("premium") || raw.contains("plus") -> 3
             raw.contains("starter") || raw.contains("basic") || raw.contains("lite") -> 1
             else -> 2
@@ -359,6 +361,8 @@ fun BulkFlowScreen(
 
     val items = remember { mutableStateListOf<BulkFlowItem>() }
     val selectedSlots = remember { mutableStateListOf<Int>() }
+    // Dropdown pemilihan akun (centang = dipilih).
+    var accountMenuExpanded by remember { mutableStateOf(false) }
     var refPickerItemId by remember { mutableStateOf<String?>(null) }
     // Pratinjau hasil bulk: daftar HistoryMedia flat (berurut) + indeks awal.
     var bulkPreview by remember { mutableStateOf<Pair<List<HistoryMedia>, Int>?>(null) }
@@ -599,7 +603,7 @@ fun BulkFlowScreen(
             }
         }
 
-        // ── Akun Google Flow (multi-select, maks sesuai langganan) ──────────────
+        // ── Akun Google Flow (dropdown multi-select dengan centang, maks sesuai langganan) ──
         Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
             Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -615,28 +619,80 @@ fun BulkFlowScreen(
                         color = BulkMuted, fontSize = 10.sp
                     )
                 } else {
-                    accounts.forEach { account ->
-                        val checked = selectedSlots.contains(account.slot)
-                        val disabled = !checked && selectedSlots.size >= maxAccounts
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = !busy && !disabled) { toggleSlot(account.slot) }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = if (checked) BulkAccent else Color(0xFF33333A),
-                                shape = RoundedCornerShape(50)
-                            ) { Box(Modifier.size(8.dp)) }
-                            Spacer(Modifier.size(8.dp))
-                            Text(
-                                account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
-                                color = if (disabled) BulkMuted else Color.White, fontSize = 10.sp
-                            )
+                    Box(Modifier.fillMaxWidth()) {
+                        // Pemicu dropdown: tampilkan akun-akun terpilih (atau placeholder).
+                        val selectedLabels = accounts.filter { it.slot in selectedSlots }
+                            .map { it.email.ifBlank { "Akun #${it.slot + 1}" } }
+                        OutlinedTextField(
+                            value = if (selectedLabels.isNotEmpty()) selectedLabels.joinToString(", ")
+                            else "Pilih akun…",
+                            onValueChange = {},
+                            readOnly = true,
+                            enabled = !busy,
+                            trailingIcon = {
+                                Icon(Icons.Default.ExpandMore, null, tint = BulkMuted)
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = BulkAccent,
+                                focusedBorderColor = BulkAccent,
+                                unfocusedBorderColor = Color(0xFF33333A)
+                            ),
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { accountMenuExpanded = true }
+                        )
+                        DropdownMenu(expanded = accountMenuExpanded, onDismissRequest = { accountMenuExpanded = false }) {
+                            accounts.forEach { account ->
+                                val checked = selectedSlots.contains(account.slot)
+                                val disabled = !checked && selectedSlots.size >= maxAccounts
+                                DropdownMenuItem(
+                                    enabled = !busy && !disabled,
+                                    onClick = {
+                                        if (!disabled) toggleSlot(account.slot)
+                                    }
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        // Centang: kotak terisi bila dipilih.
+                                        Surface(
+                                            color = if (checked) BulkAccent else Color(0xFF33333A),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            if (checked) {
+                                                Text(
+                                                    "✓",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.size(8.dp)
+                                                )
+                                            } else {
+                                                Box(Modifier.size(8.dp))
+                                            }
+                                        }
+                                        Spacer(Modifier.size(8.dp))
+                                        Text(
+                                            account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
+                                            color = if (disabled) BulkMuted else Color.White,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            "#${account.slot + 1}",
+                                            color = BulkMuted,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     Text(
-                        "Pilih 1 atau lebih akun (maks $maxAccounts sesuai paket). Item dikerjakan round-robin.",
+                        "Ketuk untuk memilih 1 atau lebih akun (maks $maxAccounts sesuai paket). Item dikerjakan round-robin.",
                         color = BulkMuted, fontSize = 9.sp
                     )
                 }
