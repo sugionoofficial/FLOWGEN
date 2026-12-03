@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowgen.ai.auth.AuthRepository
+import com.flowgen.ai.account.DashboardRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -383,6 +384,13 @@ fun BulkFlowScreen(
     val selectedSlots = remember { mutableStateListOf<Int>() }
     // Runtime yang berjalan selama proses (detik).
     var elapsedSec by remember { mutableStateOf(0) }
+    // Credit (kuota) Google Flow user — ditampilkan di blok akun.
+    var creditBalance by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        creditBalance = DashboardRepository.loadCreditBalance()
+    }
+    // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
+    var accountsExpanded by remember { mutableStateOf(false) }
 
     // Opsi OUTPUT sesuai paket langganan (centang = sesuai paket, lain di-grey).
     val outputOptions = remember(planCode, planName) { BulkFlowConfig.outputOptions(planCode, planName) }
@@ -666,23 +674,30 @@ fun BulkFlowScreen(
             }
         }
 
-        // ── AKUN GOOGLE FLOW (checkbox, bukan dropdown) ────────────────────────
+        // ── AKUN GOOGLE FLOW (kolaps: klik header untuk lihat daftar email) ──────
         if (!busy) {
             Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { accountsExpanded = !accountsExpanded },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(Icons.Default.AccountCircle, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.size(6.dp))
                         Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${selectedSlots.size}/$maxAccounts dipilih", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            Icons.Default.ExpandMore, null, tint = BulkMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     if (accounts.isEmpty()) {
                         Text(
                             "Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.",
                             color = BulkMuted, fontSize = 10.sp
                         )
-                    } else {
+                    } else if (accountsExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             accounts.forEach { account ->
                                 val checked = selectedSlots.contains(account.slot)
@@ -707,14 +722,16 @@ fun BulkFlowScreen(
                                         }
                                     }
                                     Spacer(Modifier.size(9.dp))
-                                    Text(
-                                        account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
-                                        color = if (disabled) BulkMuted else Color.White,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
+                                            color = if (disabled) BulkMuted else Color.White,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("Credit Google Flow: $creditBalance", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    }
                                     Text("#${account.slot + 1}", color = BulkMuted, fontSize = 9.sp)
                                 }
                             }
@@ -722,6 +739,14 @@ fun BulkFlowScreen(
                         Text(
                             "Centang akun mana saja yang akan digunakan (maks $maxAccounts sesuai paket). " +
                                 "Satu sistem generate dijalankan ke semua akun terpilih secara paralel.",
+                            color = BulkMuted, fontSize = 9.sp
+                        )
+                    } else {
+                        val firstLabel = accounts.firstOrNull()?.let {
+                            it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
+                        } ?: ""
+                        Text(
+                            "$firstLabel  •  Credit: $creditBalance  •  klik untuk melihat daftar akun",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }
