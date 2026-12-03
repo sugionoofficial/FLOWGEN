@@ -177,7 +177,10 @@ object BulkFlowConfig {
      *    bekerja bila kolom tersebut belum diisi.
      */
     fun maxAccounts(planCode: String?, planName: String?, maxBulkAccounts: Int? = null): Int {
+        // Sumber utama: nilai data-driven dari subscription_plans.max_bulk_accounts
+        // (diatur admin per paket). Pakai ini bila tersedia (> 0).
         maxBulkAccounts?.takeIf { it > 0 }?.let { return minOf(it, MAX_SLOTS) }
+        // Fallback: pemetaan berjenjang berdasarkan kode/nama paket.
         val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
         return when {
             // Turbo / unlimited → semua akun tersedia (tak terbatas).
@@ -186,7 +189,10 @@ object BulkFlowConfig {
                 raw.contains("ultimate") -> MAX_SLOTS
             raw.contains("pro") || raw.contains("premium") || raw.contains("plus") -> 3
             raw.contains("starter") || raw.contains("basic") || raw.contains("lite") -> 1
-            else -> 2
+            // Plan tidak terdeteksi (mis. langganan belum ter-load): jangan batasi
+            // akun secara artifisial — izinkan semua slot. Admin dapat menetapkan
+            // max_bulk_accounts per paket untuk membatasi bila diperlukan.
+            else -> MAX_SLOTS
         }
     }
 

@@ -1088,7 +1088,7 @@ private fun FlowGenApp(
                     Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.Profile -> ProfileScreen(
-                        padding, profile, accountError, runtimeLabel,
+                        padding, profile, accountError, runtimeLabel, update,
                         onSignOut = ::logout,
                         onOpenSubscription = { selectedTab = Tab.Langganan }
                     )
@@ -1695,6 +1695,7 @@ private fun ProfileScreen(
     profile: UserProfile?,
     accountError: String?,
     runtimeLabel: String,
+    update: AppUpdate?,
     onSignOut: () -> Unit,
     onOpenSubscription: () -> Unit
 ) {
@@ -1798,6 +1799,34 @@ private fun ProfileScreen(
                 Spacer(Modifier.height(12.dp))
                 ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
                 ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
+            }
+        }
+
+        // Versi aplikasi card — versi terpasang (BuildConfig) vs versi terbaru (update).
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("VERSI APLIKASI", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    Spacer(Modifier.weight(1f))
+                    if (update != null) {
+                        Box(
+                            Modifier.background(Accent.copy(alpha = 0.16f), CircleShape)
+                                .padding(horizontal = 11.dp, vertical = 4.dp)
+                        ) {
+                            Text("VERSI TERBARU", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                        }
+                    }
+                }
+                ProfileInfoRow("Versi terpasang", "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+                ProfileInfoRow("Versi terbaru", update?.versionName ?: "Sudah terbaru (${BuildConfig.VERSION_NAME})")
+                if (update != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Perbarui dari rilis GitHub untuk versi ini.", color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { /* pemicu update dialog */ }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                            Text("Perbarui", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
