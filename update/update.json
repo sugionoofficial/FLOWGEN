@@ -1,11 +1,11 @@
 {
-  "versionCode": 51,
-  "versionName": "0.4.38",
+  "versionCode": 52,
+  "versionName": "0.4.39",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.38 — Usulan ulang Bulk Flow: kini satu sistem generate tunggal (bukan daftar item #1/#2/#3). Pemilihan akun lewat checkbox (centang akun mana saja yang dipakai), upload referensi, dan set parameter seperti biasa. Saat generate berjalan, halaman menampilkan proses yang dikerjakan sistem dengan animasi premium blok kecil dan runtime yang berjalan, serta di bawahnya list hasil yang sudah sukses di-download oleh sistem.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.38/flowgen-0.4.38.apk",
-  "sha256": "ba79020d2f2429538d5512c1c3b18ea2de9d16352e110d85ac6115bfd7383559",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.38",
-  "updatedAt": "2026-12-03T07:49:00Z"
+  "releaseNotes": "v0.4.39 — Setiap blok akun sekarang menampilkan nama email dan Credit Google Flow. Halaman AKUN menampilkan email + credit pada tiap akun. Di halaman Generate Google Flow dan Bulk Flow, bagian akun Google dibuat kolaps: klik header untuk melihat daftar email (dengan nama email + credit), sehingga tidak memanjang ke bawah.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.39/flowgen-0.4.39.apk",
+  "sha256": "eb2f79f875f00349c75889a7475cf9c8d0bf345ef0b10d5701ffa13711ca9f92",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.39",
+  "updatedAt": "2026-12-03T08:20:00Z"
 }
