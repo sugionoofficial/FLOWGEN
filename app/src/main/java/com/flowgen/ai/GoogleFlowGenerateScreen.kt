@@ -411,7 +411,7 @@ fun GoogleFlowGenerateScreen(
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
                     // Syarat generate video: credit minimal 10. Image tetap bisa.
                     if (type == FlowGenerateType.VIDEO &&
-                        selectedAccount?.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO) {
+                        selectedAccount?.creditNumber?.let { it in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO } == true) {
                         android.widget.Toast.makeText(
                             context,
                             "Credit tidak cukup (${selectedAccount?.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Generate video dihentikan; Generate Image masih tersedia.",

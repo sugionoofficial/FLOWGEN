@@ -510,7 +510,7 @@ fun BulkFlowScreen(
             // Syarat generate video: credit minimal 10. Image tetap bisa.
             if (item.value.type == BulkFlowType.VIDEO) {
                 val acc = accounts.firstOrNull { it.slot == slot }
-                if (acc?.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO) {
+                if (acc?.creditNumber?.let { it in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO } == true) {
                     notify("Credit tidak cukup (${acc.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Akun #${slot + 1} tidak dapat buat video; Image masih tersedia.", true)
                 }
             }
