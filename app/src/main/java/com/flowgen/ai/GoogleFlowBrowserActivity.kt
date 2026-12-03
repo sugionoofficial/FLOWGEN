@@ -1798,9 +1798,30 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'ONBOARDING_DONE';
                 }
                 // ---- step 3: tutup panel Agent (inspek sampai target, baru klik) ----
+                // Panel Agent hanya perlu ditutup jika memang terbuka. Bila panel
+                // tidak terbuka (tidak ada tombol tutup DAN tidak ada konten panel
+                // Agent), step ini dilewati ke step 4 — sebelumnya step ini macet:
+                // tombol tutup tidak pernah ditemukan sehingga __fgClickWhenFound
+                // selalu mengembalikan WAIT|target belum terlihat dan step tidak
+                // pernah maju ke verifikasi saklar / masukkan prompt.
                 if (step === 3) {
-                  const r = window.__fgClickWhenFound(findAgentPanelClose, 'tutup panel Agent');
-                  return r === 'CLICKED' ? 'AGENT_PANEL_CLOSE_CLICKED' : r;
+                  const panelClose = findAgentPanelClose();
+                  if (panelClose) {
+                    const r = window.__fgClickWhenFound(() => panelClose, 'tutup panel Agent');
+                    return r === 'CLICKED' ? 'AGENT_PANEL_CLOSE_CLICKED' : r;
+                  }
+                  // Tidak ada tombol tutup: periksa apakah panel Agent terbuka.
+                  // Jika tidak terbuka, tidak perlu ditutup — lanjut ke step 4.
+                  const agentOpen = Array.from(document.querySelectorAll('button,[role="button"]'))
+                    .filter(visible)
+                    .some(el => {
+                      const l = normalize(el.getAttribute('aria-label') || el.innerText || el.textContent);
+                      return l.includes('histori sesi') || l.includes('session history')
+                        || l.includes('setelan agen') || l.includes('agent settings')
+                        || l.includes('buka histori sesi');
+                    });
+                  if (!agentOpen) return 'AGENT_PANEL_ABSENT';
+                  return 'WAIT|panel Agent terbuka, menunggu tombol tutup';
                 }
                 // ---- step 4: saklar Agent OFF ----
                 if (step === 4) {
@@ -1893,6 +1914,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "AGENT_PANEL_CLOSE_CLICKED" -> {
                     setTaskStatus("Menutup panel Agent", "Panel chat Agent ditutup. Melanjutkan ke verifikasi saklar Agent…")
+                    rescheduleStep(prompt, attempt, 4)
+                }
+                "AGENT_PANEL_ABSENT" -> {
+                    setTaskStatus("Panel Agent tidak terbuka", "Panel Agent Flow tidak terbuka — tidak perlu ditutup. Melanjutkan ke verifikasi saklar Agent…")
                     rescheduleStep(prompt, attempt, 4)
                 }
                 "AGENT_DISABLED_CLICKED" -> {
