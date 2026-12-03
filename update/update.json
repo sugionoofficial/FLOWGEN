@@ -1,11 +1,11 @@
 {
-  "versionCode": 47,
-  "versionName": "0.4.34",
+  "versionCode": 48,
+  "versionName": "0.4.35",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.34 — Perbaikan: pemilihan akun Bulk Flow kini sinkron dengan paket langganan. Paket Turbo/Unlimited bisa memilih semua akun, dan tampilan akun menggunakan sistem dropdown dengan centang. Perbaikan kompilasi dropdown picker.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.34/flowgen-0.4.34.apk",
-  "sha256": "91c8e9ac0c091d3aeccc662840d6f8b6a4fc541cc36629ebef31960e0431441f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.34",
-  "updatedAt": "2026-12-03T05:57:00Z"
+  "releaseNotes": "v0.4.35 — Perbaikan: batas akun Bulk Flow kini data-driven dari paket langganan. Paket Turbo (unlimited) kini bisa memilih semua akun (maks 8), tidak terbatas 2 akun. Batas akun bisa diatur admin per paket via kolom max_bulk_accounts.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.35/flowgen-0.4.35.apk",
+  "sha256": "512f312a8494d7bb0f5fa9e3b77cc5042bcb9291da88d1e910de9c47ffd7ad20",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.35",
+  "updatedAt": "2026-12-03T06:16:00Z"
 }
