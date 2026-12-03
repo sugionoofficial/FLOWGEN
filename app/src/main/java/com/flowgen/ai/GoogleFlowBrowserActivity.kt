@@ -77,6 +77,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var batchIndex = -1
     /** true → berjalan di balik layar: WebView disembunyikan dari pengguna. */
     private var headless = false
+    /** true → mode penambahan akun: paksa kartu login Google, setelah sukses
+     *  langsung kembali ke FLOWGEN tanpa menampilkan halaman depan flow.google.com. */
+    private var signinOnly = false
+    /** true saat navigasi sedang berada di halaman login Google (accounts.google.com). */
+    private var onSignInPage = false
+    /** true saat mode sign-in-only sudah memulai proses penyelesaian (sekali saja). */
+    private var signinFinishing = false
     private var generationSubmitted = false
     private var historyCreationStarted = false
     private var historyCreationReady = false
@@ -354,6 +361,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         appAccessToken = intent.getStringExtra(EXTRA_APP_ACCESS_TOKEN).orEmpty()
         batchIndex = intent.getIntExtra(EXTRA_BATCH_INDEX, -1)
         headless = intent.getBooleanExtra(EXTRA_HEADLESS, false)
+        signinOnly = intent.getBooleanExtra(EXTRA_SIGNIN_ONLY, false)
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
         retryLogKey = "retry_${accountSlot}_${taskId}"
@@ -376,7 +384,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         retryCount = retryPrefs.getInt(retryLogKey, 0)
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
-        webView.loadUrl(FLOW_URL)
+        if (signinOnly) {
+            // Mode penambahan akun: paksa kartu login Google dengan membersihkan
+            // cookie sesi, lalu muat flow.google.com yang akan mengarah ke kartu
+            // login. Setelah login sukses, activity langsung diselesaikan tanpa
+            // menampilkan halaman depan flow.google.com (lihat WebViewClient).
+            onSignInPage = false
+            signinFinishing = false
+            CookieManager.getInstance().removeAllCookies {
+                if (!isFinishing && !isDestroyed) {
+                    webView.loadUrl(FLOW_URL)
+                }
+            }
+        } else {
+            webView.loadUrl(FLOW_URL)
+        }
     }
 
     private fun ensureDataDirectorySuffix() {
@@ -4153,7 +4175,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val scheme = request?.url?.scheme?.lowercase()
-                return scheme != "https" && scheme != "http"
+                if (scheme != "https" && scheme != "http") return true
+                // Mode penambahan akun: saat login Google selesai, accounts.google.com
+                // mengarah balik ke flow.google.com. Batalkan navigasi itu (agar
+                // halaman depan Flow tidak tertampil) dan langsung kembali ke FLOWGEN.
+                if (signinOnly && !signinFinishing) {
+                    val host = runCatching {
+                        android.net.Uri.parse(request?.url?.toString().orEmpty()).host.orEmpty().lowercase()
+                    }.getOrDefault("")
+                    if ((host == "flow.google.com" || host.endsWith(".flow.google.com")) && onSignInPage) {
+                        signinFinishing = true
+                        finishAfterSignIn()
+                        return true
+                    }
+                }
+                return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -4163,6 +4199,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }.getOrDefault("")
                 if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
                     googleSignInStarted = true
+                    onSignInPage = true
                     // Google sign-in requires direct user interaction; temporarily
                     // uncover the same WebView, then restore the FLOWGEN task screen.
                     taskOverlayFrame?.visibility = View.GONE
@@ -4182,6 +4219,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     android.net.Uri.parse(url.orEmpty()).host.orEmpty().lowercase()
                 }.getOrDefault("")
                 val returnedToFlow = host == "flow.google.com" || host.endsWith(".flow.google.com")
+
+                // Mode penambahan akun: jika flow.google.com langsung ter-load
+                // (sudah login / cookie belum terhapus) tanpa melalui kartu login,
+                // langsung selesaikan tanpa menampilkan halaman depan Flow.
+                if (signinOnly && returnedToFlow && !signinFinishing) {
+                    signinFinishing = true
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            setResult(RESULT_OK)
+                            finish()
+                        }
+                    }, 250L)
+                    return
+                }
 
                 if (returnedToFlow && taskPrompt.isNotBlank()) {
                     // Wait for the Flow SPA to expose real UI landmarks before automation.
@@ -4214,6 +4265,38 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Mode penambahan akun: saat login Google selesai dan redirect balik ke
+     * flow.google.com dibatalkan, ambil email dari halaman login yang sedang
+     * ditampilkan (accounts.google.com) lalu selesaikan activity agar kembali
+     * ke FLOWGEN. Halaman depan flow.google.com tidak tertampil.
+     */
+    private fun finishAfterSignIn() {
+        val script = """
+            (function() {
+              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+              const attrs = ['aria-label','title','data-email','data-email-address'];
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                for (const a of attrs) { const m = (el.getAttribute(a) || '').match(re); if (m) return m[0]; }
+              }
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                if (el.children.length > 0) continue;
+                const m = (el.textContent || '').match(re);
+                if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
+              }
+              return '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val email = raw?.trim('"')?.trim().orEmpty()
+            if (email.isNotEmpty()) {
+                runCatching { GoogleFlowAccountStore.updateEmail(this@GoogleFlowBrowserActivity, accountSlot, email) }
+            }
+            setResult(RESULT_OK)
+            if (!isFinishing && !isDestroyed) finish()
         }
     }
 
@@ -4310,6 +4393,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         /** true → activity berjalan di balik layar: WebView disembunyikan, tidak
          *  menampilkan halaman Google Flow (hanya otomatisasi di background). */
         const val EXTRA_HEADLESS = "flowgen.bulk.headless"
+        /** true → mode penambahan akun: paksa kartu login Google; setelah login
+         *  sukses langsung kembali ke FLOWGEN tanpa menampilkan flow.google.com. */
+        const val EXTRA_SIGNIN_ONLY = "flowgen.google.signin_only"
         const val FLOW_URL = "https://flow.google.com/"
     }
 }

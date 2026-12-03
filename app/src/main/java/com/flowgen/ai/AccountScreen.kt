@@ -64,7 +64,7 @@ fun AccountHubScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
 
-    fun browserIntent(account: GoogleFlowAccount, clearSession: Boolean = false): Intent {
+    fun browserIntent(account: GoogleFlowAccount, clearSession: Boolean = false, signinOnly: Boolean = false): Intent {
         val activityClass = when (account.slot) {
             0 -> GoogleFlowBrowserSlot0Activity::class.java
             1 -> GoogleFlowBrowserSlot1Activity::class.java
@@ -78,6 +78,7 @@ fun AccountHubScreen(
         return Intent(context, activityClass).apply {
             putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account.email)
             putExtra(GoogleFlowBrowserActivity.EXTRA_CLEAR_SESSION, clearSession)
+            putExtra(GoogleFlowBrowserActivity.EXTRA_SIGNIN_ONLY, signinOnly)
         }
     }
 
@@ -150,7 +151,9 @@ fun AccountHubScreen(
                     val (account, error) = GoogleFlowAccountStore.create(context)
                     if (account == null) message = error
                     else {
-                        browserLauncher.launch(browserIntent(account))
+                        // Langsung ke kartu login Google; setelah login sukses
+                        // kembali ke FLOWGEN tanpa menampilkan halaman depan Flow.
+                        browserLauncher.launch(browserIntent(account, signinOnly = true))
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
