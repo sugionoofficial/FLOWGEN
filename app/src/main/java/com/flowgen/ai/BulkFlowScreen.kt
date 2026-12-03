@@ -67,7 +67,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowgen.ai.auth.AuthRepository
-import com.flowgen.ai.account.DashboardRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -384,11 +383,6 @@ fun BulkFlowScreen(
     val selectedSlots = remember { mutableStateListOf<Int>() }
     // Runtime yang berjalan selama proses (detik).
     var elapsedSec by remember { mutableStateOf(0) }
-    // Credit (kuota) Google Flow user — ditampilkan di blok akun.
-    var creditDisplay by remember { mutableStateOf("0") }
-    LaunchedEffect(Unit) {
-        creditDisplay = DashboardRepository.loadCreditDisplay()
-    }
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
 
@@ -731,7 +725,7 @@ fun BulkFlowScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Credit: $creditDisplay", color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text("Credit: " + (account.credit.ifBlank { "—" }), color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text("#${account.slot + 1}", color = BulkMuted, fontSize = 8.sp)
                                 }
@@ -747,7 +741,7 @@ fun BulkFlowScreen(
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: $creditDisplay  •  klik untuk melihat daftar akun",
+                            "$firstLabel  •  Credit: " + (accounts.firstOrNull()?.credit?.ifBlank { "—" } ?: "—") + "  •  klik untuk melihat daftar akun",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }
