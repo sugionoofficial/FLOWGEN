@@ -36,13 +36,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import com.flowgen.ai.account.DashboardRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,12 +68,6 @@ fun AccountHubScreen(
     var googleFlowSelected by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
-    // Credit (kuota) Google Flow user — ditampilkan di setiap blok akun.
-    var creditDisplay by remember { mutableStateOf("0") }
-    LaunchedEffect(Unit) {
-        creditDisplay = DashboardRepository.loadCreditDisplay()
-    }
-
     fun refreshAccounts() {
         accounts.clear()
         accounts.addAll(GoogleFlowAccountStore.load(context))
@@ -193,7 +185,7 @@ fun AccountHubScreen(
                             Spacer(Modifier.size(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Credit Google Flow: $creditDisplay", color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Credit: " + (account.credit.ifBlank { "—" }), color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {

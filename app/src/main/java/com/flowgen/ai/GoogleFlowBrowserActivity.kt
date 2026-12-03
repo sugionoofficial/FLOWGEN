@@ -799,6 +799,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "READY" -> {
                     flowReadyMonitorRunning = false
                     setTaskStatus("Google Flow siap", "Antarmuka Flow terdeteksi. Memulai pemeriksaan project dan konfigurasi tugas…")
+                    readAndStoreFlowCredit()
                     if (historyFinalized) {
                         setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
                     } else if (generationSubmitted) {
@@ -825,6 +826,45 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Baca credit (kuota) Google Flow dari sesi WebView saat halaman READY
+     * (akun sudah login), lalu simpan per slot akun. Credit ini diambil dari
+     * tampilan Google Flow itu sendiri — bukan dari credit buatan FLOWGEN.
+     */
+    private fun readAndStoreFlowCredit() {
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '';
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+              const visible = el => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && st.display !== 'none'
+                  && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
+              };
+              // Leaf elements (tanpa anak) yang teksnya mungkin menampilkan kuota.
+              const leaves = Array.from(document.querySelectorAll('body *'))
+                .filter(el => el.children.length === 0 && visible(el))
+                .map(el => norm(el.textContent))
+                .filter(t => t.length > 0 && t.length < 120);
+              // Label eksplisit kuota/credit dulu.
+              const labelRe = /credit|kuota|quota|sisa|terbatas|balance|limit/i;
+              for (const t of leaves) { if (labelRe.test(t)) return t; }
+              // Fallback: persentase atau "sisa/tersisa/X left".
+              for (const t of leaves) {
+                if (/^\d{1,3}\s*%$/.test(t) || /left|tersisa|sisa/i.test(t)) return t;
+              }
+              return '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val credit = raw?.trim('"')?.trim().orEmpty()
+            if (credit.isNotEmpty()) {
+                runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
             }
         }
     }
@@ -4226,7 +4266,7 @@ class GoogleFlowBrowserSlot5Activity : GoogleFlowBrowserActivity() { override va
 class GoogleFlowBrowserSlot6Activity : GoogleFlowBrowserActivity() { override val accountSlot = 6 }
 class GoogleFlowBrowserSlot7Activity : GoogleFlowBrowserActivity() { override val accountSlot = 7 }
 
-data class GoogleFlowAccount(val email: String, val slot: Int)
+data class GoogleFlowAccount(val email: String, val slot: Int, val credit: String = "")
 
 object GoogleFlowAccountStore {
     private const val PREFS = "flowgen_machine_accounts"
@@ -4245,7 +4285,8 @@ object GoogleFlowAccountStore {
                         val item = json.optJSONObject(i) ?: continue
                         val email = item.optString("email").trim()
                         val slot = item.optInt("slot", -1)
-                        if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot))
+                        val credit = item.optString("credit").trim()
+                        if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot, credit))
                     }
                 }
             }.getOrDefault(emptyList())
@@ -4296,11 +4337,18 @@ object GoogleFlowAccountStore {
         persist(context, load(context).filterNot { it.email.equals(email, true) })
     }
 
+    /** Simpan credit (kuota) Google Flow yang dibaca dari sesi untuk slot tertentu. */
+    fun updateCredit(context: Context, slot: Int, credit: String) {
+        persist(context, load(context).map {
+            if (it.slot == slot) it.copy(credit = credit) else it
+        })
+    }
+
     private fun persist(context: Context, accounts: List<GoogleFlowAccount>) {
         val objects = JSONArray()
         val legacy = JSONArray()
         accounts.forEach { account ->
-            objects.put(JSONObject().put("email", account.email).put("slot", account.slot))
+            objects.put(JSONObject().put("email", account.email).put("slot", account.slot).put("credit", account.credit))
             legacy.put(account.email)
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

@@ -52,7 +52,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.flowgen.ai.account.DashboardRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -134,11 +133,6 @@ fun GoogleFlowGenerateScreen(
     val savedAccounts = remember(context) { GoogleFlowAccountStore.load(context) }
     val selectedAccounts = remember(savedAccounts) {
         mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
-    }
-    // Credit (kuota) Google Flow user — ditampilkan di blok akun.
-    var creditDisplay by remember { mutableStateOf("0") }
-    LaunchedEffect(Unit) {
-        creditDisplay = DashboardRepository.loadCreditDisplay()
     }
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
@@ -239,7 +233,7 @@ fun GoogleFlowGenerateScreen(
                                     Spacer(Modifier.size(8.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(accountLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Credit: $creditDisplay", color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text("Credit: " + (account.credit.ifBlank { "—" }), color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text("#${account.slot + 1}", color = GenerateMuted, fontSize = 8.sp)
                                 }
@@ -251,7 +245,7 @@ fun GoogleFlowGenerateScreen(
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: $creditDisplay  •  klik untuk melihat daftar",
+                            "$firstLabel  •  Credit: " + (savedAccounts.firstOrNull()?.credit?.ifBlank { "—" } ?: "—") + "  •  klik untuk melihat daftar",
                             color = GenerateMuted, fontSize = 9.sp
                         )
                     }
