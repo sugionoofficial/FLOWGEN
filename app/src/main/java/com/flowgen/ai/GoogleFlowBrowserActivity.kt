@@ -799,6 +799,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "READY" -> {
                     flowReadyMonitorRunning = false
                     setTaskStatus("Google Flow siap", "Antarmuka Flow terdeteksi. Memulai pemeriksaan project dan konfigurasi tugas…")
+                    readAndStoreFlowEmail()
                     readAndStoreFlowCredit()
                     if (historyFinalized) {
                         setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
@@ -834,6 +835,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      * Baca credit (kuota) Google Flow dari sesi WebView saat halaman READY
      * (akun sudah login), lalu simpan per slot akun. Credit ini diambil dari
      * tampilan Google Flow itu sendiri — bukan dari credit buatan FLOWGEN.
+     *
+     * Scrape elemen terlihat flow.google.com: cocokkan teks yang memuat label
+     * kuota (credit/kuota/quota/sisa/terbatas/balance/limit) atau pola angka
+     * credit / persentase. Juga cek aria-label/title karena kuota kadang
+     * hanya ada di atribut (misal tooltip atau account chip).
      */
     private fun readAndStoreFlowCredit() {
         val script = """
@@ -846,18 +852,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return r.width > 0 && r.height > 0 && st.display !== 'none'
                   && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
               };
-              // Leaf elements (tanpa anak) yang teksnya mungkin menampilkan kuota.
-              const leaves = Array.from(document.querySelectorAll('body *'))
-                .filter(el => el.children.length === 0 && visible(el))
-                .map(el => norm(el.textContent))
-                .filter(t => t.length > 0 && t.length < 120);
-              // Label eksplisit kuota/credit dulu.
-              const labelRe = /credit|kuota|quota|sisa|terbatas|balance|limit/i;
-              for (const t of leaves) { if (labelRe.test(t)) return t; }
-              // Fallback: persentase atau "sisa/tersisa/X left".
-              for (const t of leaves) {
-                if (/^\d{1,3}\s*%$/.test(t) || /left|tersisa|sisa/i.test(t)) return t;
+              const collect = () => {
+                const out = [];
+                const push = t => { const v = norm(t); if (v && v.length < 160 && !out.includes(v)) out.push(v); };
+                Array.from(document.querySelectorAll('body *')).forEach(el => {
+                  if (!visible(el)) return;
+                  if (el.children.length === 0) push(el.textContent);
+                  push(el.getAttribute('aria-label'));
+                  push(el.getAttribute('title'));
+                });
+                return out;
+              };
+              const candidates = collect();
+              const labelRe = /credit|kuota|quota|sisa|terbatas|balance|limit|usage/i;
+              // 1) Teks yang menyebut label kuota dan ada angka (mis. "12 credits", "Sisa: 5").
+              const withNumber = /[0-9]/;
+              for (const t of candidates) {
+                if (labelRe.test(t) && withNumber.test(t)) return t;
               }
+              // 2) Teks label kuota tanpa angka (mis. "Credits").
+              for (const t of candidates) { if (labelRe.test(t)) return t; }
+              // 3) Pola "N credits" / "N credit" / "N/M credits" / "N left".
+              const numCredit = /[0-9][0-9,]*\s*(credit|credits|sisa|tersisa|left)/i;
+              for (const t of candidates) { if (numCredit.test(t)) return t; }
+              // 4) Persentase.
+              for (const t of candidates) { if (/^\d{1,3}\s*%$/.test(t)) return t; }
               return '';
             })();
         """.trimIndent()
@@ -865,6 +884,50 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             val credit = raw?.trim('"')?.trim().orEmpty()
             if (credit.isNotEmpty()) {
                 runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
+            }
+        }
+    }
+
+    /**
+     * Baca email akun Google yang sedang login dari sesi WebView saat halaman
+     * READY, lalu simpan per slot akun (jika belum tersimpan). Email diambil dari
+     * atribut (aria-label/title/data-*) dan teks elemen flow.google.com yang
+     * memuat pola email Google — sumbernya Google Flow itu sendiri.
+     */
+    private fun readAndStoreFlowEmail() {
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '';
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+              const visible = el => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && st.display !== 'none'
+                  && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
+              };
+              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+              // 1) Atribut yang umum menampung email account chip / avatar.
+              const attrs = ['aria-label', 'title', 'data-email', 'data-email-address'];
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                if (!visible(el)) continue;
+                for (const a of attrs) {
+                  const m = norm(el.getAttribute(a)).match(re);
+                  if (m) return m[0];
+                }
+              }
+              // 2) Teks elemen leaf yang memuat email (abaikan email statis/placeholder).
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                if (!visible(el) || el.children.length > 0) continue;
+                const m = norm(el.textContent).match(re);
+                if (m && !/example\.com|support\.google|google\.com\/.*$/i.test(m[0])) return m[0];
+              }
+              return '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val email = raw?.trim('"')?.trim().orEmpty()
+            if (email.isNotEmpty()) {
+                runCatching { GoogleFlowAccountStore.updateEmail(this@GoogleFlowBrowserActivity, accountSlot, email) }
             }
         }
     }
@@ -4272,38 +4335,58 @@ object GoogleFlowAccountStore {
     private const val PREFS = "flowgen_machine_accounts"
     private const val KEY_V2 = "google_flow_accounts_v2"
     private const val LEGACY_KEY = "google_flow_accounts"
+    const val FILE_NAME = "google_flow_accounts.json"
     const val MAX_ACCOUNTS = 8
 
+    /**
+     * Akun disimpan di file di [Context.filesDir], bukan SharedPreferences.
+     * Browser slot berjalan di proses terpisah (:flow_account_N); proses private
+     * app berbagi data dir yang sama, sehingga file ini bisa dibaca/ditulis
+     * lintas proses. SharedPreferences MODE_PRIVATE tidak di-share lintas proses
+     * (cache per-proses), sehingga email/credit dari browser tidak pernah muncul
+     * di proses utama — itulah mengapa email/credit tidak tampil.
+     */
+    private fun accountsFile(context: Context): File =
+        File(context.filesDir, FILE_NAME)
+
+    private fun parse(json: String): List<GoogleFlowAccount> = runCatching {
+        val arr = JSONArray(json)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val email = item.optString("email").trim()
+                val slot = item.optInt("slot", -1)
+                val credit = item.optString("credit").trim()
+                if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot, credit))
+            }
+        }
+    }.getOrDefault(emptyList())
+
     fun load(context: Context): List<GoogleFlowAccount> {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val stored = prefs.getString(KEY_V2, null)
-        if (!stored.isNullOrBlank()) {
-            return runCatching {
-                val json = JSONArray(stored)
-                buildList {
-                    for (i in 0 until json.length()) {
-                        val item = json.optJSONObject(i) ?: continue
-                        val email = item.optString("email").trim()
-                        val slot = item.optInt("slot", -1)
-                        val credit = item.optString("credit").trim()
-                        if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot, credit))
+        val file = accountsFile(context)
+        if (file.exists()) {
+            return runCatching { parse(file.readText()) }.getOrDefault(emptyList())
+        }
+        // Migrasi dari SharedPreferences lama, lalu tulis ke file agar proses
+        // lain (browser slot) bisa membacanya.
+        val legacy = runCatching {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(KEY_V2, null)
+            if (!stored.isNullOrBlank()) parse(stored)
+            else {
+                val arr = JSONArray(prefs.getString(LEGACY_KEY, "[]"))
+                val migrated = mutableListOf<GoogleFlowAccount>()
+                for (i in 0 until arr.length()) {
+                    val candidateEmail = arr.optString(i).trim()
+                    val alreadyExists = migrated.any { a -> a.email.equals(candidateEmail, true) }
+                    if (candidateEmail.isNotBlank() && !alreadyExists && migrated.size < MAX_ACCOUNTS) {
+                        migrated.add(GoogleFlowAccount(candidateEmail, migrated.size))
                     }
                 }
-            }.getOrDefault(emptyList())
-        }
-        val legacy = runCatching {
-            val json = JSONArray(prefs.getString(LEGACY_KEY, "[]"))
-            val migrated = mutableListOf<GoogleFlowAccount>()
-            for (i in 0 until json.length()) {
-                val candidateEmail = json.optString(i).trim()
-                val alreadyExists = migrated.any { account -> account.email.equals(candidateEmail, true) }
-                if (candidateEmail.isNotBlank() && !alreadyExists && migrated.size < MAX_ACCOUNTS) {
-                    migrated.add(GoogleFlowAccount(candidateEmail, migrated.size))
-                }
+                migrated.toList()
             }
-            migrated.toList()
         }.getOrDefault(emptyList())
-        persist(context, legacy)
+        if (legacy.isNotEmpty()) persist(context, legacy)
         return legacy
     }
 
@@ -4344,6 +4427,15 @@ object GoogleFlowAccountStore {
         })
     }
 
+    /** Simpan email akun Google Flow yang terdeteksi dari sesi untuk slot tertentu. */
+    fun updateEmail(context: Context, slot: Int, email: String) {
+        val clean = email.trim()
+        if (clean.isEmpty()) return
+        persist(context, load(context).map {
+            if (it.slot == slot && it.email.isBlank()) it.copy(email = clean) else it
+        })
+    }
+
     private fun persist(context: Context, accounts: List<GoogleFlowAccount>) {
         val objects = JSONArray()
         val legacy = JSONArray()
@@ -4351,6 +4443,15 @@ object GoogleFlowAccountStore {
             objects.put(JSONObject().put("email", account.email).put("slot", account.slot).put("credit", account.credit))
             legacy.put(account.email)
         }
+        // Tulis langsung ke file (truncate) agar FileObserver di proses utama
+        // mendapatkan event MODIFIED dan me-refresh daftar akun.
+        val file = accountsFile(context)
+        runCatching {
+            FileOutputStream(file).use { fos ->
+                fos.write(objects.toString().toByteArray(Charsets.UTF_8))
+            }
+        }
+        // Juga tulis SharedPreferences untuk backward-compat pembaca lama.
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_V2, objects.toString())
             .putString(LEGACY_KEY, legacy.toString())

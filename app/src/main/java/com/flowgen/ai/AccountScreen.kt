@@ -36,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -60,18 +59,10 @@ fun AccountHubScreen(
     onOpenGoogleFlow: () -> Unit
 ) {
     val context = LocalContext.current
-    val accounts = remember(context) {
-        mutableStateListOf<GoogleFlowAccount>().apply {
-            addAll(GoogleFlowAccountStore.load(context))
-        }
-    }
+    val accounts = rememberFlowAccounts(context)
     var googleFlowSelected by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
-    fun refreshAccounts() {
-        accounts.clear()
-        accounts.addAll(GoogleFlowAccountStore.load(context))
-    }
 
     fun browserIntent(account: GoogleFlowAccount, clearSession: Boolean = false): Intent {
         val activityClass = when (account.slot) {
@@ -96,13 +87,18 @@ fun AccountHubScreen(
         val slot = pendingDeleteSlot
         if (result.resultCode == Activity.RESULT_OK && slot != null) {
             GoogleFlowAccountStore.removeBySlot(context, slot)
-            refreshAccounts()
             message = "Akun dan data sesi browser berhasil dihapus."
         } else if (slot != null) {
             message = "Sesi belum berhasil dibersihkan. Akun tetap disimpan."
         }
         pendingDeleteSlot = null
     }
+
+    // Tangkap hasil saat browser Google Flow kembali agar email/credit yang
+    // baru disimpan di sesi langsung muncul di daftar akun.
+    val browserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {}
 
     Column(
         Modifier.fillMaxSize().background(AccountBg).padding(padding)
@@ -154,8 +150,7 @@ fun AccountHubScreen(
                     val (account, error) = GoogleFlowAccountStore.create(context)
                     if (account == null) message = error
                     else {
-                        refreshAccounts()
-                        context.startActivity(browserIntent(account))
+                        browserLauncher.launch(browserIntent(account))
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -189,7 +184,7 @@ fun AccountHubScreen(
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {
-                                context.startActivity(browserIntent(account))
+                                browserLauncher.launch(browserIntent(account))
                             }) {
                                 Text("Buka", color = AccountAccent, fontWeight = FontWeight.Bold)
                             }
