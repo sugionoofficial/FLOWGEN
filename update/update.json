@@ -1,12 +1,11 @@
 {
-  "versionCode": 46,
-  "versionName": "0.4.33",
+  "versionCode": 47,
+  "versionName": "0.4.34",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.33 — Perbaikan: Bulk Flow kini berjalan stabil. Perbaikan brace pada buildBrowserUi yang menyebabkan crash saat kompilasi, dukungan batch output hingga 10, serta plan-aware output chips (Premium Bulk 40, Pertamax Bulk 120, Turbo Bulk custom)."
-,
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.33/flowgen-0.4.33.apk",
-  "sha256": "0ba95ffff2c219011af47dc98e3b0a5d9a025f91a5804b19a30ca1636ced3c81",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.33",
-  "updatedAt": "2026-12-03T05:25:00Z"
+  "releaseNotes": "v0.4.34 — Perbaikan: pemilihan akun Bulk Flow kini sinkron dengan paket langganan. Paket Turbo/Unlimited bisa memilih semua akun, dan tampilan akun menggunakan sistem dropdown dengan centang. Perbaikan kompilasi dropdown picker.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.34/flowgen-0.4.34.apk",
+  "sha256": "91c8e9ac0c091d3aeccc662840d6f8b6a4fc541cc36629ebef31960e0431441f",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.34",
+  "updatedAt": "2026-12-03T05:57:00Z"
 }
