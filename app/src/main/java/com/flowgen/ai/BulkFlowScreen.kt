@@ -507,6 +507,13 @@ fun BulkFlowScreen(
         } else {
             if (selectedSlots.size >= maxAccounts) return
             selectedSlots.add(slot)
+            // Syarat generate video: credit minimal 10. Image tetap bisa.
+            if (item.value.type == BulkFlowType.VIDEO) {
+                val acc = accounts.firstOrNull { it.slot == slot }
+                if (acc?.creditNumber?.let { it in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO } == true) {
+                    notify("Credit tidak cukup (${acc.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Akun #${slot + 1} tidak dapat buat video; Image masih tersedia.", true)
+                }
+            }
         }
     }
 
@@ -516,6 +523,16 @@ fun BulkFlowScreen(
             return
         }
         if (item.value.prompt.isBlank()) return
+        // Syarat generate video: setiap akun terpilih minimal credit 10. Image tetap bisa.
+        if (item.value.type == BulkFlowType.VIDEO) {
+            val lowCredit = selectedSlots.mapNotNull { slot ->
+                accounts.firstOrNull { it.slot == slot }
+            }.filter { it.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO }
+            if (lowCredit.isNotEmpty()) {
+                notify("Credit tidak cukup di akun ${lowCredit.joinToString(", ") { "#" + (it.slot + 1) + " (${it.creditNumber})" }} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}. Generate video dihentikan; Image masih tersedia.", true)
+                return
+            }
+        }
         BulkFlowController.start(listOf(item.value), selectedSlots.toList())
         elapsedSec = 0
     }
@@ -725,7 +742,7 @@ fun BulkFlowScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Credit: " + (account.credit.ifBlank { "—" }), color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text("#${account.slot + 1}", color = BulkMuted, fontSize = 8.sp)
                                 }
@@ -741,7 +758,7 @@ fun BulkFlowScreen(
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: " + (accounts.firstOrNull()?.credit?.ifBlank { "—" } ?: "—") + "  •  klik untuk melihat daftar akun",
+                            "$firstLabel  •  Credit: " + (accounts.firstOrNull()?.creditNumber?.takeIf { it >= 0 }?.toString() ?: "—") + "  •  klik untuk melihat daftar akun",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }

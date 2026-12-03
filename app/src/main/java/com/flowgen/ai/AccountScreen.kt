@@ -183,7 +183,7 @@ fun AccountHubScreen(
                             Spacer(Modifier.size(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Credit: " + (account.credit.ifBlank { "—" }), color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {
