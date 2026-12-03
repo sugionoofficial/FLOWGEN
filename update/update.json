@@ -1,11 +1,11 @@
 {
-  "versionCode": 60,
-  "versionName": "0.4.47",
+  "versionCode": 61,
+  "versionName": "0.4.48",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.47 — Credit per akun ditampilkan sebagai angka di halaman akun Google Flow. Sebelum generate VIDEO, cek credit akun terpilih: jika credit < 10, tampilkan notifikasi \"credit tidak cukup\" dan generate video dihentikan; generate IMAGE tetap diizinkan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.47/flowgen-0.4.47.apk",
-  "sha256": "b8ce541819567611d3fb4a16607d91e81d1c3386a042844a183fafabcec09f98",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.47",
-  "updatedAt": "2026-12-03T13:05:00Z"
+  "releaseNotes": "v0.4.48 — Perbaikan credit akun: saat menambahkan akun baru (mode sign-in-only), FLOWGEN kini memuat flow.google.com (WebView disembunyikan), menunggu halaman siap, lalu membaca credit + email dari panel akun sebelum menutup. Sebelumnya akun yang ditambahkan via sign-in-only tidak pernah membaca credit (hanya akun yang pernah dibuka mode normal yang punya credit).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.48/flowgen-0.4.48.apk",
+  "sha256": "ed2efabf877be637952a9553867fde86c80cf6e94b3998393fd3e5a0b28c2f62",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.48",
+  "updatedAt": "2026-12-03T13:38:00Z"
 }
