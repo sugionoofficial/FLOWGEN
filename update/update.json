@@ -1,11 +1,11 @@
 {
-  "versionCode": 57,
-  "versionName": "0.4.44",
+  "versionCode": 58,
+  "versionName": "0.4.45",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.44 — Perbaikan login dan credit Google Flow. Saat menambah akun, browser langsung ke kartu login Google (accounts.google.com), bukan halaman depan flow.google.com; setelah login sukses langsung kembali ke FLOWGEN tanpa menampilkan halaman Flow. Credit Google Flow sekarang dibaca dari menu akun (avatar pojok kanan atas) tempat sisa credit ditampilkan, bukan dari halaman utama.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.44/flowgen-0.4.44.apk",
-  "sha256": "831f41b11e4890fd3c11947b856b00e591762df84af9f8cbc25b1bf41a7fc802",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.44",
-  "updatedAt": "2026-12-03T10:12:30Z"
+  "releaseNotes": "v0.4.45 — Perbaikan pembacaan credit dan email Google Flow. Credit (mis. '50 Google Flow credits') dan email sekarang dibaca dari panel akun Google Flow (dialog Account settings) yang dibuka via avatar user-avatar pojok kanan atas. Pembukaan panel lebih reliabel dan pembacaan credit/email ditargetkan langsung ke elemen credits-count/user-email, dengan retry.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.45/flowgen-0.4.45.apk",
+  "sha256": "8a39ca2811b1822a224550e63f9393e4ca3e42062d3c14d6288eb7180f036597",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.45",
+  "updatedAt": "2026-12-03T10:38:00Z"
 }
