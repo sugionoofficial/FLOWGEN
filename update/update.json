@@ -1,11 +1,11 @@
 {
-  "versionCode": 50,
-  "versionName": "0.4.37",
+  "versionCode": 51,
+  "versionName": "0.4.38",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.37 — Perbaikan: Pemilihan akun di Bulk Flow kini tidak lagi dibatasi maksimal 2 akun saat plan/subscription tidak terdeteksi (fallback mengikuti batas maksimal akun). Profile juga sekarang menampilkan versi aplikasi terpasang dan versi terbaru, dengan tombol Perbarui saat ada update.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.37/flowgen-0.4.37.apk",
-  "sha256": "70176420f67a7c03516edffa5ec5ce7a0851eb981eff096607c0cc456911b775",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.37",
-  "updatedAt": "2026-12-03T07:14:00Z"
+  "releaseNotes": "v0.4.38 — Usulan ulang Bulk Flow: kini satu sistem generate tunggal (bukan daftar item #1/#2/#3). Pemilihan akun lewat checkbox (centang akun mana saja yang dipakai), upload referensi, dan set parameter seperti biasa. Saat generate berjalan, halaman menampilkan proses yang dikerjakan sistem dengan animasi premium blok kecil dan runtime yang berjalan, serta di bawahnya list hasil yang sudah sukses di-download oleh sistem.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.38/flowgen-0.4.38.apk",
+  "sha256": "ba79020d2f2429538d5512c1c3b18ea2de9d16352e110d85ac6115bfd7383559",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.38",
+  "updatedAt": "2026-12-03T07:49:00Z"
 }
