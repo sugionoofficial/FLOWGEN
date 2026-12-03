@@ -1,11 +1,11 @@
 {
-  "versionCode": 49,
-  "versionName": "0.4.36",
+  "versionCode": 50,
+  "versionName": "0.4.37",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.36 — Perbaikan: Bulk Flow kini memberi notifikasi di dalam aplikasi. Tersedia alert saat bulk dimulai, setiap batch selesai/gagal, bulk selesai, dan bulk dihentikan — sehingga pengguna selalu mendapat tahu kemajuan proses yang berjalan di background.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.36/flowgen-0.4.36.apk",
-  "sha256": "e2f0da70dab31b7ff387922a281f7f0f2f0039160b110d43a19d45232107fd49",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.36",
-  "updatedAt": "2026-12-03T06:32:00Z"
+  "releaseNotes": "v0.4.37 — Perbaikan: Pemilihan akun di Bulk Flow kini tidak lagi dibatasi maksimal 2 akun saat plan/subscription tidak terdeteksi (fallback mengikuti batas maksimal akun). Profile juga sekarang menampilkan versi aplikasi terpasang dan versi terbaru, dengan tombol Perbarui saat ada update.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.37/flowgen-0.4.37.apk",
+  "sha256": "70176420f67a7c03516edffa5ec5ce7a0851eb981eff096607c0cc456911b775",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.37",
+  "updatedAt": "2026-12-03T07:14:00Z"
 }
