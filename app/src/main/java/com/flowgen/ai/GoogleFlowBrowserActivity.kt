@@ -84,6 +84,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var onSignInPage = false
     /** true saat mode sign-in-only sudah memulai proses penyelesaian (sekali saja). */
     private var signinFinishing = false
+    /** true saat loop periodik update email/credit (setiap 5 detik) sedang berjalan. */
+    private var creditEmailUpdateRunning = false
     private var generationSubmitted = false
     private var historyCreationStarted = false
     private var historyCreationReady = false
@@ -242,6 +244,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             document.querySelectorAll('[data-flowgen-tap]').forEach(e => e.removeAttribute('data-flowgen-tap'));
             el.setAttribute('data-flowgen-tap', label || '1');
           };
+          // ---- Blocking-overlay close -----------------------------------------
+          // Saat generate, blok penghalang (overlay) bisa menutupi tombol target.
+          // Jika overlay punya tanda close (×), klik close dan inspeksi lagi.
+          window.__fgCloseBlockingOverlays = function() {
+            const n = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+            const visible = e => {
+              const r = e.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) return false;
+              const st = getComputedStyle(e);
+              return st.display !== 'none' && st.visibility !== 'hidden';
+            };
+            // Cari overlay yang memenuhi sebagian besar layar (blocking).
+            const overlays = Array.from(document.querySelectorAll(
+              '[role="dialog"],mat-dialog-container,[role="alertdialog"],.cdk-overlay-container,' +
+              '[class*="overlay"],[class*="backdrop"],[class*="modal"],[class*="scrim"]'
+            )).filter(e => visible(e));
+            for (const ov of overlays) {
+              const r = ov.getBoundingClientRect();
+              const coversScreen = r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.6;
+              if (!coversScreen) continue;
+              // Cari tanda close (×) pada overlay: button dengan aria-label
+              // close/tutup/batal, atau elemen .close-btn, atau simbol ×/✕.
+              const candidates = Array.from(ov.querySelectorAll('button,[role="button"],a,.close-btn,[class*="close"],[aria-label]'));
+              const closeBtn = candidates.find(b => {
+                const al = n(b.getAttribute('aria-label') || '');
+                const cl = n(b.className || '');
+                const tx = n(b.innerText || b.textContent || '');
+                if (/close|tutup|batal|cancel/.test(al) && al.length < 24) return true;
+                if (tx === '×' || tx === '✕' || tx === 'x') return true;
+                if (/close/.test(cl)) return true;
+                return false;
+              });
+              if (closeBtn) {
+                try { closeBtn.click(); return 'CLOSED'; } catch (e) {}
+              }
+            }
+            return 'NO_OVERLAY';
+          };
 
           // ---- Generation inspection ------------------------------------------
           const gNorm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -399,6 +439,92 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         } else {
             webView.loadUrl(FLOW_URL)
         }
+        // Loop periodik update email/credit setiap 5 detik (dijeda saat generate
+        // atau sign-in-only). Berjalan latar belakang, tidak mengganggu otomatisasi.
+        startCreditEmailUpdateLoop()
+    }
+
+    /**
+     * Update email/credit Google Flow secara berkala setiap 5 detik. Klik avatar
+     * untuk membuka panel akun, baca credit+email, lalu tutup panel agar tidak
+     * menghalangi. Dijeda (tidak klik avatar) selama proses generate atau
+     * sign-in-only, karena panel akun akan menghalangi download/otomatisasi.
+     */
+    private fun startCreditEmailUpdateLoop() {
+        if (creditEmailUpdateRunning) return
+        creditEmailUpdateRunning = true
+        fun tick() {
+            if (!creditEmailUpdateRunning || isFinishing || isDestroyed || !::webView.isInitialized) {
+                creditEmailUpdateRunning = false
+                return
+            }
+            // Jeda saat generate / sign-in-only: jangan klik avatar.
+            if (taskPrompt.isNotBlank() || signinOnly || googleSignInStarted) {
+                handler.postDelayed({ tick() }, 5000L)
+                return
+            }
+            updateCreditEmailOnce { handler.postDelayed({ tick() }, 5000L) }
+        }
+        tick()
+    }
+
+    /** Satu siklus: buka panel akun -> baca credit+email -> tutup panel. */
+    private fun updateCreditEmailOnce(onDone: () -> Unit) {
+        val openScript = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '0';
+              const panelOpen = Array.from(document.querySelectorAll('[role="dialog"],[aria-label]'))
+                .some(el => {
+                  const r = el.getBoundingClientRect();
+                  const al = (el.getAttribute('aria-label') || '').toLowerCase();
+                  return r.width > 0 && r.height > 0 && /account settings|account/.test(al);
+                });
+              if (panelOpen) return '1';
+              const avatar = document.querySelector(
+                'img.user-avatar, img[class*="user-avatar"], [class*="user-avatar"] img, ' +
+                '[class*="account-avatar"] img, img[class*="avatar"]'
+              );
+              if (avatar) {
+                const clickable = avatar.closest('button,[role="button"],[aria-label],a') || avatar.parentElement;
+                if (clickable) { try { clickable.click(); return '1'; } catch (e) {} }
+              }
+              return '0';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(openScript) { raw ->
+            val ok = raw?.trim('"')?.trim() == "1"
+            if (!ok) { onDone(); return@evaluateJavascript }
+            handler.postDelayed({
+                scrapeMenuCredit()
+                scrapeMenuEmail()
+                handler.postDelayed({ closeAccountPanel(); onDone() }, 400L)
+            }, 300L)
+        }
+    }
+
+    /** Tutup panel akun agar tidak menghalangi tampilan/otomatisasi. */
+    private fun closeAccountPanel() {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        val script = """
+            (function() {
+              const btns = Array.from(document.querySelectorAll('button,[role="button"],[aria-label]'));
+              for (const el of btns) {
+                const al = (el.getAttribute('aria-label') || '').toLowerCase();
+                if (/close account panel|tutup panel akun|close panel|close account/.test(al)) {
+                  try { el.click(); return '1'; } catch (e) {}
+                }
+              }
+              const panel = document.querySelector(
+                '[aria-label="Account settings"], .flow-account-panel, [class*="account-panel"], [class*="account-panel-overlay"]'
+              );
+              if (panel) {
+                const btn = panel.querySelector('button[aria-label*="close" i], .close-btn, button');
+                if (btn) { try { btn.click(); return '1'; } catch (e) {} }
+              }
+              return '0';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { }
     }
 
     private fun ensureDataDirectorySuffix() {
@@ -663,7 +789,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }.getOrDefault("")
                 if (text.isNotBlank() && text != "null") taskInspectView?.text = "🔍 " + text
             }
-            handler.postDelayed({ tick() }, 800L)
+            handler.postDelayed({ tick() }, 300L)
         }
         tick()
     }
@@ -821,8 +947,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "READY" -> {
                     flowReadyMonitorRunning = false
                     setTaskStatus("Google Flow siap", "Antarmuka Flow terdeteksi. Memulai pemeriksaan project dan konfigurasi tugas…")
-                    readAndStoreFlowEmail()
-                    readAndStoreFlowCredit()
+                    // Jangan klik avatar selama proses generate — panel akun yang
+                    // menampilkan email/credit akan menghalangi download. Klik
+                    // avatar + inspeksi email/credit hanya untuk update berkala
+                    // (setiap 5 detik) saat bukan generate, lihat loop periodik.
+                    if (taskPrompt.isBlank()) {
+                        readAndStoreFlowEmail()
+                        readAndStoreFlowCredit()
+                    }
                     if (historyFinalized) {
                         setTaskStatus("TUGAS SELESAI", "Status tugas sudah tersimpan di riwayat FLOWGEN.", false)
                     } else if (generationSubmitted) {
@@ -1053,7 +1185,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             if (credit.isNotEmpty()) {
                 runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
             } else if (attempt < 2) {
-                handler.postDelayed({ scrapeMenuCredit(attempt + 1) }, 700L)
+                handler.postDelayed({ scrapeMenuCredit(attempt + 1) }, 300L)
             }
         }
     }
@@ -1452,6 +1584,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const normalize = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               const path = location.pathname || '/';
               if (location.hostname !== 'flow.google.com') return 'NOT_FLOW';
+              // Jika ada blok penghalang dengan close (×), klik close dan inspeksi lagi.
+              if (window.__fgCloseBlockingOverlays && window.__fgCloseBlockingOverlays() === 'CLOSED')
+                return 'OVERLAY_CLOSED';
               if (path.startsWith('/project/')) {
                 const visible = el => {
                   const r = el.getBoundingClientRect(), st = getComputedStyle(el);
@@ -1647,19 +1782,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         revealGoogleFlowPage()
                         setTaskStatus("Membuka project Google Flow", "Menunggu editor project baru siap…")
                     }
-                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Editor project terbuka tetapi kotak prompt belum siap.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_SCROLL" -> {
-                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 350L)
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Teks onboarding belum mencapai bagian akhir. Lanjutkan gulir secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_SCROLL_WAIT" -> {
-                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Kartu onboarding masih menunggu tombol Lanjutkan aktif. Periksa kartu secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_NEXT" -> {
-                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 900L)
+                    if (attempt < 60) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 300L)
                     else Toast.makeText(this, "Onboarding belum selesai setelah beberapa langkah. Periksa Google Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "ONBOARDING_MANUAL" -> {
@@ -1671,7 +1806,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "Gulir teks ketentuan lalu ketuk tombol lanjut (Continue/Lanjutkan) langsung pada halaman Flow. FLOWGEN melanjutkan otomatis setelah wizard selesai."
                     )
                     if (onboardingManualWaits < 600) {
-                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 1200L)
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 300L)
                     } else {
                         setTaskStatus(
                             "Onboarding belum selesai",
@@ -1688,23 +1823,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "Kartu sambutan/onboarding terdeteksi. Ketuk tombol lanjut pada halaman Flow; otomatisasi berlanjut setelahnya."
                     )
                     if (onboardingManualWaits < 600) {
-                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 1200L)
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 300L)
                     } else {
                         setTaskStatus("Onboarding belum selesai", "Selesaikan kartu sambutan Google Flow secara manual lalu jalankan generate kembali.", false)
                     }
                 }
                 "AGENT_PANEL_CLOSE_CLICKED" -> {
                     setTaskStatus("Menutup panel Agent", "Menutup panel chat di sisi kanan sebelum mengubah mode Agent…")
-                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Panel chat Agent belum berhasil ditutup. Tutup panel kanan secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "AGENT_DISABLED_CLICKED" -> {
                     setTaskStatus("Mengaktifkan mode Toggle", "Agent Flow sudah dimatikan. Sistem memverifikasi status OFF…")
-                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Agent Flow belum berhasil dinonaktifkan. Periksa tombol Agen Flow secara manual.", Toast.LENGTH_LONG).show()
                 }
                 "AGENT_TOGGLE_WAIT" -> {
-                    if (attempt < 20) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                    if (attempt < 20) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Status Agent Flow belum dapat dipastikan. Prompt belum dimasukkan; periksa Setelan agen.", Toast.LENGTH_LONG).show()
                 }
                 "BUTTON_WAIT" -> {
@@ -1712,17 +1847,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         promptReloadAttempted = true
                         Toast.makeText(this, "Memuat ulang Google Flow satu kali…", Toast.LENGTH_SHORT).show()
                         webView.reload()
-                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 2200L)
+                        handler.postDelayed({ runPromptAutomation(prompt, 0) }, 600L)
                     } else if (attempt < 30) {
-                        handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                        handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     } else {
                         Toast.makeText(this, "Tombol Project Baru tidak ditemukan. Tekan ANALISIS UI FLOW dan kirim hasilnya.", Toast.LENGTH_LONG).show()
                     }
                 }
+                "OVERLAY_CLOSED" -> {
+                    // Blok penghalang berhasil ditutup; inspeksi lagi terus-menerus.
+                    if (attempt < 80) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 120L)
+                    else Toast.makeText(this, "Blok penghalang tidak dapat dibuka. Periksa halaman Flow secara manual.", Toast.LENGTH_LONG).show()
+                }
                 "NOT_FLOW" -> Toast.makeText(this, "Halaman bukan Google Flow. Buka kembali flow.google.com.", Toast.LENGTH_LONG).show()
                 "NOT_HOME" -> Toast.makeText(this, "Buka halaman utama Google Flow atau project editor.", Toast.LENGTH_LONG).show()
                 "UNSUPPORTED" -> Toast.makeText(this, "Jenis kotak prompt Google Flow belum didukung.", Toast.LENGTH_LONG).show()
-                else -> if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 500L)
+                else -> if (attempt < 50) handler.postDelayed({ runPromptAutomation(prompt, attempt + 1) }, 200L)
                     else Toast.makeText(this, "Google Flow belum siap. Jalankan ANALISIS UI FLOW.", Toast.LENGTH_LONG).show()
             }
         }
@@ -2315,7 +2455,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         true
                     )
                     if (consentManualWaits < 400) {
-                        handler.postDelayed({ uploadFlowReferences(0) }, 1200L)
+                        handler.postDelayed({ uploadFlowReferences(0) }, 300L)
                     } else {
                         setTaskStatus("Persetujuan belum diberikan", "Batas waktu persetujuan tercapai. Setujui kartu pada halaman Flow lalu jalankan generate kembali.", false)
                     }
@@ -2333,7 +2473,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "Mengunggah referensi",
                         "Menunggu proses upload Google Flow selesai (min. 1 menit) sebelum menyisipkan foto ke kotak prompt…"
                     )
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 2000L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     else setTaskStatus(
                         "Upload referensi gagal",
                         "Proses upload melebihi batas waktu. Generate dihentikan — jalankan generate ulang.",
@@ -2345,11 +2485,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "Persetujuan upload diklik otomatis",
                         "Kartu persetujuan hak penggunaan sudah disetujui dengan “Saya setuju, jangan tampilkan lagi” — kartu tidak akan muncul lagi dan proses upload dilanjutkan…"
                     )
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
                 "ASSET_SELECTED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
                 }
                 "REFS_FED_WAITING" -> {
@@ -2360,9 +2500,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenAssetClickDone={};window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;document.querySelectorAll('[data-flowgen-asset-picked]').forEach(function(el){el.removeAttribute('data-flowgen-asset-picked');});'RETRY';",
                             null
                         )
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     } else if (attempt < 120) {
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 800L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     } else {
                         setTaskStatus(
                             "File referensi belum masuk",
@@ -2382,9 +2522,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                                 "window.__flowgenAssetNativeTried=false;'UNLOCKED';",
                             null
                         )
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     } else if (attempt < 120) {
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     } else {
                         setTaskStatus(
                             "Pemilih file tidak terbuka",
@@ -2409,9 +2549,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                                 "window.__flowgenAssetNativeTried=false;window.__flowgenAssetNativeCount=0;window.__flowgenAssetCloseTried=false;window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;'RETRY_ASSET';",
                             null
                         )
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 500L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     } else if (attempt < 120) {
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     } else {
                         setTaskStatus(
                             "Foto belum masuk ke prompt",
@@ -2421,31 +2561,31 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
                 "PROMPT_EDITOR_WAIT", "PROMPT_COMPOSER_NOT_FOUND" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Blok prompt belum terverifikasi", "FLOWGEN tidak dapat memastikan teks prompt tetap terisi setelah memilih foto.", false)
                 }
                 "PROMPT_ADD_MENU_OPENED" -> {
                     setTaskStatus("Menu referensi terbuka", "Memeriksa pilihan Upload pada menu tombol + prompt…")
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                 }
                 "PROMPT_ADD_MENU_WAITING" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
                 }
                 "PROMPT_UPLOAD_OPTION_CLICKED" -> {
                     setTaskStatus("Membuka pemilih file", "Opsi upload dari menu + prompt dipilih. Menunggu pemilih file Android…")
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Pemilih file Android tidak terbuka", "Opsi upload prompt sudah dipilih, tetapi Android tidak memanggil file chooser. Generate dihentikan.", false)
                 }
                 "ADD_BTN_JS_TAPPED" -> {
                     setTaskStatus("Menekan tombol + referensi", "Membuka menu tambah bahan di kotak prompt…")
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     else setTaskStatus("Menu referensi tidak terbuka", "Tombol + prompt tidak membuka menu. Generate dihentikan.", false)
                 }
                 "UPLOAD_OPTION_JS_TAPPED" -> {
                     setTaskStatus("Memilih opsi upload", "Menu referensi terbuka — memilih Upload…")
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 350L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                     else setTaskStatus("Opsi upload tidak ditemukan", "Menu + prompt terbuka, tetapi opsi Upload belum terdeteksi. Generate dihentikan.", false)
                 }
                 "INSERT_WAIT_REACT" -> continueInsertPhase(
@@ -2470,10 +2610,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 )
                 "INSERT_REUPLOAD" -> {
                     setTaskStatus("Mengunggah ulang referensi", "Foto tidak muncul di Google Flow setelah 4 menit — mengunggah ulang…")
-                    handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 800L)
+                    handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 300L)
                 }
                 "PROMPT_ADD_BUTTON_NOT_FOUND" -> {
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Tombol + prompt tidak ditemukan", "Google Flow belum menampilkan tombol Tambahkan bahan ke kotak perintah.", false)
                 }
                 else -> {
@@ -2492,11 +2632,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             continueInsertPhase(attempt, 450L, title, detail)
                         } else if (phase == "CONSENT") {
                             setTaskStatus("Menyetujui kartu persetujuan", "Mengecek posisi tombol “Saya setuju, jangan tampilkan lagi” — akan diklik otomatis segera setelah posisinya stabil…")
-                            if (attempt < 160) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                            if (attempt < 160) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                             else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “Saya setuju, jangan tampilkan lagi” tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
                         } else if (attempt < 160) {
                             setTaskStatus(title, detail)
-                            handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 450L)
+                            handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
                         } else {
                             setTaskStatus(title, "Inspeksi tidak lolos: $why. Tindakan dibatalkan agar tidak menekan elemen yang salah.", false)
                         }
@@ -2547,7 +2687,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             setTaskStatus("Koordinat kontrol tidak valid", "Sistem tidak dapat menentukan posisi tombol upload.", false)
                         }
                     } else if (attempt < 120) {
-                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 700L)
+                        handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     } else {
                         setTaskStatus("Upload referensi gagal", "Kontrol upload Google Flow tidak ditemukan atau file tidak dapat dipasang. Generate dihentikan.", false)
                     }
@@ -3008,7 +3148,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     settingsNote = text
                     setTaskStatus("Parameter disesuaikan dengan Flow", text.ifBlank { "Pengaturan Flow dipakai apa adanya." } + " Melanjutkan ke Generate…")
                 }
-                handler.postDelayed({ configureFlowSettings(attempt + 1) }, 700L)
+                handler.postDelayed({ configureFlowSettings(attempt + 1) }, 300L)
                 return@evaluateJavascript
             }
             when (code) {
@@ -3018,7 +3158,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "INSPECTING" -> {
                     setTaskStatus("Inspeksi: setelan Flow", "Memastikan tombol setelan terlihat dan stabil sebelum ditekan…")
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Setelan tidak lolos inspeksi", "Kode: INSPECTING. Generate tidak dikirim.", false)
                 }
                 "INLINE_MODEL_NOT_FOUND" -> {
@@ -3044,11 +3184,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
                 "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT" -> {
                     setTaskStatus("Mengatur parameter Google Flow", "Inspeksi setelan #" + (attempt + 1) + " — $code")
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Parameter Google Flow belum terverifikasi", "Kode terakhir: $code. Sistem tidak menekan Generate karena pengaturan belum cocok.", false)
                 }
                 else -> {
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 500L)
+                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Pengaturan Google Flow gagal", "Kode terakhir: $code. Kontrol jenis, model, rasio, atau output tidak ditemukan.", false)
                 }
             }
@@ -3190,7 +3330,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     generationSubmitted = true
                     persistTaskState()
                     setTaskStatus("Tombol Generate ditekan", "Memeriksa apakah Google Flow benar-benar mulai membuat hasil…")
-                    handler.postDelayed({ verifyGenerationStarted(0) }, 2000L)
+                    handler.postDelayed({ verifyGenerationStarted(0) }, 200L)
                 }
                 "ALREADY_CLICKED" -> {
                     generationSubmitted = true
@@ -3205,7 +3345,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "INSPECTING" -> {
                     setTaskStatus("Inspeksi: tombol Generate #" + (attempt + 1), "Memastikan tombol Generate terlihat, aktif, tidak tertutup, dan posisinya stabil sebelum ditekan…")
-                    if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 500L)
+                    if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 200L)
                     else setTaskStatus("Tombol Generate tidak lolos inspeksi", "Tombol Generate tertutup atau tidak aktif. Generate tidak dikirim.", false)
                 }
                 "SETTINGS_VERIFY_WAIT" -> {
@@ -3216,7 +3356,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     } else if (settingsRecheckCount in listOf(8, 30, 60)) {
                         // Settings drifted or were never confirmed: re-run the settings
                         // inspection, which comes back here when it is done.
-                        handler.postDelayed({ configureFlowSettings(0) }, 500L)
+                        handler.postDelayed({ configureFlowSettings(0) }, 200L)
                     } else if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, nextDelay)
                     else setTaskStatus("Validasi Generate gagal", "Kode: $full. Generate tidak dikirim.", false)
                 }
@@ -3278,11 +3418,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         setTaskStatus("Generate belum terdeteksi", "Flow belum bereaksi setelah 10 detik — menekan tombol Generate sekali lagi dengan sentuhan langsung (setelah inspeksi)…")
                         dispatchNativeFlowTap(x, y)
                     }
-                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 2000L)
+                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 200L)
                 }
                 attempt < 15 -> {
                     setTaskStatus("Memeriksa awal generate", "Inspeksi #" + (attempt + 1) + ": menunggu tanda Google Flow mulai membuat hasil…")
-                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 2000L)
+                    handler.postDelayed({ verifyGenerationStarted(attempt + 1) }, 200L)
                 }
                 else -> {
                     // Nothing visible yet — keep inspecting in the long-running monitor.
@@ -3932,7 +4072,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                                 setResult(RESULT_OK, bulkResultIntent(true))
                                 finish()
                             }
-                        }, 2000L)
+                        }, 200L)
                     }
                 } else if (!isFinishing && !isDestroyed) {
                     setTaskStatus("Hasil tersimpan, riwayat sedang dicoba ulang", lastError?.message ?: "Pembaruan riwayat Supabase gagal.", true)
@@ -4183,7 +4323,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 )
                 runPromptAutomation(taskPrompt, 0)
             }
-        }, 700L)
+        }, 300L)
     }
 
     private fun configureWebView() {
@@ -4402,14 +4542,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                                 monitorGenerationFailure()
                                 waitForFlowReady(0)
                             }
-                        }, 900L)
+                        }, 300L)
                     } else {
                         handler.postDelayed({
                             if (!isFinishing && !isDestroyed) {
                                 setResult(RESULT_OK)
                                 finish()
                             }
-                        }, 700L)
+                        }, 300L)
                     }
                 }
             }
