@@ -911,6 +911,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val script = """
             (function() {
               if (location.hostname !== 'flow.google.com') return '0';
+              // Jika panel akun sudah terbuka, tidak perlu klik lagi.
+              const panelOpen = Array.from(document.querySelectorAll('[role="dialog"],[aria-label]'))
+                .some(el => {
+                  const r = el.getBoundingClientRect();
+                  const al = (el.getAttribute('aria-label') || '').toLowerCase();
+                  return r.width > 0 && r.height > 0 && /account settings|account/.test(al);
+                });
+              if (panelOpen) return '1';
+              // Pemicu menu akun adalah avatar image (class user-avatar). Klik
+              // ancestor terdekat yang bisa diklik agar panel akun terbuka.
+              const avatar = document.querySelector(
+                'img.user-avatar, img[class*="user-avatar"], [class*="user-avatar"] img, ' +
+                '[class*="account-avatar"] img, img[class*="avatar"]'
+              );
+              if (avatar) {
+                const clickable = avatar.closest('button,[role="button"],[aria-label],a') || avatar.parentElement;
+                if (clickable) { try { clickable.click(); return '1'; } catch (e) {} }
+              }
+              // Fallback: elemen pojok kanan atas dengan label account/profile.
               const W = window.innerWidth;
               const cands = Array.from(document.querySelectorAll(
                 'button,[role="button"],[aria-label],a,div,span,img'
@@ -942,13 +961,53 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(script) { raw ->
             val clicked = raw?.trim('"')?.trim() == "1"
             if (clicked) {
-                handler.postDelayed({ scrapeMenuCredit() }, 900L)
+                handler.postDelayed({
+                    scrapeMenuCredit()
+                    scrapeMenuEmail()
+                }, 1100L)
             }
         }
     }
 
-    /** Baca credit dari menu akun yang sudah terbuka. */
-    private fun scrapeMenuCredit() {
+    /** Baca email dari menu akun yang sudah terbuka (user-email / user-name area). */
+    private fun scrapeMenuEmail() {
+        if (isFinishing || isDestroyed) return
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '';
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+              const cc = document.querySelector('.user-email, [class*="user-email"], .user-details');
+              if (cc) { const m = norm(cc.textContent).match(re); if (m) return m[0]; }
+              // Fallback: email dari atribut/teks elemen terlihat di panel.
+              const attrs = ['aria-label', 'title', 'data-email', 'data-email-address'];
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                const r = el.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) continue;
+                for (const a of attrs) {
+                  const m = norm(el.getAttribute(a)).match(re);
+                  if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
+                }
+              }
+              for (const el of Array.from(document.querySelectorAll('body *'))) {
+                const r = el.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0 || el.children.length > 0) continue;
+                const m = norm(el.textContent).match(re);
+                if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
+              }
+              return '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val email = raw?.trim('"')?.trim().orEmpty()
+            if (email.isNotEmpty()) {
+                runCatching { GoogleFlowAccountStore.updateEmail(this@GoogleFlowBrowserActivity, accountSlot, email) }
+            }
+        }
+    }
+
+    /** Baca credit dari menu akun yang sudah terbuka (dengan retry jika belum muncul). */
+    private fun scrapeMenuCredit(attempt: Int = 0) {
         if (isFinishing || isDestroyed) return
         val script = """
             (function() {
@@ -960,6 +1019,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return r.width > 0 && r.height > 0 && st.display !== 'none'
                   && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
               };
+              // 1) Langsung dari span.credits-count di panel akun.
+              const cc = document.querySelector('.credits-count, [class*="credits-count"]');
+              if (cc) { const v = norm(cc.textContent); if (v && /[0-9]/.test(v)) return v; }
+              // 2) credits-row dengan aria-label "Credits display".
+              const cr = document.querySelector('[aria-label="Credits display"], .credits-row, [class*="credits-row"]');
+              if (cr) { const v = norm(cr.textContent); if (v && /[0-9]/.test(v) && /credit/i.test(v)) return v; }
+              // 3) Scrape umum elemen terlihat.
               const out = [];
               const push = t => { const v = norm(t); if (v && v.length < 200 && !out.includes(v)) out.push(v); };
               Array.from(document.querySelectorAll('body *')).forEach(el => {
@@ -986,6 +1052,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             val credit = raw?.trim('"')?.trim().orEmpty()
             if (credit.isNotEmpty()) {
                 runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
+            } else if (attempt < 2) {
+                handler.postDelayed({ scrapeMenuCredit(attempt + 1) }, 700L)
             }
         }
     }
