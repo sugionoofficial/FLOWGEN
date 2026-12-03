@@ -1,11 +1,11 @@
 {
-  "versionCode": 64,
-  "versionName": "0.4.51",
+  "versionCode": 65,
+  "versionName": "0.4.52",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.51 — Perbaikan generate berhenti sebelum tombol Generate benar-benar ditekan dan foto referensi terupload 3x. Interval inspeksi dikembalikan (delay 0 ms membuat batas 30 menit habis dalam 4 detik dan memicu upload ulang). Klik paksa hanya setelah tombol tertutup/bergeser >= 2,5 detik, file chooser kedua dibatalkan agar foto tidak terupload ganda, dan bila Flow belum bereaksi 6 detik setelah Generate, tombol ditekan sekali lagi dengan sentuhan langsung.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.51/flowgen-0.4.51.apk",
-  "sha256": "87e7af0135cdbdd03e0595ba540abd9cbb30e10cbc5bbb8a5685b1c731ff2e48",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.51",
-  "updatedAt": "2026-12-03T14:45:00Z"
+  "releaseNotes": "v0.4.52 — Email dan credit setiap akun Google Flow kini diambil otomatis di balik layar. Untuk tiap akun, FLOWGEN membuka halaman depan Google Flow secara tersembunyi, menginspeksi, menekan avatar pojok kanan atas, menginspeksi panel akun lalu menyimpan email dan credit. Berjalan berkala tiap 3 menit selama aplikasi terbuka, saat daftar akun dibuka, dan setelah akun ditambahkan — tanpa tampil di layar.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.52/flowgen-0.4.52.apk",
+  "sha256": "ce32ba6f8c9d4e05ee07a19ab50e67ac83b5f3ecd864350bfda66ff749306bb6",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.52",
+  "updatedAt": "2026-12-03T16:55:00Z"
 }
