@@ -4869,8 +4869,7 @@ object GoogleFlowAccountStore {
 
     /** Extract angka credit dari string seperti "50 Google Flow credits" / "50" -> 50. */
     private fun parseCreditNumber(credit: String): Int = runCatching {
-        credit.replace(",", "").replace(" ", "")
-            .match(/\d+/)?.groupValues?.get(0)?.toIntOrNull() ?: -1
+        Regex("\\d+").find(credit.replace(",", "").replace(" ", ""))?.value?.toIntOrNull() ?: -1
     }.getOrDefault(-1)
 
     private fun persist(context: Context, accounts: List<GoogleFlowAccount>) {
