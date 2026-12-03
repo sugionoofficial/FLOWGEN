@@ -490,6 +490,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ))
+            }
         }
         setContentView(root)
     }
@@ -2392,7 +2393,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
         val modelJson = JSONObject.quote(taskModel)
         val ratioJson = JSONObject.quote(taskRatio)
-        val outputJson = taskOutputCount.coerceIn(1, 4).toString()
+        val outputJson = taskOutputCount.coerceIn(1, 10).toString()
         val script = """
             (function() {
               const wantedType = $typeJson;
@@ -2477,7 +2478,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const sumModelOk = sumText.includes(norm(wantedModel));
                 const curRatioTok = ((sumIcons + ' ' + sumText).match(/crop_[0-9_]+/) || [''])[0];
                 const sumRatioOk = curRatioTok === norm(ratioTokenInline) || (' ' + sumPlain + ' ').includes(' ' + norm(wantedRatio) + ' ');
-                const outM = sumPlain.match(/(?:^|\s)x\s*([1-4])(?:\s|$)/);
+                const outM = sumPlain.match(/(?:^|\s)x\s*([1-9]|10)(?:\s|$)/);
                 const curOut = outM ? parseInt(outM[1], 10) : 0;
                 const sumOutOk = curOut === wantedOutputN;
                 const panelOpen = radios.length > 0 || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
@@ -2599,9 +2600,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               if (inlineControls && !settingsVisible) {
                 // Current output count shown by Flow (the "x4" chip).
-                const outputBtn = inlineButtons.find(e => /^x\s*[1-4]$/.test(plain(e)))
-                  || inlineButtons.find(e => /(^|\s)x\s*[1-4](\s|$)/.test(inlineLabel(e)) && !/banana|veo|omni|imagen|crop_|arrow_forward/.test(inlineLabel(e)));
-                const currentOutput = outputBtn ? parseInt(((plain(outputBtn) || inlineLabel(outputBtn)).match(/x\s*([1-4])/) || [])[1] || '0', 10) : 0;
+                const outputBtn = inlineButtons.find(e => /^x\s*(?:[1-9]|10)$/.test(plain(e)))
+                  || inlineButtons.find(e => /(^|\s)x\s*(?:[1-9]|10)(\s|$)/.test(inlineLabel(e)) && !/banana|veo|omni|imagen|crop_|arrow_forward/.test(inlineLabel(e)));
+                const currentOutput = outputBtn ? parseInt(((plain(outputBtn) || inlineLabel(outputBtn)).match(/x\s*([1-9]|10)/) || [])[1] || '0', 10) : 0;
                 const ratioBtn = inlineButtons.find(e => /crop_|aspect|rasio|ratio/.test(inlineLabel(e)) && !/banana|veo|omni|imagen/.test(inlineLabel(e)));
                 const currentRatioToken = ratioBtn ? ((inlineLabel(ratioBtn).match(/crop_[0-9_]+/) || [''])[0]) : '';
                 const ratioOk = ratioReadyInline || S.ratioAccepted;
@@ -2790,7 +2791,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val ratioJson = JSONObject.quote(taskRatio)
         val namesJson = JSONArray(taskReferenceNames).toString()
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
-        val outputJson = taskOutputCount.coerceIn(1, 4).toString()
+        val outputJson = taskOutputCount.coerceIn(1, 10).toString()
         val script = """
             (function() {
               const expectedPrompt = $promptJson;
@@ -2966,7 +2967,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun verifyGenerationStarted(attempt: Int) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
-        val expected = taskOutputCount.coerceIn(1, 4)
+        val expected = taskOutputCount.coerceIn(1, 10)
         val script = """
             (function() {
               const st = window.__fgGenState($expected);
@@ -3040,7 +3041,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         var downloadStuckCount = 0
         var lastSignature = ""
         var stableInspections = 0
-        val expected = taskOutputCount.coerceIn(1, 4)
+        val expected = taskOutputCount.coerceIn(1, 10)
 
         fun finishIfDone(): Boolean {
             if (downloadedResultCount.get() >= taskOutputCount && activeResultDownloads.get() == 0) {
@@ -3804,7 +3805,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if(settings)candidates.unshift((settings.innerText||settings.textContent||'').replace(/\s+/g,' ').trim());
                     for(const candidate of candidates){
                       const match=candidate.match(/(?:^|\s)x\s*(\d+)(?:\s|$)/i);
-                      if(match){const count=parseInt(match[1],10);if(count>=1&&count<=4)return count;}
+                      if(match){const count=parseInt(match[1],10);if(count>=1&&count<=10)return count;}
                     }
                     return window.__flowgenOutputCount||0;
                   };
