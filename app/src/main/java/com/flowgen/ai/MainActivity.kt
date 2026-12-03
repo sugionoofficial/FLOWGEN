@@ -287,6 +287,16 @@ private fun FlowGenRoot(
         }
     }
 
+    // Email + credit of every Google Flow account are refreshed periodically in
+    // the background (invisible WebView per account process) while FLOWGEN is open.
+    LaunchedEffect(appResumed, signedIn) {
+        if (!appResumed || !signedIn) return@LaunchedEffect
+        while (true) {
+            GoogleFlowAccountSync.syncAll(appContext)
+            delay(GoogleFlowAccountSync.PERIODIC_MS)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         if (!recoveryAccessToken.isNullOrBlank()) {
             ResetPasswordScreen(
