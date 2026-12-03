@@ -2254,34 +2254,39 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   });
                 const spinning = (!!target && !!target.querySelector(spinSel)) || tileSpinning;
                 // ---- UPLOAD INSPECTION (every 5 s, no fixed pause) ----
-                // Stop inspecting as soon as the uploaded image REALLY exists:
-                // a tile / asset with the uploaded file name whose thumbnail has
-                // finished loading and shows no spinner/progress.
+                // Stop inspecting as soon as the uploaded image REALLY exists in
+                // the project: a tile / asset with the uploaded file name that
+                // shows no spinner/progress (tidak bergantung pada status load img).
                 if (!window.__flowgenUploadConfirmed) {
-                  const imgLoaded = (root) => {
-                    if (!root) return false;
-                    const im = root.querySelector('img');
-                    return !!im && im.complete && (im.naturalWidth > 0 || im.naturalWidth === undefined);
-                  };
+                  // Tile dianggap "siap" bila tile dengan nama file ada di project
+                  // DAN tidak menunjukkan spinner/progress. TIDAK bergantung pada
+                  // status load <img> (im.complete / naturalWidth): Google Flow
+                  // merender thumbnail secara lazy / canvas sehingga naturalWidth
+                  // sering 0 — sebelumnya itu membuat readyFor tak pernah true dan
+                  // generate macet di halaman project. Keberadaan tile + tidak ada
+                  // spinner adalah isyarat upload sudah selesai.
                   const tileRootOf = (el) => {
                     let n = el;
-                    for (let i = 0; n && i < 7; i++, n = n.parentElement) {
-                      if (n.querySelector && n.querySelector('img,video')) return n;
+                    for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+                      if (n.querySelector && (n.querySelector('img,video')
+                        || /tile|asset|thumbnail/i.test(n.className || ''))) return n;
                     }
-                    return null;
+                    return el;
                   };
-                  const titleEls = Array.from(document.querySelectorAll('.footer-title,.asset-title,[class*="tile"] [class*="title"]'));
+                  const titleEls = Array.from(document.querySelectorAll(
+                    '.footer-title,.asset-title,[class*="tile"] [class*="title"],' +
+                    '[class*="tile-title"],[class*="asset-title"],[class*="name"],[class*="filename"]'
+                  ));
                   const tilesFor = name => titleEls.filter(el => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(name) + ' '))
                     .map(tileRootOf).filter(Boolean);
-                  const readyFor = name => tilesFor(name).some(t => imgLoaded(t) && !t.querySelector(spinSel))
-                    || assetItems.some(a => hasName(a, name) && imgLoaded(a) && !a.querySelector(spinSel));
+                  const readyFor = name => tilesFor(name).some(t => !t.querySelector(spinSel))
+                    || assetItems.some(a => hasName(a, name) && !a.querySelector(spinSel));
                   const readyNames = expected.filter(readyFor);
                   const namedTiles = expected.filter(name => tilesFor(name).length);
                   const readyTile = readyNames.length >= expected.length;
-                  const readyAsset = false;
                   window.__flowgenUploadInspections = (window.__flowgenUploadInspections || 0) + 1;
                   const n = window.__flowgenUploadInspections;
-                  if (readyTile || readyAsset) {
+                  if (readyTile) {
                     window.__flowgenUploadConfirmed = true;
                     window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: true,
                       reason: 'upload terkonfirmasi ' + readyNames.length + '/' + expected.length + ' (inspeksi #' + n + ')', desc: 'tile di project', x: 0, y: 0};
@@ -2291,8 +2296,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       : 'foto belum muncul di project';
                     window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: false,
                       reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
-                    // Safety net: after ~3 min of inspections without confirmation,
-                    // continue with + → photo anyway (the dialog itself is re-inspected).
+                    // Safety net: setelah ~3 min inspeksi tanpa konfirmasi,
+                    // lanjutkan dengan + → foto (dialog sendiri di-inspeksi ulang).
                     if (n < 36) return 'INSERT_INSPECT_UPLOAD|' + n + '|' + why;
                     window.__flowgenUploadConfirmed = true;
                   }
