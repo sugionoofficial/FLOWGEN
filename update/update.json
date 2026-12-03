@@ -1,11 +1,11 @@
 {
-  "versionCode": 61,
-  "versionName": "0.4.48",
+  "versionCode": 62,
+  "versionName": "0.4.49",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.48 — Perbaikan credit akun: saat menambahkan akun baru (mode sign-in-only), FLOWGEN kini memuat flow.google.com (WebView disembunyikan), menunggu halaman siap, lalu membaca credit + email dari panel akun sebelum menutup. Sebelumnya akun yang ditambahkan via sign-in-only tidak pernah membaca credit (hanya akun yang pernah dibuka mode normal yang punya credit).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.48/flowgen-0.4.48.apk",
-  "sha256": "ed2efabf877be637952a9553867fde86c80cf6e94b3998393fd3e5a0b28c2f62",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.48",
-  "updatedAt": "2026-12-03T13:38:00Z"
+  "releaseNotes": "v0.4.49 — Perbaikan generate macet di upload gambar. Konfirmasi upload referensi kini tidak bergantung pada status load thumbnail (naturalWidth) yang sering 0 karena Google Flow merender thumbnail secara lazy/canvas. Tile dianggap siap bila tile dengan nama file ada di project dan tidak menunjukkan spinner/progress, sehingga generate tidak lagi stuck di halaman project saat menunggu upload selesai.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.49/flowgen-0.4.49.apk",
+  "sha256": "a44fb8eaeee8259fc50ffec6bafa3954c940df06c3172396494b838cf60e7592",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.49",
+  "updatedAt": "2026-12-03T13:53:00Z"
 }
