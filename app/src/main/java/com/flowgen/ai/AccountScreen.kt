@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -97,9 +98,20 @@ fun AccountHubScreen(
 
     // Tangkap hasil saat browser Google Flow kembali agar email/credit yang
     // baru disimpan di sesi langsung muncul di daftar akun.
+    var lastLaunchedSlot by remember { mutableStateOf<Int?>(null) }
     val browserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) {}
+    ) {
+        // Browser slot closed → read email + credit of that account in the
+        // background (after its process released the browser activity).
+        lastLaunchedSlot?.let { GoogleFlowAccountSync.syncSlot(context, it, delayMs = 3_000L, force = true) }
+        lastLaunchedSlot = null
+    }
+
+    // Opening the Google Flow account list refreshes every account in the background.
+    LaunchedEffect(googleFlowSelected) {
+        if (googleFlowSelected) GoogleFlowAccountSync.syncAll(context)
+    }
 
     Column(
         Modifier.fillMaxSize().background(AccountBg).padding(padding)
@@ -153,6 +165,7 @@ fun AccountHubScreen(
                     else {
                         // Langsung ke kartu login Google; setelah login sukses
                         // kembali ke FLOWGEN tanpa menampilkan halaman depan Flow.
+                        lastLaunchedSlot = account.slot
                         browserLauncher.launch(browserIntent(account, signinOnly = true))
                     }
                 },
@@ -187,6 +200,7 @@ fun AccountHubScreen(
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {
+                                lastLaunchedSlot = account.slot
                                 browserLauncher.launch(browserIntent(account))
                             }) {
                                 Text("Buka", color = AccountAccent, fontWeight = FontWeight.Bold)

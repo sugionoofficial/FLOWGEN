@@ -410,6 +410,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FlowSlotProcessState.browserActivities += 1
         // Block screenshots/recording of the embedded Google session.
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_SECURE,
@@ -575,13 +576,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun ensureDataDirectorySuffix() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        synchronized(DATA_DIRECTORY_LOCK) {
-            if (!dataDirectorySuffixConfigured) {
-                WebView.setDataDirectorySuffix("flow_account_" + accountSlot)
-                dataDirectorySuffixConfigured = true
-            }
-        }
+        // Shared with the background account-sync service of the same slot process.
+        FlowWebViewDataDir.ensure(accountSlot)
     }
 
     private fun showUnsupportedVersion() {
@@ -4799,6 +4795,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        FlowSlotProcessState.browserActivities = (FlowSlotProcessState.browserActivities - 1).coerceAtLeast(0)
         handler.removeCallbacksAndMessages(null)
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
@@ -4813,8 +4810,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     companion object {
-        private val DATA_DIRECTORY_LOCK = Any()
-        @Volatile private var dataDirectorySuffixConfigured = false
 
         const val EXTRA_EMAIL = "flowgen.google.email"
         const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
@@ -4927,7 +4922,24 @@ object GoogleFlowAccountStore {
         return legacy
     }
 
-    fun create(context: Context): Pair<GoogleFlowAccount?, String?> {
+    private val jvmLock = Any()
+
+    /**
+     * Read-modify-write under a cross-process file lock: the main process and up to
+     * 8 slot processes (browser + background sync) write this file; without the
+     * lock a concurrent write could be read half-written and wipe the account list.
+     */
+    private inline fun <T> locked(context: Context, block: () -> T): T = synchronized(jvmLock) {
+        val lockFile = File(context.filesDir, "google_flow_accounts.lock")
+        val raf = runCatching { java.io.RandomAccessFile(lockFile, "rw") }.getOrNull()
+            ?: return@synchronized block()
+        raf.use { file ->
+            val lock = runCatching { file.channel.lock() }.getOrNull()
+            try { block() } finally { runCatching { lock?.release() } }
+        }
+    }
+
+    fun create(context: Context): Pair<GoogleFlowAccount?, String?> = locked(context) {
         val accounts = load(context).toMutableList()
         val used = accounts.map { it.slot }.toSet()
         val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
@@ -4935,10 +4947,10 @@ object GoogleFlowAccountStore {
         val account = GoogleFlowAccount("", slot)
         accounts.add(account)
         persist(context, accounts)
-        return account to null
+        account to null
     }
 
-    fun removeBySlot(context: Context, slot: Int) {
+    fun removeBySlot(context: Context, slot: Int) = locked(context) {
         persist(context, load(context).filterNot { it.slot == slot })
     }
 
@@ -4958,7 +4970,7 @@ object GoogleFlowAccountStore {
     }
 
     /** Simpan credit (kuota) Google Flow yang dibaca dari sesi untuk slot tertentu. */
-    fun updateCredit(context: Context, slot: Int, credit: String) {
+    fun updateCredit(context: Context, slot: Int, credit: String) = locked(context) {
         persist(context, load(context).map {
             if (it.slot == slot) it.copy(credit = credit, creditNumber = parseCreditNumber(credit)) else it
         })
@@ -4968,9 +4980,33 @@ object GoogleFlowAccountStore {
     fun updateEmail(context: Context, slot: Int, email: String) {
         val clean = email.trim()
         if (clean.isEmpty()) return
-        persist(context, load(context).map {
-            if (it.slot == slot && it.email.isBlank()) it.copy(email = clean) else it
-        })
+        locked(context) {
+            persist(context, load(context).map {
+                if (it.slot == slot && it.email.isBlank()) it.copy(email = clean) else it
+            })
+        }
+    }
+
+    /**
+     * Hasil sinkronisasi latar belakang (panel akun Google Flow): email dan credit
+     * yang terlihat di Flow adalah sumber kebenaran, jadi keduanya ditimpa bila terbaca.
+     */
+    fun updateFromSync(context: Context, slot: Int, email: String, credit: String) {
+        val cleanEmail = email.trim()
+        val cleanCredit = credit.trim()
+        if (cleanEmail.isEmpty() && cleanCredit.isEmpty()) return
+        locked(context) {
+            val current = load(context)
+            if (current.none { it.slot == slot }) return@locked
+            persist(context, current.map {
+                if (it.slot != slot) it
+                else it.copy(
+                    email = cleanEmail.ifEmpty { it.email },
+                    credit = cleanCredit.ifEmpty { it.credit },
+                    creditNumber = if (cleanCredit.isNotEmpty()) parseCreditNumber(cleanCredit) else it.creditNumber
+                )
+            })
+        }
     }
 
     /** Extract angka credit dari string seperti "50 Google Flow credits" / "50" -> 50. */
