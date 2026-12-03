@@ -1080,6 +1080,7 @@ private fun FlowGenApp(
                         padding = padding,
                         planCode = subscription?.planCode,
                         planName = subscription?.planName,
+                        maxBulkAccounts = subscription?.maxBulkAccounts,
                         hasActiveSubscription = hasActiveSubscription,
                         onRequireSubscription = { showSubscriptionGate = true }
                     )

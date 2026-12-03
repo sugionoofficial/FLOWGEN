@@ -20,7 +20,9 @@ data class SubscriptionInfo(
     val status: String,
     val startedAt: String?,
     val expiresAt: String?,
-    val billingPeriod: String?
+    val billingPeriod: String?,
+    /** Maks akun Google Flow untuk bulk (data-driven dari subscription_plans). */
+    val maxBulkAccounts: Int? = null
 ) {
     val isActive: Boolean
         get() = status.equals("active", true) &&
@@ -93,7 +95,7 @@ object ProfileRepository {
 
         val subscriptionRows = request(
             "subscriptions",
-            "select=status,started_at,expires_at,plan:subscription_plans(name,code,billing_period)&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
+            "select=status,started_at,expires_at,plan:subscription_plans(name,code,billing_period,max_bulk_accounts)&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
             token
         )
         val subscriptionItem = subscriptionRows.optJSONObject(0)
@@ -112,7 +114,8 @@ object ProfileRepository {
                 status = item.optString("status").ifBlank { "unknown" },
                 startedAt = item.optString("started_at").takeIf { it.isNotBlank() && it != "null" },
                 expiresAt = item.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
-                billingPeriod = plan.optString("billing_period").takeIf { it.isNotBlank() && it != "null" }
+                billingPeriod = plan.optString("billing_period").takeIf { it.isNotBlank() && it != "null" },
+                maxBulkAccounts = plan.optInt("max_bulk_accounts", -1).takeIf { it > 0 }
             )
         }
 

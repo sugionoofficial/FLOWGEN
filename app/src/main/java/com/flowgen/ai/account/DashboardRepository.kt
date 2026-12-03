@@ -45,7 +45,9 @@ data class SubscriptionPlan(
     val priceAmount: String,
     val currency: String,
     val billingPeriod: String,
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    /** Maks akun Google Flow untuk bulk per paket. 0/null → pakai fallback kode/nama. */
+    val maxBulkAccounts: Int = 0
 )
 
 object DashboardRepository {
@@ -89,7 +91,7 @@ object DashboardRepository {
     suspend fun loadPlans(): List<SubscriptionPlan> = withContext(Dispatchers.IO) {
         val rows = request(
             "subscription_plans",
-            "select=id,code,name,description,price_amount,currency,billing_period,is_active&order=price_amount.asc",
+            "select=id,code,name,description,price_amount,currency,billing_period,is_active,max_bulk_accounts&order=price_amount.asc",
             "GET"
         )
         buildList {
@@ -105,7 +107,7 @@ object DashboardRepository {
     suspend fun loadAllPlans(): List<SubscriptionPlan> = withContext(Dispatchers.IO) {
         val rows = request(
             "subscription_plans",
-            "select=id,code,name,description,price_amount,currency,billing_period,is_active&order=price_amount.asc",
+            "select=id,code,name,description,price_amount,currency,billing_period,is_active,max_bulk_accounts&order=price_amount.asc",
             "GET"
         )
         buildList {
@@ -127,6 +129,7 @@ object DashboardRepository {
                 .put("currency", plan.currency)
                 .put("billing_period", plan.billingPeriod)
                 .put("is_active", plan.isActive)
+                .put("max_bulk_accounts", plan.maxBulkAccounts.coerceAtLeast(0))
             if (plan.id.isBlank()) {
                 postRow("subscription_plans", body)
             } else {
@@ -150,7 +153,8 @@ object DashboardRepository {
         priceAmount = r.optString("price_amount").ifBlank { "0" },
         currency = r.optString("currency").ifBlank { "IDR" },
         billingPeriod = r.optString("billing_period").ifBlank { "monthly" },
-        isActive = r.optBoolean("is_active", false)
+        isActive = r.optBoolean("is_active", false),
+        maxBulkAccounts = r.optInt("max_bulk_accounts", 0)
     )
 
     suspend fun insertVideo(video: DashboardVideo) {

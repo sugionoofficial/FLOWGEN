@@ -870,6 +870,7 @@ private fun PlanEditDialog(
     var price by remember(initial.id) { mutableStateOf(initial.priceAmount) }
     var active by remember(initial.id) { mutableStateOf(initial.isActive) }
     var desc by remember(initial.id) { mutableStateOf(initial.description) }
+    var maxBulk by remember(initial.id) { mutableStateOf(initial.maxBulkAccounts.toString()) }
     var localError by remember(initial.id) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -896,6 +897,12 @@ private fun PlanEditDialog(
                     Switch(checked = active, onCheckedChange = { active = it })
                 }
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Deskripsi") })
+                OutlinedTextField(
+                    value = maxBulk,
+                    onValueChange = { maxBulk = it.filter(Char::isDigit) },
+                    label = { Text("Maks akun bulk (0 = fallback kode/nama)") },
+                    singleLine = true
+                )
                 localError?.let { Text(it, color = AdminWarn, fontSize = 11.sp) }
             }
         },
@@ -911,7 +918,8 @@ private fun PlanEditDialog(
                         name = name,
                         description = desc,
                         priceAmount = price.ifBlank { "0" },
-                        isActive = active
+                        isActive = active,
+                        maxBulkAccounts = maxBulk.toIntOrNull()?.coerceAtLeast(0) ?: 0
                     ))
                 }
             }) { Text("Simpan", color = AdminAccent) }
