@@ -859,7 +859,7 @@ private fun BulkFlowItemCard(
                                 singleLine = true,
                                 enabled = editable,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = androidx.compose.material3.TextFieldDefaults.outlinedTextFieldColors(
+                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
                                     focusedBorderColor = BulkAccent,
