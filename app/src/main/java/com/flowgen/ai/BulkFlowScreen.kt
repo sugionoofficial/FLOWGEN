@@ -420,7 +420,7 @@ fun BulkFlowScreen(
     // Memberi feedback saat bulk mulai, setiap batch selesai/gagal, bulk selesai,
     // dan bulk dihentikan — agar pengguna yang berada di layar Bulk Flow selalu
     // diberi tahu kemajuan proses yang berjalan di background.
-    val notify = fun(message: String, long: Boolean = false) {
+    fun notify(message: String, long: Boolean = false) {
         android.widget.Toast.makeText(
             context, message,
             android.widget.Toast.LENGTH_LONG.takeIf { long } ?: android.widget.Toast.LENGTH_SHORT
