@@ -385,15 +385,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
         if (signinOnly) {
-            // Mode penambahan akun: paksa kartu login Google dengan membersihkan
-            // cookie sesi, lalu muat flow.google.com yang akan mengarah ke kartu
-            // login. Setelah login sukses, activity langsung diselesaikan tanpa
-            // menampilkan halaman depan flow.google.com (lihat WebViewClient).
+            // Mode penambahan akun: langsung ke kartu login Google (accounts.google.com),
+            // bukan halaman depan flow.google.com. Tambah continue=flow.google.com agar
+            // setelah login sukses redirect balik tertangkap di shouldOverrideUrlLoading
+            // dan activity langsung diselesaikan tanpa menampilkan halaman Flow.
             onSignInPage = false
             signinFinishing = false
             CookieManager.getInstance().removeAllCookies {
                 if (!isFinishing && !isDestroyed) {
-                    webView.loadUrl(FLOW_URL)
+                    webView.loadUrl(GOOGLE_SIGNIN_URL)
                 }
             }
         } else {
@@ -858,10 +858,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      * (akun sudah login), lalu simpan per slot akun. Credit ini diambil dari
      * tampilan Google Flow itu sendiri — bukan dari credit buatan FLOWGEN.
      *
-     * Scrape elemen terlihat flow.google.com: cocokkan teks yang memuat label
-     * kuota (credit/kuota/quota/sisa/terbatas/balance/limit) atau pola angka
-     * credit / persentase. Juga cek aria-label/title karena kuota kadang
-     * hanya ada di atribut (misal tooltip atau account chip).
+     * Credit Google Flow ditampilkan di bawah informasi profil, yaitu di menu
+     * akun yang dibuka dari avatar/profile pojok kanan atas — bukan di halaman
+     * utama. Jadi: coba baca dari halaman saat ini; jika tidak ada, klik
+     * avatar pojok kanan atas lalu baca credit dari menu yang terbuka.
      */
     private fun readAndStoreFlowCredit() {
         val script = """
@@ -876,7 +876,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               };
               const collect = () => {
                 const out = [];
-                const push = t => { const v = norm(t); if (v && v.length < 160 && !out.includes(v)) out.push(v); };
+                const push = t => { const v = norm(t); if (v && v.length < 200 && !out.includes(v)) out.push(v); };
                 Array.from(document.querySelectorAll('body *')).forEach(el => {
                   if (!visible(el)) return;
                   if (el.children.length === 0) push(el.textContent);
@@ -886,19 +886,99 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return out;
               };
               const candidates = collect();
-              const labelRe = /credit|kuota|quota|sisa|terbatas|balance|limit|usage/i;
-              // 1) Teks yang menyebut label kuota dan ada angka (mis. "12 credits", "Sisa: 5").
-              const withNumber = /[0-9]/;
-              for (const t of candidates) {
-                if (labelRe.test(t) && withNumber.test(t)) return t;
+              const re1 = /\d[\d,]*\s*(credit|credits|google flow credit)/i;
+              const re2 = /(remaining|sisa|tersisa)\s*[:.]?\s*\d/i;
+              const re3 = /credit|kuota|quota|sisa|terbatas|balance|limit|usage/i;
+              for (const t of candidates) { if (re1.test(t)) return t; }
+              for (const t of candidates) { if (re2.test(t)) return t; }
+              for (const t of candidates) { if (re3.test(t) && /[0-9]/.test(t)) return t; }
+              return '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val credit = raw?.trim('"')?.trim().orEmpty()
+            if (credit.isNotEmpty()) {
+                runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
+                return@evaluateJavascript
+            }
+            // Credit biasanya di menu akun: klik avatar pojok kanan atas, lalu baca.
+            openProfileMenuAndScrapeCredit()
+        }
+    }
+
+    /** Klik avatar/profile pojok kanan atas untuk membuka menu akun Google Flow. */
+    private fun openProfileMenuAndScrapeCredit() {
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '0';
+              const W = window.innerWidth;
+              const cands = Array.from(document.querySelectorAll(
+                'button,[role="button"],[aria-label],a,div,span,img'
+              )).filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && r.top < 150 && r.right > W - 150 && r.bottom > 0;
+              });
+              let target = null;
+              for (const el of cands) {
+                const al = (el.getAttribute('aria-label') || '').toLowerCase();
+                if (/account|profile|google account|avatar/.test(al)) { target = el; break; }
               }
-              // 2) Teks label kuota tanpa angka (mis. "Credits").
-              for (const t of candidates) { if (labelRe.test(t)) return t; }
-              // 3) Pola "N credits" / "N credit" / "N/M credits" / "N left".
-              const numCredit = /[0-9][0-9,]*\s*(credit|credits|sisa|tersisa|left)/i;
-              for (const t of candidates) { if (numCredit.test(t)) return t; }
-              // 4) Persentase.
-              for (const t of candidates) { if (/^\d{1,3}\s*%$/.test(t)) return t; }
+              if (!target) {
+                for (const el of cands) {
+                  if (el.querySelector('img') || el.tagName === 'IMG') { target = el; break; }
+                }
+              }
+              if (!target) {
+                for (const el of cands) {
+                  const t = (el.textContent || '').trim();
+                  if (t && t.length <= 3 && /^[A-Za-z0-9]$/.test(t)) { target = el; break; }
+                }
+              }
+              if (!target) return '0';
+              try { target.click(); } catch (e) { return '0'; }
+              return '1';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val clicked = raw?.trim('"')?.trim() == "1"
+            if (clicked) {
+                handler.postDelayed({ scrapeMenuCredit() }, 900L)
+            }
+        }
+    }
+
+    /** Baca credit dari menu akun yang sudah terbuka. */
+    private fun scrapeMenuCredit() {
+        if (isFinishing || isDestroyed) return
+        val script = """
+            (function() {
+              if (location.hostname !== 'flow.google.com') return '';
+              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+              const visible = el => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && st.display !== 'none'
+                  && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
+              };
+              const out = [];
+              const push = t => { const v = norm(t); if (v && v.length < 200 && !out.includes(v)) out.push(v); };
+              Array.from(document.querySelectorAll('body *')).forEach(el => {
+                if (!visible(el)) return;
+                if (el.children.length === 0) push(el.textContent);
+                push(el.getAttribute('aria-label'));
+                push(el.getAttribute('title'));
+              });
+              const re1 = /\d[\d,]*\s*(credit|credits|google flow credit)/i;
+              const re2 = /(remaining|sisa|tersisa)\s*[:.]?\s*\d/i;
+              const re3 = /credit|kuota|quota|sisa|terbatas|balance|limit|usage/i;
+              for (const t of out) { if (re1.test(t)) return t; }
+              for (const t of out) { if (re2.test(t)) return t; }
+              for (const t of out) { if (re3.test(t) && /[0-9]/.test(t)) return t; }
+              // Fallback: label credit ada di menu tetapi angka terpisah (leaf "123").
+              if (re3.test(out.join(' '))) {
+                const numRe = /^[0-9][0-9,]*$/;
+                for (const t of out) { if (numRe.test(t)) return t + ' credits'; }
+              }
               return '';
             })();
         """.trimIndent()
@@ -4397,6 +4477,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
          *  sukses langsung kembali ke FLOWGEN tanpa menampilkan flow.google.com. */
         const val EXTRA_SIGNIN_ONLY = "flowgen.google.signin_only"
         const val FLOW_URL = "https://flow.google.com/"
+        /** Kartu login Google Accounts; continue ke flow.google.com agar setelah
+         *  login sukses redirect balik tertangkap dan activity bisa diselesaikan
+         *  tanpa menampilkan halaman depan Flow. */
+        const val GOOGLE_SIGNIN_URL =
+            "https://accounts.google.com/signin?continue=https%3A%2F%2Fflow.google.com%2F"
     }
 }
 
