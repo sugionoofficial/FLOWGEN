@@ -372,7 +372,7 @@ fun BulkFlowScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val accounts = remember(context) { GoogleFlowAccountStore.load(context) }
+    val accounts = rememberFlowAccounts(context)
     val maxAccounts = remember(planCode, planName, maxBulkAccounts) {
         minOf(BulkFlowConfig.maxAccounts(planCode, planName, maxBulkAccounts), BulkFlowConfig.MAX_SLOTS)
     }

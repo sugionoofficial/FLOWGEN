@@ -130,7 +130,7 @@ fun GoogleFlowGenerateScreen(
     }
 
     val context = LocalContext.current
-    val savedAccounts = remember(context) { GoogleFlowAccountStore.load(context) }
+    val savedAccounts = rememberFlowAccounts(context)
     val selectedAccounts = remember(savedAccounts) {
         mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
     }
