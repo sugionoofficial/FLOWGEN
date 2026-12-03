@@ -263,6 +263,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             } catch (e) {}
             try { target.click(); return 'CLICKED'; } catch (e) { return 'WAIT|klik target gagal'; }
           };
+          // ---- Element click: inspect-until-visible-then-click ------------------
+          // Bentuk terpusat dari pola "inspeksi kontinu sampai target terlihat/stabil,
+          // baru klik" untuk flow generate (setelan, generate, unduh). Jika elemen
+          // belum terlihat atau belum stabil, kembalikan false agar pemanggil
+          // menginspeksi lagi (poll kontinu) sampai target step terlihat.
+          window.__fgClickEl = function(el, label, opts) {
+            if (!el) return false;
+            return window.__fgClickWhenFound(() => el, label, opts) === 'CLICKED';
+          };
           // Mark the inspected element for a native Android touch; Kotlin
           // re-inspects it right before touching, using fresh coordinates.
           window.__fgMark = function(el, label) {
@@ -1984,7 +1993,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   || null;
                 if (consentBtn) {
                   window.__flowgenConsentClicks = (window.__flowgenConsentClicks || 0) + 1;
-                  if (window.__fgClick(consentBtn, 'tombol Saya setuju, jangan tampilkan lagi')) return 'UPLOAD_CONSENT_CLICKED';
+                  if (window.__fgClickEl(consentBtn, 'tombol Saya setuju, jangan tampilkan lagi')) return 'UPLOAD_CONSENT_CLICKED';
                   if (window.__flowgenConsentClicks >= 8) return 'UPLOAD_CONSENT_REQUIRED';
                   const li = window.__flowgenLastInspect || {};
                   return 'INSPECT_WAIT|CONSENT|tombol Saya setuju, jangan tampilkan lagi|' + (li.reason || 'memeriksa');
@@ -2886,7 +2895,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // the type. Only require the radio when the desktop drawer is used.
               if (!typeRadio && !inlineControls) return 'TYPE_CONTROL_WAIT';
               if (typeRadio && !selected(typeRadio)) {
-                if (!window.__fgClick(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
+                if (!window.__fgClickEl(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
                 return 'TYPE_SET';
               }
 
@@ -2932,7 +2941,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (panelOpen && (S.closeTries || 0) < 6) {
                     S.closeTries = (S.closeTries || 0) + 1;
                     if (S.closeTries <= 2 && !backdrop) {
-                      if (!window.__fgClick(settings, 'tutup setelan')) return 'INSPECTING';
+                      if (!window.__fgClickEl(settings, 'tutup setelan')) return 'INSPECTING';
                     } else closeMenus();
                     return 'SETTINGS_PANEL_CLOSING';
                   }
@@ -2953,7 +2962,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // panel cannot be detected, re-opening at most every 5th inspection.
                 S.panelPolls = (S.panelPolls || 0) + 1;
                 if (!panelOpen && (!S.openClicked || (S.panelPolls % 5 === 0 && (S.openTries || 0) < 4))) {
-                  if (!window.__fgClick(settings, 'Pemicu setelan')) return 'INSPECTING';
+                  if (!window.__fgClickEl(settings, 'Pemicu setelan')) return 'INSPECTING';
                   S.openClicked = true;
                   S.openTries = (S.openTries || 0) + 1;
                   return 'SETTINGS_OPENED';
@@ -2978,14 +2987,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const option = panelOpts.find(e => optText(e) === norm(wantedModel))
                     || panelOpts.find(e => optText(e).length > 2 && optText(e).length < 60
                       && (optText(e).includes(norm(wantedModel)) || norm(wantedModel).includes(optText(e))));
-                  if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'MODEL_SET'; }
+                  if (option) { if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'MODEL_SET'; }
                   if (S.modelTries > 14) { window.__flowgenModelOptions = describeOptions(); return 'INLINE_MODEL_NOT_FOUND'; }
                   const trigger = panelOpts.find(e => {
                     const l = optLabel(e);
                     return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
                   }) || panelOpts.find(e => /banana|veo|omni|imagen/.test(optLabel(e)) && e.getAttribute('aria-haspopup'));
                   if (trigger && !S.modelMenuOpened) {
-                    if (!window.__fgClick(trigger, 'pilih rangkaian model')) return 'INSPECTING';
+                    if (!window.__fgClickEl(trigger, 'pilih rangkaian model')) return 'INSPECTING';
                     S.modelMenuOpened = true;
                     return 'MODEL_MENU_OPENED';
                   }
@@ -3004,7 +3013,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return 'RATIO_CONTROL_WAIT';
                   }
                   if (option && (S.ratioClicks || 0) < 5) {
-                    if (!window.__fgClick(option, 'rasio ' + wantedRatio)) return 'INSPECTING';
+                    if (!window.__fgClickEl(option, 'rasio ' + wantedRatio)) return 'INSPECTING';
                     S.ratioClicks = (S.ratioClicks || 0) + 1;
                     return 'RATIO_SET';
                   }
@@ -3031,7 +3040,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'OUTPUT_CONTROL_WAIT';
                 }
                 if (option && (S.outputClicks || 0) < 5) {
-                  if (!window.__fgClick(option, 'output ' + wantedOutput)) return 'INSPECTING';
+                  if (!window.__fgClickEl(option, 'output ' + wantedOutput)) return 'INSPECTING';
                   S.outputClicks = (S.outputClicks || 0) + 1;
                   return 'OUTPUT_SET';
                 }
@@ -3064,9 +3073,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     window.__flowgenModelOptions = describeOptions();
                     return 'INLINE_MODEL_NOT_FOUND';
                   }
-                  if (option) { if (!window.__fgClick(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
+                  if (option) { if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
                   const trigger = inlineButtons.find(e => /banana|veo|omni|imagen|model/.test(inlineLabel(e)));
-                  if (trigger && !backdrop) { if (!window.__fgClick(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
+                  if (trigger && !backdrop) { if (!window.__fgClickEl(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
                   if (backdrop && S.modelTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_MODEL_WAIT';
                 }
@@ -3076,7 +3085,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const option = menuOptions.find(e => e !== ratioBtn && (plain(e) === wantedRatioN
                       || inlineLabel(e).includes(norm(ratioTokenInline))
                       || plain(e).split(' ').includes(wantedRatioN)));
-                  if (option) { if (!window.__fgClick(option, 'opsi rasio ' + wantedRatio)) return 'INSPECTING'; return 'INLINE_RATIO_SET'; }
+                  if (option) { if (!window.__fgClickEl(option, 'opsi rasio ' + wantedRatio)) return 'INSPECTING'; return 'INLINE_RATIO_SET'; }
                   if (S.ratioTries > 14) {
                     // Could not change it: keep Flow's ratio rather than never generating.
                     S.ratioAccepted = currentRatioToken || 'flow';
@@ -3084,7 +3093,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (backdrop) closeMenus();
                     return 'INLINE_RATIO_ACCEPTED';
                   }
-                  if (ratioBtn && !backdrop) { if (!window.__fgClick(ratioBtn, 'menu rasio')) return 'INSPECTING'; return 'INLINE_RATIO_MENU_OPENED'; }
+                  if (ratioBtn && !backdrop) { if (!window.__fgClickEl(ratioBtn, 'menu rasio')) return 'INSPECTING'; return 'INLINE_RATIO_MENU_OPENED'; }
                   if (backdrop && S.ratioTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_RATIO_WAIT';
                 }
@@ -3093,14 +3102,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const outRe = new RegExp('^(x\\s*' + wantedOutputN + '|' + wantedOutputN + '(\\s*(x|output|outputs|hasil|gambar|images?|video|videos))?)$');
                   const option = menuOptions.find(e => e !== outputBtn && outRe.test(plain(e)))
                     || menuOptions.find(e => e !== outputBtn && norm(e.getAttribute('aria-label')||'') && outRe.test(norm(e.getAttribute('aria-label'))));
-                  if (option) { if (!window.__fgClick(option, 'opsi output ' + wantedOutput)) return 'INSPECTING'; return 'INLINE_OUTPUT_SET'; }
+                  if (option) { if (!window.__fgClickEl(option, 'opsi output ' + wantedOutput)) return 'INSPECTING'; return 'INLINE_OUTPUT_SET'; }
                   if (S.outputTries > 14) {
                     S.outputAccepted = currentOutput || -1;
                     window.__flowgenSettingsNote = 'Jumlah output ' + wantedOutput + ' tidak bisa dipilih (opsi: ' + describeOptions() + '); memakai x' + (currentOutput || '?') + ' dari Flow.';
                     if (backdrop) closeMenus();
                     return 'INLINE_OUTPUT_ACCEPTED|' + (currentOutput || 0);
                   }
-                  if (outputBtn && !backdrop) { if (!window.__fgClick(outputBtn, 'menu jumlah output')) return 'INSPECTING'; return 'INLINE_OUTPUT_MENU_OPENED'; }
+                  if (outputBtn && !backdrop) { if (!window.__fgClickEl(outputBtn, 'menu jumlah output')) return 'INSPECTING'; return 'INLINE_OUTPUT_MENU_OPENED'; }
                   if (backdrop && S.outputTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
                   return 'INLINE_OUTPUT_WAIT';
                 }
@@ -3119,7 +3128,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const ratioRadio = radios.find(e => radioLabel(e).includes(norm(wantedRatio)));
               if (!ratioRadio) return 'RATIO_CONTROL_WAIT';
               if (!selected(ratioRadio)) {
-                if (!window.__fgClick(ratioRadio, 'rasio ' + wantedRatio)) return 'INSPECTING';
+                if (!window.__fgClickEl(ratioRadio, 'rasio ' + wantedRatio)) return 'INSPECTING';
                 return 'RATIO_SET';
               }
 
@@ -3128,7 +3137,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const menuItems = Array.from(document.querySelectorAll('[role="menuitem"],button,mat-option')).filter(visible);
                 const modelOption = menuItems.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
                 if (modelOption) {
-                  if (!window.__fgClick(modelOption, 'opsi model ' + wantedModel)) return 'INSPECTING';
+                  if (!window.__fgClickEl(modelOption, 'opsi model ' + wantedModel)) return 'INSPECTING';
                   window.__flowgenSettingsOpened = false;
                   return 'MODEL_SET';
                 }
@@ -3139,7 +3148,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
                   });
                 if (modelTrigger && !window.__flowgenModelMenuOpened) {
-                  if (!window.__fgClick(modelTrigger, 'pilih rangkaian model')) return 'INSPECTING';
+                  if (!window.__fgClickEl(modelTrigger, 'pilih rangkaian model')) return 'INSPECTING';
                   window.__flowgenModelMenuOpened = true;
                   return 'MODEL_MENU_OPENED';
                 }
@@ -3149,7 +3158,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const outputRadio = radios.find(e => radioLabel(e) === wantedOutput);
               if (!outputRadio) return 'OUTPUT_CONTROL_WAIT';
               if (!selected(outputRadio)) {
-                if (!window.__fgClick(outputRadio, 'output ' + wantedOutput)) return 'INSPECTING';
+                if (!window.__fgClickEl(outputRadio, 'output ' + wantedOutput)) return 'INSPECTING';
                 return 'OUTPUT_SET';
               }
 
@@ -3161,7 +3170,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               window.__flowgenTaskSettingsVerified = {
                 type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
               };
-              if (!window.__fgClick(settings, 'tutup setelan')) return 'INSPECTING';
+              if (!window.__fgClickEl(settings, 'tutup setelan')) return 'INSPECTING';
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
@@ -3516,7 +3525,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const items = menus.flatMap(m => Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
                   const oneK = items.find(e => /^1k( |$)/.test(norm(e.innerText || e.textContent)));
                   if (oneK && oneK.getAttribute('data-flowgen-1k-clicked') !== '1') {
-                    if (!window.__fgClick(oneK, 'opsi unduh 1K')) return 'INSPECTING';
+                    if (!window.__fgClickEl(oneK, 'opsi unduh 1K')) return 'INSPECTING';
                     oneK.setAttribute('data-flowgen-1k-clicked', '1');
                     window.__flowgenDlRequested = (window.__flowgenDlRequested || 0) + 1;
                     window.__flowgenViewDownloaded = location.pathname + '#' + (window.__flowgenOpenIndex || 0);
@@ -3524,7 +3533,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   }
                   const downloadMedia = items.find(e => /download media|unduh media|^download$|^unduh$/.test(norm(e.innerText || e.textContent)));
                   if (downloadMedia && downloadMedia.getAttribute('data-flowgen-download-menu-clicked') !== '1') {
-                    if (!window.__fgClick(downloadMedia, 'Download media')) return 'INSPECTING';
+                    if (!window.__fgClickEl(downloadMedia, 'Download media')) return 'INSPECTING';
                     downloadMedia.setAttribute('data-flowgen-download-menu-clicked', '1');
                     return 'DOWNLOAD_MENU_OPENED';
                   }
@@ -3540,7 +3549,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       // This result is saved → leave the viewer to open the next one.
                       const closeBtn = viewerDialog && Array.from(viewerDialog.querySelectorAll('button')).filter(visible).find(b =>
                         /close|tutup|arrow_back|kembali|back/.test(norm((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || ''))));
-                      if (closeBtn) { if (!window.__fgClick(closeBtn, 'tutup tampilan hasil')) return 'INSPECTING'; }
+                      if (closeBtn) { if (!window.__fgClickEl(closeBtn, 'tutup tampilan hasil')) return 'INSPECTING'; }
                       else history.back();
                       return 'BACK_TO_PROJECT';
                     }
@@ -3550,7 +3559,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     ).find(e => /more_vert|more_horiz|opsi lainnya|more options|lainnya|download|unduh/.test(
                       norm((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '') + ' ' + (e.innerText || e.textContent || ''))));
                     if (more) {
-                      if (!window.__fgClick(more, 'menu opsi hasil')) return 'INSPECTING';
+                      if (!window.__fgClickEl(more, 'menu opsi hasil')) return 'INSPECTING';
                       more.setAttribute('data-flowgen-more-clicked', viewKey);
                       return 'RESULT_MENU_OPENED';
                     }
@@ -3579,7 +3588,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   }
                   if (!next) return sorted.length ? 'ALL_RESULTS_OPENED|' + opened.length + '/' + sorted.length : 'NO_NEW_RESULT_TO_OPEN';
                   const clickable = next.closest('button,[role="button"],a') || next;
-                  if (!window.__fgClick(clickable, 'hasil baru ' + (opened.length + 1) + '/' + expected)) return 'INSPECTING';
+                  if (!window.__fgClickEl(clickable, 'hasil baru ' + (opened.length + 1) + '/' + expected)) return 'INSPECTING';
                   opened.push(mediaKey(next));
                   try { sessionStorage.setItem('flowgen:openedKeys', JSON.stringify(opened)); } catch (e) {}
                   window.__flowgenOpenedKey = mediaKey(next);
