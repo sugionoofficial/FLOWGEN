@@ -223,6 +223,15 @@ fun GoogleFlowGenerateScreen(
                                         .clickable {
                                             selectedAccounts.clear()
                                             selectedAccounts.add(account.slot)
+                                            // Syarat generate video: credit minimal 10.
+                                            if (type == FlowGenerateType.VIDEO &&
+                                                account.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Credit tidak cukup (${account.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Akun ini tidak dapat buat video; Generate Image masih tersedia.",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            }
                                         }.padding(horizontal = 9.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -233,7 +242,7 @@ fun GoogleFlowGenerateScreen(
                                     Spacer(Modifier.size(8.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(accountLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Credit: " + (account.credit.ifBlank { "—" }), color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Text("#${account.slot + 1}", color = GenerateMuted, fontSize = 8.sp)
                                 }
@@ -245,7 +254,7 @@ fun GoogleFlowGenerateScreen(
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: " + (savedAccounts.firstOrNull()?.credit?.ifBlank { "—" } ?: "—") + "  •  klik untuk melihat daftar",
+                            "$firstLabel  •  Credit: " + (savedAccounts.firstOrNull()?.creditNumber?.takeIf { it >= 0 }?.toString() ?: "—") + "  •  klik untuk melihat daftar",
                             color = GenerateMuted, fontSize = 9.sp
                         )
                     }
@@ -400,6 +409,16 @@ fun GoogleFlowGenerateScreen(
                         return@Button
                     }
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
+                    // Syarat generate video: credit minimal 10. Image tetap bisa.
+                    if (type == FlowGenerateType.VIDEO &&
+                        selectedAccount?.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Credit tidak cukup (${selectedAccount?.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Generate video dihentikan; Generate Image masih tersedia.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        return@Button
+                    }
                     val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val taskJson = JSONObject()
                         .put("taskId", java.util.UUID.randomUUID().toString())

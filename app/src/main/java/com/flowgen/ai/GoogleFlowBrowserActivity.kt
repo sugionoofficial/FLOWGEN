@@ -4749,7 +4749,14 @@ class GoogleFlowBrowserSlot5Activity : GoogleFlowBrowserActivity() { override va
 class GoogleFlowBrowserSlot6Activity : GoogleFlowBrowserActivity() { override val accountSlot = 6 }
 class GoogleFlowBrowserSlot7Activity : GoogleFlowBrowserActivity() { override val accountSlot = 7 }
 
-data class GoogleFlowAccount(val email: String, val slot: Int, val credit: String = "")
+data class GoogleFlowAccount(
+    val email: String,
+    val slot: Int,
+    val credit: String = "",
+    /** Nilai credit (angka) diparse dari [credit]; -1 bila belum terbaca. Dipakai
+     *  sebagai syarat generate video (credit < 10 → tidak cukup). */
+    val creditNumber: Int = -1
+)
 
 object GoogleFlowAccountStore {
     private const val PREFS = "flowgen_machine_accounts"
@@ -4757,6 +4764,9 @@ object GoogleFlowAccountStore {
     private const val LEGACY_KEY = "google_flow_accounts"
     const val FILE_NAME = "google_flow_accounts.json"
     const val MAX_ACCOUNTS = 8
+    /** Batas minimal credit Google Flow untuk generate video. Di bawah ini →
+     *  notif "credit tidak cukup" saat akun dipilih untuk video (image tetap bisa). */
+    const val MIN_CREDIT_FOR_VIDEO = 10
 
     /**
      * Akun disimpan di file di [Context.filesDir], bukan SharedPreferences.
@@ -4777,7 +4787,8 @@ object GoogleFlowAccountStore {
                 val email = item.optString("email").trim()
                 val slot = item.optInt("slot", -1)
                 val credit = item.optString("credit").trim()
-                if (slot in 0 until MAX_ACCOUNTS) add(GoogleFlowAccount(email, slot, credit))
+                if (slot in 0 until MAX_ACCOUNTS)
+                    add(GoogleFlowAccount(email, slot, credit, parseCreditNumber(credit)))
             }
         }
     }.getOrDefault(emptyList())
@@ -4843,7 +4854,7 @@ object GoogleFlowAccountStore {
     /** Simpan credit (kuota) Google Flow yang dibaca dari sesi untuk slot tertentu. */
     fun updateCredit(context: Context, slot: Int, credit: String) {
         persist(context, load(context).map {
-            if (it.slot == slot) it.copy(credit = credit) else it
+            if (it.slot == slot) it.copy(credit = credit, creditNumber = parseCreditNumber(credit)) else it
         })
     }
 
@@ -4856,11 +4867,18 @@ object GoogleFlowAccountStore {
         })
     }
 
+    /** Extract angka credit dari string seperti "50 Google Flow credits" / "50" -> 50. */
+    private fun parseCreditNumber(credit: String): Int = runCatching {
+        credit.replace(",", "").replace(" ", "")
+            .match(/\d+/)?.groupValues?.get(0)?.toIntOrNull() ?: -1
+    }.getOrDefault(-1)
+
     private fun persist(context: Context, accounts: List<GoogleFlowAccount>) {
         val objects = JSONArray()
         val legacy = JSONArray()
         accounts.forEach { account ->
-            objects.put(JSONObject().put("email", account.email).put("slot", account.slot).put("credit", account.credit))
+            objects.put(JSONObject().put("email", account.email).put("slot", account.slot)
+                .put("credit", account.credit).put("creditNumber", account.creditNumber))
             legacy.put(account.email)
         }
         // Tulis langsung ke file (truncate) agar FileObserver di proses utama
