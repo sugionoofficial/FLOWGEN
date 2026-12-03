@@ -87,6 +87,25 @@ object DashboardRepository {
         }
     }
 
+    /**
+     * Credit (kuota) Google Flow untuk user saat ini. Diambil dari baris terbaru
+     * [credit_ledger] (kolom [balance_after]) milik user. Jika tidak ada entri
+     * atau gagal ter-fetch, kembalikan 0.
+     */
+    suspend fun loadCreditBalance(): Int = withContext(Dispatchers.IO) {
+        runCatching {
+            val userId = AuthRepository.currentUserId()
+                ?: return@runCatching 0
+            val rows = request(
+                "credit_ledger",
+                "select=balance_after&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
+                "GET"
+            )
+            if (rows.length() == 0) 0
+            else rows.optJSONObject(0)?.optInt("balance_after", 0) ?: 0
+        }.getOrDefault(0)
+    }
+
     /** Active subscription plans — read by any authenticated user (RLS: is_active or staff). */
     suspend fun loadPlans(): List<SubscriptionPlan> = withContext(Dispatchers.IO) {
         val rows = request(

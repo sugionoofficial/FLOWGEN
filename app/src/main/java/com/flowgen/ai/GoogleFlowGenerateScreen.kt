@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
@@ -45,11 +46,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.flowgen.ai.account.DashboardRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -132,6 +135,13 @@ fun GoogleFlowGenerateScreen(
     val selectedAccounts = remember(savedAccounts) {
         mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
     }
+    // Credit (kuota) Google Flow user — ditampilkan di blok akun.
+    var creditBalance by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        creditBalance = DashboardRepository.loadCreditBalance()
+    }
+    // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
+    var accountsExpanded by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(FlowGenerateType.IMAGE) }
     var imageModel by remember { mutableStateOf("Nano banana 2.1") }
     var videoModel by remember { mutableStateOf("Omni 1.1 flash") }
@@ -193,31 +203,52 @@ fun GoogleFlowGenerateScreen(
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { accountsExpanded = !accountsExpanded },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(Icons.Default.AccountCircle, null, tint = GenerateAccent, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.size(6.dp))
                         Text("AKUN GOOGLE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${selectedAccounts.size} dipilih", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            Icons.Default.ExpandMore, null, tint = GenerateMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     if (savedAccounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 10.sp)
-                    } else {
+                    } else if (accountsExpanded) {
                         savedAccounts.forEach { account ->
                             val accountLabel = account.email.ifBlank { "Akun #${account.slot + 1} • belum login" }
-                            Row(Modifier.fillMaxWidth().clickable {
-                                selectedAccounts.clear()
-                                selectedAccounts.add(account.slot)
-                            }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    selectedAccounts.clear()
+                                    selectedAccounts.add(account.slot)
+                                }.padding(vertical = 4.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Surface(
                                     color = if (selectedAccounts.contains(account.slot)) GenerateAccent else Color(0xFF33333A),
                                     shape = RoundedCornerShape(50)
                                 ) { Box(Modifier.size(8.dp)) }
                                 Spacer(Modifier.size(8.dp))
-                                Text(accountLabel, color = Color.White, fontSize = 10.sp)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(accountLabel, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Credit Google Flow: $creditBalance", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                        Text("Pilih satu akun untuk sesi generate ini.", color = GenerateMuted, fontSize = 9.sp)
+                        Text("Klik header untuk menyembunyikan daftar email.", color = GenerateMuted, fontSize = 9.sp)
+                    } else {
+                        val firstLabel = savedAccounts.firstOrNull()?.let {
+                            it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
+                        } ?: ""
+                        Text(
+                            "$firstLabel  •  Credit: $creditBalance  •  klik untuk melihat daftar",
+                            color = GenerateMuted, fontSize = 9.sp
+                        )
                     }
                 }
             }
