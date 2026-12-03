@@ -52,6 +52,7 @@ fun SkillScreen(
     padding: PaddingValues,
     planCode: String? = null,
     planName: String? = null,
+    maxBulkAccounts: Int? = null,
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {}
 ) {
@@ -79,6 +80,7 @@ fun SkillScreen(
             padding = padding,
             planCode = planCode,
             planName = planName,
+            maxBulkAccounts = maxBulkAccounts,
             hasActiveSubscription = hasActiveSubscription,
             onRequireSubscription = onRequireSubscription,
             onBack = closeBulk

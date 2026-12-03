@@ -167,7 +167,17 @@ object BulkFlowConfig {
         return if (all.none { it.enabled }) emptyList() else all
     }
 
-    fun maxAccounts(planCode: String?, planName: String?): Int {
+    /**
+     * Maks akun Google Flow untuk bulk sesuai paket langganan.
+     *
+     * Prioritas:
+     * 1. Nilai data-driven dari kolom `subscription_plans.max_bulk_accounts`
+     *    ([maxBulkAccounts]) jika tersedia (> 0).
+     * 2. Fallback pemetaan berjenjang berdasarkan kode/nama paket, agar tetap
+     *    bekerja bila kolom tersebut belum diisi.
+     */
+    fun maxAccounts(planCode: String?, planName: String?, maxBulkAccounts: Int? = null): Int {
+        maxBulkAccounts?.takeIf { it > 0 }?.let { return minOf(it, MAX_SLOTS) }
         val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
         return when {
             // Turbo / unlimited → semua akun tersedia (tak terbatas).
@@ -350,14 +360,15 @@ fun BulkFlowScreen(
     padding: PaddingValues,
     planCode: String? = null,
     planName: String? = null,
+    maxBulkAccounts: Int? = null,
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val accounts = remember(context) { GoogleFlowAccountStore.load(context) }
-    val maxAccounts = remember(planCode, planName) {
-        minOf(BulkFlowConfig.maxAccounts(planCode, planName), BulkFlowConfig.MAX_SLOTS)
+    val maxAccounts = remember(planCode, planName, maxBulkAccounts) {
+        minOf(BulkFlowConfig.maxAccounts(planCode, planName, maxBulkAccounts), BulkFlowConfig.MAX_SLOTS)
     }
 
     val items = remember { mutableStateListOf<BulkFlowItem>() }
