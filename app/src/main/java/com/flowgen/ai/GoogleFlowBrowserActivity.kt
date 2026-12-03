@@ -981,6 +981,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "READY" -> {
                     flowReadyMonitorRunning = false
                     setTaskStatus("Google Flow siap", "Antarmuka Flow terdeteksi. Memulai pemeriksaan project dan konfigurasi tugas…")
+                    if (signinOnly) {
+                        // Mode penambahan akun: baca credit + email dari panel akun Flow,
+                        // lalu selesaikan activity (credit hanya ada di panel akun flow.google.com).
+                        updateCreditEmailOnce {
+                            handler.postDelayed({
+                                if (!isFinishing && !isDestroyed) {
+                                    setResult(RESULT_OK)
+                                    finish()
+                                }
+                            }, 600L)
+                        }
+                        return@evaluateJavascript
+                    }
                     // Jangan klik avatar selama proses generate — panel akun yang
                     // menampilkan email/credit akan menghalangi download. Klik
                     // avatar + inspeksi email/credit hanya untuk update berkala
@@ -1000,6 +1013,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "NOT_FLOW" -> {
                     flowReadyMonitorRunning = false
                     automationStarted = false
+                    if (signinOnly) {
+                        setResult(RESULT_OK)
+                        finish()
+                        return@evaluateJavascript
+                    }
                     setTaskStatus("Google Flow tidak terbuka", "WebView sedang berada di luar flow.google.com. Otomatisasi dihentikan agar tidak berjalan pada halaman yang salah.", false)
                 }
                 else -> {
@@ -1008,6 +1026,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     } else {
                         flowReadyMonitorRunning = false
                         automationStarted = false
+                        if (signinOnly) {
+                            setResult(RESULT_OK)
+                            finish()
+                            return@evaluateJavascript
+                        }
                         setTaskStatus(
                             "Google Flow gagal dimuat",
                             "Dalam 30 detik, elemen utama Google Flow belum terdeteksi. Periksa koneksi atau login akun; FLOWGEN menghentikan otomatisasi dan tidak mengirim Generate.",
@@ -4513,9 +4536,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         android.net.Uri.parse(request?.url?.toString().orEmpty()).host.orEmpty().lowercase()
                     }.getOrDefault("")
                     if ((host == "flow.google.com" || host.endsWith(".flow.google.com")) && onSignInPage) {
-                        signinFinishing = true
-                        finishAfterSignIn()
-                        return true
+                        // Login sukses: biarkan flow.google.com ter-load (WebView disembunyikan)
+                        // agar credit + email bisa dibaca dari panel akun sebelum activity selesai.
+                        onSignInPage = false
+                        hideWebViewForSignin()
+                        return false
                     }
                 }
                 return false
@@ -4553,13 +4578,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // (sudah login / cookie belum terhapus) tanpa melalui kartu login,
                 // langsung selesaikan tanpa menampilkan halaman depan Flow.
                 if (signinOnly && returnedToFlow && !signinFinishing) {
+                    // flow.google.com ter-load setelah login: tunggu READY, baca credit + email
+                    // dari panel akun, lalu selesaikan (lihat branch READY di waitForFlowReady).
                     signinFinishing = true
-                    handler.postDelayed({
-                        if (!isFinishing && !isDestroyed) {
-                            setResult(RESULT_OK)
-                            finish()
-                        }
-                    }, 250L)
+                    hideWebViewForSignin()
+                    waitForFlowReady(0)
                     return
                 }
 
@@ -4627,6 +4650,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             setResult(RESULT_OK)
             if (!isFinishing && !isDestroyed) finish()
         }
+    }
+
+    /** Sembunyikan WebView saat mode sign-in-only membaca credit dari flow.google.com agar halaman depan Flow tidak tertampil. */
+    private fun hideWebViewForSignin() {
+        if (!::webView.isInitialized) return
+        webView.alpha = 0f
+        webView.isClickable = false
+        webView.isFocusable = false
     }
 
     private fun clearAccountSession() {
