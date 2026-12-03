@@ -73,6 +73,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var historyRowId = ""
     private var appUserId = ""
     private var appAccessToken = ""
+    /** Indeks batch bulk (urutan global) untuk mengembalikan hasil ke controller. */
+    private var batchIndex = -1
+    /** true → berjalan di balik layar: WebView disembunyikan dari pengguna. */
+    private var headless = false
     private var generationSubmitted = false
     private var historyCreationStarted = false
     private var historyCreationReady = false
@@ -348,6 +352,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }.orEmpty()
         appUserId = intent.getStringExtra(EXTRA_APP_USER_ID).orEmpty()
         appAccessToken = intent.getStringExtra(EXTRA_APP_ACCESS_TOKEN).orEmpty()
+        batchIndex = intent.getIntExtra(EXTRA_BATCH_INDEX, -1)
+        headless = intent.getBooleanExtra(EXTRA_HEADLESS, false)
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
         retryLogKey = "retry_${accountSlot}_${taskId}"
@@ -414,8 +420,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         // This hides Google's UI without navigating away from the active project.
         val automationMode = taskPrompt.isNotBlank()
         val background = browserBgColor
-        window.setBackgroundDrawable(ColorDrawable(background))
-        val root = FrameLayout(this).apply { setBackgroundColor(background) }
+        if (headless) {
+            // Berjalan di balik layar: window transparan dan tidak fokus sehingga
+            // layar FLOWGEN Studio di bawah tetap terlihat dan dapat diinteraksikan.
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.setFlags(
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            )
+        } else {
+            window.setBackgroundDrawable(ColorDrawable(background))
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(if (headless) Color.TRANSPARENT else background)
+        }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             visibility = View.GONE
             isIndeterminate = true
@@ -436,28 +454,39 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 4, Gravity.TOP
         ))
         if (automationMode) {
-            val overlay = FrameLayout(this).apply {
-                // The overlay hosts only FLOWGEN's monitoring panel. A full-screen
-                // opaque background hid the already-loaded Google Flow WebView,
-                // making the project appear as a blank black page.
-                setBackgroundColor(Color.TRANSPARENT)
-                isClickable = true
-                isFocusable = true
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            }
-            buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
-                overlay.addView(panel, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP
-                ).apply {
-                    leftMargin = 12
-                    rightMargin = 12
-                    topMargin = 8
-                })
-            }
-            taskOverlayFrame = overlay
-            root.addView(overlay, FrameLayout.LayoutParams(
+            if (headless) {
+                // Bulk flow berjalan di balik layar: WebView tetap menjalankan
+                // otomatisasi tetapi disembunyikan dari pengguna (alpha 0, tidak
+                // bisa disentuh, tanpa panel). Pengguna hanya melihat layar
+                // FLOWGEN Studio yang menunjukkan progress di luar activity ini.
+                webView.alpha = 0f
+                webView.isClickable = false
+                webView.isFocusable = false
+                webView.isFocusableInTouchMode = false
+                webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                val overlay = FrameLayout(this).apply {
+                    // The overlay hosts only FLOWGEN's monitoring panel. A full-screen
+                    // opaque background hid the already-loaded Google Flow WebView,
+                    // making the project appear as a blank black page.
+                    setBackgroundColor(Color.TRANSPARENT)
+                    isClickable = true
+                    isFocusable = true
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                buildTaskPanel(intent.getStringExtra(EXTRA_TASK_JSON), email)?.let { panel ->
+                    overlay.addView(panel, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP
+                    ).apply {
+                        leftMargin = 12
+                        rightMargin = 12
+                        topMargin = 8
+                    })
+                }
+                taskOverlayFrame = overlay
+                root.addView(overlay, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ))
@@ -616,6 +645,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         tick()
     }
 
+    /** Bundle hasil batch untuk dikembalikan ke controller BulkFlow. */
+    private fun bulkResultIntent(success: Boolean): Intent {
+        val data = Intent()
+            .putExtra(EXTRA_BATCH_INDEX, batchIndex)
+            .putStringArrayListExtra(
+                EXTRA_RESULT_URLS,
+                ArrayList(uploadedResultUrls.toList())
+            )
+        return data
+    }
+
     /** Stop every monitor, mark the history row cancelled, and leave the task screen. */
     private fun cancelActiveTask() {
         if (isFinishing || isDestroyed) return
@@ -630,7 +670,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             }
         }, "FlowGen-History-Cancel").start()
-        setResult(RESULT_CANCELED)
+        setResult(RESULT_CANCELED, bulkResultIntent(false))
         finish()
     }
 
@@ -3615,7 +3655,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         // sebelum aktivitas ditutup.
                         handler.postDelayed({
                             if (!isFinishing && !isDestroyed) {
-                                setResult(RESULT_OK)
+                                setResult(RESULT_OK, bulkResultIntent(true))
                                 finish()
                             }
                         }, 2000L)
@@ -4132,7 +4172,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             ).show()
             return
         }
-        setResult(RESULT_CANCELED)
+        setResult(RESULT_CANCELED, bulkResultIntent(false))
         finish()
     }
 
@@ -4159,6 +4199,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         const val EXTRA_TASK_JSON = "flowgen.google.generate_task"
         const val EXTRA_APP_USER_ID = "flowgen.app.user_id"
         const val EXTRA_APP_ACCESS_TOKEN = "flowgen.app.access_token"
+        /** Indeks batch bulk (urutan global) — dikembalikan saat activity selesai. */
+        const val EXTRA_BATCH_INDEX = "flowgen.bulk.batch_index"
+        /** Tautan hasil (signed URL) yang diupload — dikembalikan saat activity selesai. */
+        const val EXTRA_RESULT_URLS = "flowgen.bulk.result_urls"
+        /** true → activity berjalan di balik layar: WebView disembunyikan, tidak
+         *  menampilkan halaman Google Flow (hanya otomatisasi di background). */
+        const val EXTRA_HEADLESS = "flowgen.bulk.headless"
         const val FLOW_URL = "https://flow.google.com/"
     }
 }

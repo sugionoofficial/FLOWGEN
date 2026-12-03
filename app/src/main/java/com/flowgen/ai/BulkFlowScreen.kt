@@ -88,21 +88,60 @@ data class BulkFlowItem(
     val model: String = BULK_IMAGE_MODELS.first(),
     val ratio: String = "9:16",
     val output: Int = 1,
+    /**
+     * Jumlah output custom untuk Turbo Bulk (tak terbatas). Kosong → pakai
+     * [output] (hasil parse chip). Bila diisi, nilainya dipakai sebagai
+     * jumlah gambar per item.
+     */
+    val customOutput: String = "",
     val prompt: String = "",
     val references: List<Uri> = emptyList(),
     val referenceNames: List<String> = emptyList()
 )
 
-/** Outcome of one finished bulk item. */
-data class BulkFlowItemResult(val index: Int, val success: Boolean, val slot: Int)
+/** Resolved output count per item: custom input if valid, else chip value. */
+fun BulkFlowItem.resolvedOutput(): Int {
+    if (customOutput.isNotBlank()) {
+        customOutput.trim().toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    }
+    return output.coerceAtLeast(1)
+}
 
 enum class BulkFlowStatus { IDLE, RUNNING, DONE, CANCELLED }
+
+/** Jumlah gambar per panggil Google Flow (UI Flow hanya mendukung x1–x4). */
+private const val BULK_BATCH_SIZE = 4
+
+/**
+ * Satu batch generate: [index] urutan global hasil, [item] sumber item, dan
+ * [output] jumlah gambar per panggil (maks [BULK_BATCH_SIZE]). Agar target
+ * besar (mis. 40) tercapai, satu item dipecah jadi beberapa batch yang dijalankan
+ * berulang sampai kumulatifnya memenuhi target.
+ */
+data class BulkBatch(val index: Int, val item: BulkFlowItem, val output: Int)
 
 /** Model / ratio option sets — mirrors the single-generate Google Flow screen. */
 private val BULK_IMAGE_MODELS = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
 private val BULK_VIDEO_MODELS = listOf("Omni 1.1 flash", "Omni 1.2 flash", "Veo 3.1 lite", "Veo 3.1 fast")
 private val BULK_IMAGE_RATIOS = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
 private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
+
+/**
+ * Opsi OUTPUT bulk sesuai paket langganan user.
+ * - Premium Bulk  → 40 gambar/item
+ * - Pertamax Bulk → 120 gambar/item
+ * - Turbo Bulk    → tak terbatas, jumlah diketik sendiri (value null)
+ * Opsi yang tidak sesuai paket ditampilkan tapi dinonaktifkan (grey out),
+ * opsi yang sesuai paket menjadi tercentang (checked).
+ */
+data class BulkOutputOption(
+    val label: String,
+    /** Jumlah gambar per item; null artinya bebas diketik (turbo). */
+    val value: Int?,
+    val note: String,
+    val enabled: Boolean,
+    val custom: Boolean = value == null
+)
 
 /**
  * Menentukan batas maksimal akun Google Flow yang bisa dipakai bulk sesuai paket
@@ -112,6 +151,20 @@ private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
  */
 object BulkFlowConfig {
     const val MAX_SLOTS = GoogleFlowAccountStore.MAX_ACCOUNTS
+
+    /** Opsi output berdasarkan kode/nama paket langganan. */
+    fun outputOptions(planCode: String?, planName: String?): List<BulkOutputOption> {
+        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
+        val isPremium = raw.contains("premium")
+        val isPertamax = raw.contains("pertamax")
+        val isTurbo = raw.contains("turbo") || raw.contains("unlimited")
+        val all = listOf(
+            BulkOutputOption("Premium Bulk 40", 40, "40 gambar", enabled = isPremium),
+            BulkOutputOption("Pertamax Bulk 120", 120, "120 gambar", enabled = isPertamax),
+            BulkOutputOption("Turbo Bulk", null, "tak terbatas, ketik sendiri", enabled = isTurbo)
+        )
+        return if (all.none { it.enabled }) emptyList() else all
+    }
 
     fun maxAccounts(planCode: String?, planName: String?): Int {
         val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
@@ -137,83 +190,150 @@ object BulkFlowConfig {
     }
 }
 
+/** Hasil satu batch: [index] urutan global, [slot] akun, [urls] tautan hasil. */
+data class BulkBatchResult(
+    val index: Int,
+    val success: Boolean,
+    val slot: Int,
+    val urls: List<String>
+)
+
 /**
- * Singleton controller untuk menjalankan daftar bulk satu per satu. Setiap item
- * menjalankan GoogleFlowBrowserActivity (satu akun slot) dan hasilnya otomatis
- * ditulis ke generation_history oleh aktivitas browser tersebut. State disimpan di
- * sini agar tetap utuh meskipun studio di-recompose (misal proses direstart).
+ * Singleton controller untuk menjalankan bulk secara batch dan multi-akun.
+ *
+ * Satu item dengan target besar (mis. 40) dipecah jadi beberapa [BulkBatch]
+ * (masing-masing hingga [BULK_BATCH_SIZE] gambar — batas UI Google Flow). Batch
+ * didistribusikan round-robin ke akun slot yang dipilih; tiap slot menjalankan
+ * batch-nya berurutan sehingga beberapa akun berjalan **paralel**. Hasil setiap
+ * batch dikumpulkan berdasarkan [BulkBatch.index] agar daftar hasil tetap
+ * berurutan meski selesai tidak berurutan waktunya. State disimpan di sini agar
+ * tetap utuh meskipun studio di-recompose (misal proses direstart).
  */
 object BulkFlowController {
-    val items: androidx.compose.runtime.MutableState<List<BulkFlowItem>> =
+    val batches: androidx.compose.runtime.MutableState<List<BulkBatch>> =
         mutableStateOf(emptyList())
     val slots: androidx.compose.runtime.MutableState<List<Int>> = mutableStateOf(emptyList())
     val status: androidx.compose.runtime.MutableState<BulkFlowStatus> =
         mutableStateOf(BulkFlowStatus.IDLE)
-    val currentIndex: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
-    val results = mutableStateListOf<BulkFlowItemResult>()
-    val pendingLaunch: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false)
+    /** Jumlah gambar target seluruh item (kumulatif). */
+    val totalTarget: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
+    /** Jumlah gambar yang sudah selesai (kumulatif). */
+    val doneImages: androidx.compose.runtime.MutableState<Int> = mutableStateOf(0)
+    val results = mutableStateListOf<BulkBatchResult>()
+    /** Slot yang saat ini memiliki activity browser berjalan. */
+    val inFlightSlots: androidx.compose.runtime.MutableState<Set<Int>> = mutableStateOf(emptySet())
 
-    private var launcher: ((BulkFlowItem, Int) -> Unit)? = null
+    /** Slot -> daftar indeks batch yang harus dijalankan (urut). */
+    private val slotQueues = mutableMapOf<Int, MutableList<Int>>()
+    /** Slot -> posisi berikutnya di slotQueues. */
+    private val slotCursor = mutableMapOf<Int, Int>()
+
+    private var launcher: ((BulkBatch, Int) -> Unit)? = null
 
     /** Studio mengikat launcher (membuat Intent + startActivityForResult) ke controller. */
-    fun bindLauncher(l: ((BulkFlowItem, Int) -> Unit)?) {
+    fun bindLauncher(l: ((BulkBatch, Int) -> Unit)?) {
         launcher = l
     }
 
     val isRunning: Boolean get() = status.value == BulkFlowStatus.RUNNING
 
-    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>) {
-        if (status.value == BulkFlowStatus.RUNNING) return
-        items.value = newItems.toList()
-        slots.value = newSlots.toList()
-        currentIndex.value = 0
-        results.clear()
-        pendingLaunch.value = false
-        status.value = BulkFlowStatus.RUNNING
-        launchNext()
+    /** Ubah item-item jadi daftar batch berurutan (masing-masing hingga BULK_BATCH_SIZE). */
+    private fun buildBatches(items: List<BulkFlowItem>): List<BulkBatch> {
+        val list = ArrayList<BulkBatch>()
+        var idx = 0
+        for (item in items) {
+            var remaining = item.resolvedOutput()
+            while (remaining > 0) {
+                val count = minOf(BULK_BATCH_SIZE, remaining)
+                list.add(BulkBatch(idx, item, count))
+                idx += 1
+                remaining -= count
+            }
+        }
+        return list
     }
 
+    /** Slot untuk batch ke-[index] berdasarkan distribusi round-robin. */
     private fun slotFor(index: Int): Int {
         val s = slots.value
         return if (s.isEmpty()) 0 else s[index % s.size]
     }
 
-    private fun launchNext() {
-        if (status.value != BulkFlowStatus.RUNNING) return
-        if (currentIndex.value >= items.value.size) {
-            status.value = BulkFlowStatus.DONE
-            pendingLaunch.value = false
-            return
+    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>) {
+        if (status.value == BulkFlowStatus.RUNNING) return
+        val prepared = newItems.filter { it.prompt.isNotBlank() }
+        if (prepared.isEmpty() || newSlots.isEmpty()) return
+        val all = buildBatches(prepared)
+        batches.value = all
+        slots.value = newSlots.toList()
+        totalTarget.value = all.sumOf { it.output }
+        doneImages.value = 0
+        results.clear()
+        inFlightSlots.value = emptySet()
+        slotQueues.clear()
+        slotCursor.clear()
+        // Distribusi round-robin: batch ke-i ke slot ke-(i % n).
+        for ((i, batch) in all.withIndex()) {
+            val slot = newSlots[i % newSlots.size]
+            slotQueues.getOrPut(slot) { mutableListOf() }.add(i)
         }
-        if (pendingLaunch.value) return
-        pendingLaunch.value = true
-        val item = items.value[currentIndex.value]
-        val slot = slotFor(currentIndex.value)
-        launcher?.invoke(item, slot)
+        for (slot in newSlots) slotCursor[slot] = 0
+        status.value = BulkFlowStatus.RUNNING
+        // Luncurkan batch pertama tiap slot secara paralel.
+        for (slot in newSlots) launchForSlot(slot)
+    }
+
+    /** Luncurkan batch berikutnya untuk [slot] jika ada dan slot sedang bebas. */
+    private fun launchForSlot(slot: Int) {
+        if (status.value != BulkFlowStatus.RUNNING) return
+        if (inFlightSlots.value.contains(slot)) return
+        val queue = slotQueues[slot] ?: return
+        val pos = slotCursor[slot] ?: 0
+        if (pos >= queue.size) return
+        val batchIndex = queue[pos]
+        slotCursor[slot] = pos + 1
+        val batch = batches.value.getOrNull(batchIndex) ?: return
+        inFlightSlots.value = inFlightSlots.value + slot
+        launcher?.invoke(batch, slot)
     }
 
     /** Dipanggil saat browser activity kembali (OK = sukses, selain itu = gagal/dibatalkan). */
-    fun onBrowserReturned(success: Boolean) {
+    fun onBrowserReturned(batchIndex: Int, success: Boolean, urls: List<String>) {
         if (status.value != BulkFlowStatus.RUNNING) return
-        if (!pendingLaunch.value) return
-        pendingLaunch.value = false
-        val idx = currentIndex.value
-        results.add(BulkFlowItemResult(idx, success, slotFor(idx)))
-        currentIndex.value = idx + 1
-        if (status.value == BulkFlowStatus.RUNNING) launchNext()
+        if (batchIndex < 0) return
+        val slot = slotFor(batchIndex)
+        inFlightSlots.value = inFlightSlots.value - slot
+        results.add(BulkBatchResult(batchIndex, success, slot, urls))
+        if (success) doneImages.value += urls.size
+        // Ganti hasil yang sudah ada dengan indeks sama (jika re-run) agar tetap berurutan.
+        val sorted = results.sortedBy { it.index }
+        results.clear()
+        results.addAll(sorted)
+        // Lanjutkan ke batch berikutnya pada slot ini (masih paralel dengan slot lain).
+        launchForSlot(slot)
+        if (status.value == BulkFlowStatus.RUNNING && inFlightSlots.value.isEmpty() &&
+            results.size >= batches.value.size
+        ) {
+            status.value = BulkFlowStatus.DONE
+        }
     }
 
     fun cancel() {
         if (status.value != BulkFlowStatus.RUNNING) return
         status.value = BulkFlowStatus.CANCELLED
-        pendingLaunch.value = false
+        inFlightSlots.value = emptySet()
     }
 
     fun reset() {
         status.value = BulkFlowStatus.IDLE
-        currentIndex.value = 0
+        totalTarget.value = 0
+        doneImages.value = 0
         results.clear()
-        pendingLaunch.value = false
+        inFlightSlots.value = emptySet()
+        slotQueues.clear()
+        slotCursor.clear()
+        batches.value = emptyList()
+        slots.value = emptyList()
     }
 }
 
@@ -240,28 +360,31 @@ fun BulkFlowScreen(
     val items = remember { mutableStateListOf<BulkFlowItem>() }
     val selectedSlots = remember { mutableStateListOf<Int>() }
     var refPickerItemId by remember { mutableStateOf<String?>(null) }
+    // Pratinjau hasil bulk: daftar HistoryMedia flat (berurut) + indeks awal.
+    var bulkPreview by remember { mutableStateOf<Pair<List<HistoryMedia>, Int>?>(null) }
 
-    // Bind launcher ke controller dan bangun Intent per item.
+    // Opsi OUTPUT sesuai paket langganan (centang = sesuai paket, lain di-grey).
+    val outputOptions = remember(planCode, planName) { BulkFlowConfig.outputOptions(planCode, planName) }
+
+    // Bind launcher ke controller dan bangun Intent per batch.
     val taskLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        BulkFlowController.onBrowserReturned(result.resultCode == android.app.Activity.RESULT_OK)
+        val urls = result.data?.getStringArrayListExtra(GoogleFlowBrowserActivity.EXTRA_RESULT_URLS)
+            ?: emptyList()
+        BulkFlowController.onBrowserReturned(
+            result.data?.getIntExtra(GoogleFlowBrowserActivity.EXTRA_BATCH_INDEX, -1) ?: -1,
+            result.resultCode == android.app.Activity.RESULT_OK,
+            urls
+        )
     }
 
     DisposableEffect(Unit) {
-        BulkFlowController.bindLauncher { item, slot ->
-            val intent = buildBulkTaskIntent(context, slot, item)
+        BulkFlowController.bindLauncher { batch, slot ->
+            val intent = buildBulkTaskIntent(context, slot, batch)
             taskLauncher.launch(intent)
         }
         onDispose { BulkFlowController.bindLauncher(null) }
-    }
-
-    // Pemulihan: jika proses restart saat bulk berjalan dan sebuah browser telah
-    // diluncurkan tapi tidak kembali, lanjutkan ke item berikutnya.
-    LaunchedEffect(Unit) {
-        if (BulkFlowController.isRunning && BulkFlowController.pendingLaunch.value) {
-            BulkFlowController.onBrowserReturned(true)
-        }
     }
 
     // Pilih akun pertama otomatis; bersihkan slot yang sudah tidak ada.
@@ -276,6 +399,16 @@ fun BulkFlowScreen(
     val done = BulkFlowController.status.value == BulkFlowStatus.DONE
     val cancelled = BulkFlowController.status.value == BulkFlowStatus.CANCELLED
     val busy = running || done || cancelled
+
+    // Pratinjau hasil: gabung semua URL hasil batch (berurut) jadi daftar media.
+    bulkPreview?.let { (media, start) ->
+        HistoryPreviewDialog(
+            items = media,
+            startIndex = start,
+            title = "Hasil Bulk Flow",
+            onDismiss = { bulkPreview = null }
+        )
+    }
 
     // Ref picker (satu launcher untuk semua item; item target disimpan di refPickerItemId).
     val refPicker = rememberLauncherForActivityResult(
@@ -352,11 +485,19 @@ fun BulkFlowScreen(
 
         // ── Progress panel (saat berjalan / selesai) ───────────────────────────
         if (busy) {
-            val total = BulkFlowController.items.value.size
-            val idx = BulkFlowController.currentIndex.value
-            val progress = if (total == 0) 0f else (idx.toFloat() / total.coerceAtLeast(1))
+            val totalBatches = BulkFlowController.batches.value.size
+            val totalTarget = BulkFlowController.totalTarget.value
+            val doneImages = BulkFlowController.doneImages.value
+            val progress = if (totalTarget == 0) 0f else (doneImages.toFloat() / totalTarget.coerceAtLeast(1))
             val succ = BulkFlowController.results.count { it.success }
             val fail = BulkFlowController.results.count { !it.success }
+            // Gabung semua hasil sukses jadi daftar media berurut untuk thumbnail.
+            val allMedia = BulkFlowController.results.filter { it.success }
+                .sortedBy { it.index }
+                .flatMap { r -> r.urls.mapIndexed { i, url -> HistoryMedia(
+                    key = "bulk_${r.index}_$i", url = url, isVideo = false,
+                    fileName = "bulk_${r.index + 1}_${i + 1}.jpg"
+                ) } }
             Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,7 +519,7 @@ fun BulkFlowScreen(
                         Spacer(Modifier.weight(1f))
                         Text("$succ ✓ • $fail ✗", color = BulkMuted, fontSize = 10.sp)
                     }
-                    if (total > 0) {
+                    if (totalTarget > 0) {
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(5.dp),
@@ -386,32 +527,52 @@ fun BulkFlowScreen(
                             trackColor = Color(0xFF24242B),
                             strokeCap = StrokeCap.Round
                         )
-                        Text("Item $idx dari $total • ${selectedSlots.size} akun", color = BulkMuted, fontSize = 9.sp)
+                        Text(
+                            "$doneImages / $totalTarget gambar • $totalBatches batch • " +
+                                "${BulkFlowController.inFlightSlots.value.size} akun aktif",
+                            color = BulkMuted, fontSize = 9.sp
+                        )
+                    }
+                    if (allMedia.isNotEmpty()) {
+                        Text("HASIL (${allMedia.size})", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        allMedia.chunked(4).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { media ->
+                                    HistoryThumbnail(media, Modifier.weight(1f)) {
+                                        bulkPreview = allMedia to allMedia.indexOf(media)
+                                    }
+                                }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
                     }
                     if (BulkFlowController.results.isNotEmpty()) {
                         Surface(color = Color(0xFF1B1B22), shape = RoundedCornerShape(8.dp)) {
                             Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                BulkFlowController.results.forEach { r ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            if (r.success) "✓" else "✗",
-                                            color = if (r.success) BulkOk else BulkBad,
-                                            fontSize = 10.sp, fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.size(7.dp))
-                                        Text(
-                                            "Item #${r.index + 1} • slot ${r.slot + 1}",
-                                            color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f)
-                                        )
+                                // Tampilkan hanya batch yang belum selesai (maks 8) untuk ringkas.
+                                BulkFlowController.results.filter { !it.success }
+                                    .take(8)
+                                    .forEach { r ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                if (r.success) "✓" else "✗",
+                                                color = if (r.success) BulkOk else BulkBad,
+                                                fontSize = 10.sp, fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(Modifier.size(7.dp))
+                                            Text(
+                                                "Batch #${r.index + 1} • slot ${r.slot + 1}",
+                                                color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
-                                }
                             }
                         }
                     }
                     if (done || cancelled) {
                         Text(
-                            if (cancelled) "Bulk dihentikan. Item yang sudah selesai tersimpan di History."
-                            else "Semua item selesai. Hasil tersimpan di History.",
+                            if (cancelled) "Bulk dihentikan. Hasil yang sudah selesai tersimpan di History."
+                            else "Semua batch selesai. $doneImages gambar tersimpan di History.",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }
@@ -502,6 +663,7 @@ fun BulkFlowScreen(
                 index = index,
                 item = item,
                 editable = !busy,
+                outputOptions = outputOptions,
                 onChange = ::updateItem,
                 onRemove = {
                     if (!busy) items.removeAt(index)
@@ -560,6 +722,7 @@ private fun BulkFlowItemCard(
     index: Int,
     item: BulkFlowItem,
     editable: Boolean,
+    outputOptions: List<BulkOutputOption>,
     onChange: (BulkFlowItem) -> Unit,
     onRemove: () -> Unit,
     onAddReference: () -> Unit
@@ -637,22 +800,82 @@ private fun BulkFlowItemCard(
                 }
             }
 
-            // Output
+            // Output — sesuai paket langganan (centang = sesuai paket, turbo bisa diketik)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.size(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..4).forEach { out ->
-                        FilterChip(
-                            selected = item.output == out,
-                            onClick = { if (editable) onChange(item.copy(output = out)) },
-                            label = { Text(out.toString(), fontSize = 10.sp) },
-                            enabled = editable,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
-                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (outputOptions.isEmpty()) {
+                        // Paket tidak dikenal → fallback pilihan 1..4 seperti sebelumnya.
+                        (1..4).forEach { out ->
+                            FilterChip(
+                                selected = item.output == out,
+                                onClick = { if (editable) onChange(item.copy(output = out)) },
+                                label = { Text(out.toString(), fontSize = 10.sp) },
+                                enabled = editable,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White, labelColor = BulkMuted
+                                )
                             )
-                        )
+                        }
+                    } else {
+                        outputOptions.forEach { option ->
+                            val selected = option.enabled && when {
+                                option.custom -> item.customOutput.isNotBlank() ||
+                                    item.output == 0
+                                else -> item.output == option.value
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!editable || !option.enabled) return@FilterChip
+                                    if (option.custom) {
+                                        // Turbo: kosongi output chip, biarkan diketik.
+                                        onChange(item.copy(output = 0, customOutput = ""))
+                                    } else {
+                                        onChange(item.copy(output = option.value ?: 1, customOutput = ""))
+                                    }
+                                },
+                                label = { Text(option.label, fontSize = 10.sp) },
+                                enabled = editable && option.enabled,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White, labelColor = BulkMuted
+                                )
+                            )
+                        }
+                        val turbo = outputOptions.firstOrNull { it.custom }
+                        if (turbo != null && (item.customOutput.isNotBlank() || item.output == 0)) {
+                            OutlinedTextField(
+                                value = item.customOutput,
+                                onValueChange = { if (editable) onChange(item.copy(customOutput = it)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Jumlah gambar (turbo, ketik sendiri)", fontSize = 10.sp) },
+                                placeholder = { Text("Misal: 50", fontSize = 10.sp) },
+                                singleLine = true,
+                                enabled = editable,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = androidx.compose.material3.TextFieldDefaults.outlinedTextFieldColors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = BulkAccent,
+                                    unfocusedBorderColor = Color(0xFF44444D),
+                                    focusedLabelColor = BulkAccent,
+                                    unfocusedLabelColor = BulkMuted
+                                )
+                            )
+                        }
+                        val activeNote = outputOptions.firstOrNull {
+                            it.enabled && (if (it.custom) item.customOutput.isNotBlank() || item.output == 0
+                            else item.output == it.value)
+                        }?.note
+                        if (activeNote != null) {
+                            Text(activeNote, color = BulkMuted, fontSize = 8.sp)
+                        }
                     }
                 }
             }
@@ -808,8 +1031,9 @@ private fun BulkModelDropdown(
     }
 }
 
-/** Membangun Intent browser activity untuk satu item bulk dengan akun slot tertentu. */
-private fun buildBulkTaskIntent(context: Context, slot: Int, item: BulkFlowItem): Intent {
+/** Membangun Intent browser activity untuk satu batch dengan akun slot tertentu. */
+private fun buildBulkTaskIntent(context: Context, slot: Int, batch: BulkBatch): Intent {
+    val item = batch.item
     val account = GoogleFlowAccountStore.load(context).firstOrNull { it.slot == slot }
     val accountLabel = account?.email?.ifBlank { "Akun #${slot + 1}" } ?: "Akun #${slot + 1}"
     val duration = if (item.type == BulkFlowType.VIDEO) {
@@ -820,7 +1044,7 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, item: BulkFlowItem)
         .put("type", item.type.name)
         .put("model", item.model)
         .put("ratio", item.ratio)
-        .put("output", item.output)
+        .put("output", batch.output)
         .put("duration", duration)
         .put("prompt", item.prompt.trim())
         .put("account", accountLabel)
@@ -833,6 +1057,10 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, item: BulkFlowItem)
         .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
         .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_USER_ID, AuthRepository.currentUserId().orEmpty())
         .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_ACCESS_TOKEN, AuthRepository.currentAccessToken().orEmpty())
+        // Batch metadata — activity mengembalikan ini saat selesai agar controller
+        // dapat mengumpulkan hasil secara berurutan.
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_BATCH_INDEX, batch.index)
+        .putExtra(GoogleFlowBrowserActivity.EXTRA_HEADLESS, true)
 }
 
 private fun resolveReferenceDisplayName(context: Context, uri: Uri): String {
