@@ -112,6 +112,14 @@ fun AccountHubScreen(
     LaunchedEffect(googleFlowSelected) {
         if (googleFlowSelected) GoogleFlowAccountSync.syncAll(context)
     }
+    // Live status of the background sync (written by the account processes).
+    var syncStatus by remember { mutableStateOf(org.json.JSONObject()) }
+    LaunchedEffect(googleFlowSelected) {
+        while (googleFlowSelected) {
+            syncStatus = GoogleFlowAccountSync.readStatus(context)
+            kotlinx.coroutines.delay(1_500L)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(AccountBg).padding(padding)
@@ -198,6 +206,15 @@ fun AccountHubScreen(
                                 Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
+                                val st = syncStatus.optJSONObject(account.slot.toString())
+                                if (st != null) {
+                                    val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(st.optLong("t")))
+                                    Text(
+                                        "Sinkron $time: " + st.optString("msg"),
+                                        color = if (st.optString("phase") == "OK") Color(0xFF7BE0A0) else Color(0xFFFFC46B),
+                                        fontSize = 9.sp
+                                    )
+                                }
                             }
                             TextButton(onClick = {
                                 lastLaunchedSlot = account.slot
@@ -212,6 +229,24 @@ fun AccountHubScreen(
                                 Icon(Icons.Default.Delete, contentDescription = "Hapus akun dan sesi", tint = Color(0xFFFF777D))
                             }
                         }
+                    }
+                }
+            }
+            if (accounts.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = {
+                        GoogleFlowAccountSync.syncAll(context, force = true)
+                        message = "Sinkron email & credit dimulai di balik layar…"
+                    }, modifier = Modifier.weight(1f)) {
+                        Text("SINKRON SEKARANG", color = AccountAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = {
+                        val log = GoogleFlowAccountSync.readStatus(context).toString(2)
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FLOWGEN sync log", log))
+                        message = "Log sinkron disalin. Tempelkan ke chat untuk dianalisis."
+                    }, modifier = Modifier.weight(1f)) {
+                        Text("SALIN LOG SINKRON", color = AccountMuted, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
                 }
             }

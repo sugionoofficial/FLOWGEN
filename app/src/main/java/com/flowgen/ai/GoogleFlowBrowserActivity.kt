@@ -542,11 +542,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(openScript) { raw ->
             val ok = raw?.trim('"')?.trim() == "1"
             if (!ok) { onDone(); return@evaluateJavascript }
+            // The panel needs time to render: read repeatedly (credit retries
+            // itself), then close it.
             handler.postDelayed({
                 scrapeMenuCredit()
                 scrapeMenuEmail()
-                handler.postDelayed({ closeAccountPanel(); onDone() }, 400L)
-            }, 300L)
+                handler.postDelayed({ scrapeMenuEmail() }, 1200L)
+                handler.postDelayed({ closeAccountPanel(); onDone() }, 3200L)
+            }, 900L)
         }
     }
 
@@ -1250,7 +1253,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             val credit = raw?.trim('"')?.trim().orEmpty()
             if (credit.isNotEmpty()) {
                 runCatching { GoogleFlowAccountStore.updateCredit(this@GoogleFlowBrowserActivity, accountSlot, credit) }
-            } else if (attempt < 2) {
+            } else if (attempt < 8) {
                 handler.postDelayed({ scrapeMenuCredit(attempt + 1) }, 300L)
             }
         }
