@@ -1,11 +1,11 @@
 {
-  "versionCode": 65,
-  "versionName": "0.4.52",
+  "versionCode": 66,
+  "versionName": "0.4.53",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.52 — Email dan credit setiap akun Google Flow kini diambil otomatis di balik layar. Untuk tiap akun, FLOWGEN membuka halaman depan Google Flow secara tersembunyi, menginspeksi, menekan avatar pojok kanan atas, menginspeksi panel akun lalu menyimpan email dan credit. Berjalan berkala tiap 3 menit selama aplikasi terbuka, saat daftar akun dibuka, dan setelah akun ditambahkan — tanpa tampil di layar.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.52/flowgen-0.4.52.apk",
-  "sha256": "ce32ba6f8c9d4e05ee07a19ab50e67ac83b5f3ecd864350bfda66ff749306bb6",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.52",
-  "updatedAt": "2026-12-03T16:55:00Z"
+  "releaseNotes": "v0.4.53 — Sinkron email & credit akun Google Flow lebih tangguh: deteksi avatar diperluas, panel akun diberi waktu tampil, dan email cadangan diambil dari akun Google yang login di sesi akun tersebut. Layar AKUN kini menampilkan status sinkron per akun serta tombol SINKRON SEKARANG dan SALIN LOG SINKRON.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.53/flowgen-0.4.53.apk",
+  "sha256": "1002a26b89b9603f362ce55ee7f6ea152ce8bbcf29b719f1445d24cd32aa25c9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.53",
+  "updatedAt": "2026-12-03T18:30:00Z"
 }
