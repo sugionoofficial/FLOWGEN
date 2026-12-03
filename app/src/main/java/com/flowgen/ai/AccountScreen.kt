@@ -71,9 +71,9 @@ fun AccountHubScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
     // Credit (kuota) Google Flow user — ditampilkan di setiap blok akun.
-    var creditBalance by remember { mutableStateOf(0) }
+    var creditDisplay by remember { mutableStateOf("0") }
     LaunchedEffect(Unit) {
-        creditBalance = DashboardRepository.loadCreditBalance()
+        creditDisplay = DashboardRepository.loadCreditDisplay()
     }
 
     fun refreshAccounts() {
@@ -193,7 +193,7 @@ fun AccountHubScreen(
                             Spacer(Modifier.size(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Credit Google Flow: $creditBalance", color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Credit Google Flow: $creditDisplay", color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
                             }
                             TextButton(onClick = {
