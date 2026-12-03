@@ -6,10 +6,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.InfiniteTransition
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.repeatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,7 +33,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,7 +55,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberInfiniteTransition
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
@@ -779,25 +773,26 @@ fun BulkFlowScreen(
 /** Animasi premium blok kecil saat generate berjalan. */
 @Composable
 private fun BulkProcessAnimation(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "bulkproc")
-    val pulse by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = repeatable(tween(900)), label = "pulse"
-    )
-    val scale = 0.7f + 0.3f * pulse
+    val phase = remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            phase.value = 0f
+            delay(450)
+            phase.value = 1f
+            delay(450)
+        }
+    }
+    val size = 10.dp + 4.dp * phase.value
     Box(
         modifier,
         contentAlignment = Alignment.Center
     ) {
         Surface(
             color = BulkAccent, shape = RoundedCornerShape(50),
-            modifier = Modifier.size(14.dp).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            modifier = Modifier.size(size)
         ) {
             Box(
-                Modifier.size(14.dp),
+                Modifier.size(size),
                 contentAlignment = Alignment.Center
             ) {
                 Text("✓", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
@@ -809,22 +804,26 @@ private fun BulkProcessAnimation(modifier: Modifier = Modifier) {
 /** Baris blok kecil beranimasi yang mengalir, menunjukkan sistem sedang bekerja. */
 @Composable
 private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
-    val transition = rememberInfiniteTransition(label = "bulkblocks")
-    val wave by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = repeatable(tween(1400)), label = "wave"
-    )
+    val wave = remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            wave.value = 0f
+            delay(700)
+            wave.value = 1f
+            delay(700)
+        }
+    }
     val blocks = 16
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(blocks) { i ->
-            val phase = (wave + i.toFloat() / blocks) % 1f
-            val height = (4.dp + (10.dp * phase))
+            val phase = (wave.value + i.toFloat() / blocks) % 1f
+            val h = 4.dp + (10.dp * phase)
             val alpha = 0.3f + 0.7f * phase
             Spacer(
-                Modifier.size(6.dp).height(height)
+                Modifier.size(6.dp).height(h)
                     .background(BulkAccent.copy(alpha = alpha), RoundedCornerShape(3.dp))
             )
         }
