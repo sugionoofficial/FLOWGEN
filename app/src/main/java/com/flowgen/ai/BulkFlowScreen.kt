@@ -88,10 +88,24 @@ data class BulkFlowItem(
     val model: String = BULK_IMAGE_MODELS.first(),
     val ratio: String = "9:16",
     val output: Int = 1,
+    /**
+     * Jumlah output custom untuk Turbo Bulk (tak terbatas). Kosong → pakai
+     * [output] (hasil parse chip). Bila diisi, nilainya dipakai sebagai
+     * jumlah gambar per item.
+     */
+    val customOutput: String = "",
     val prompt: String = "",
     val references: List<Uri> = emptyList(),
     val referenceNames: List<String> = emptyList()
 )
+
+/** Resolved output count per item: custom input if valid, else chip value. */
+fun BulkFlowItem.resolvedOutput(): Int {
+    if (customOutput.isNotBlank()) {
+        customOutput.trim().toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    }
+    return output.coerceAtLeast(1)
+}
 
 /** Outcome of one finished bulk item. */
 data class BulkFlowItemResult(val index: Int, val success: Boolean, val slot: Int)
@@ -105,6 +119,23 @@ private val BULK_IMAGE_RATIOS = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
 private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
 
 /**
+ * Opsi OUTPUT bulk sesuai paket langganan user.
+ * - Premium Bulk  → 40 gambar/item
+ * - Pertamax Bulk → 120 gambar/item
+ * - Turbo Bulk    → tak terbatas, jumlah diketik sendiri (value null)
+ * Opsi yang tidak sesuai paket ditampilkan tapi dinonaktifkan (grey out),
+ * opsi yang sesuai paket menjadi tercentang (checked).
+ */
+data class BulkOutputOption(
+    val label: String,
+    /** Jumlah gambar per item; null artinya bebas diketik (turbo). */
+    val value: Int?,
+    val note: String,
+    val enabled: Boolean,
+    val custom: Boolean = value == null
+)
+
+/**
  * Menentukan batas maksimal akun Google Flow yang bisa dipakai bulk sesuai paket
  * langganan user. Karena kolom `features` pada subscription_plans belum terisi
  * secara default, kita pakai pemetaan berjenjang berdasarkan kode/nama paket.
@@ -112,6 +143,20 @@ private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
  */
 object BulkFlowConfig {
     const val MAX_SLOTS = GoogleFlowAccountStore.MAX_ACCOUNTS
+
+    /** Opsi output berdasarkan kode/nama paket langganan. */
+    fun outputOptions(planCode: String?, planName: String?): List<BulkOutputOption> {
+        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
+        val isPremium = raw.contains("premium")
+        val isPertamax = raw.contains("pertamax")
+        val isTurbo = raw.contains("turbo") || raw.contains("unlimited")
+        val all = listOf(
+            BulkOutputOption("Premium Bulk 40", 40, "40 gambar", enabled = isPremium),
+            BulkOutputOption("Pertamax Bulk 120", 120, "120 gambar", enabled = isPertamax),
+            BulkOutputOption("Turbo Bulk", null, "tak terbatas, ketik sendiri", enabled = isTurbo)
+        )
+        return if (all.none { it.enabled }) emptyList() else all
+    }
 
     fun maxAccounts(planCode: String?, planName: String?): Int {
         val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
@@ -240,6 +285,9 @@ fun BulkFlowScreen(
     val items = remember { mutableStateListOf<BulkFlowItem>() }
     val selectedSlots = remember { mutableStateListOf<Int>() }
     var refPickerItemId by remember { mutableStateOf<String?>(null) }
+
+    // Opsi OUTPUT sesuai paket langganan (centang = sesuai paket, lain di-grey).
+    val outputOptions = remember(planCode, planName) { BulkFlowConfig.outputOptions(planCode, planName) }
 
     // Bind launcher ke controller dan bangun Intent per item.
     val taskLauncher = rememberLauncherForActivityResult(
@@ -502,6 +550,7 @@ fun BulkFlowScreen(
                 index = index,
                 item = item,
                 editable = !busy,
+                outputOptions = outputOptions,
                 onChange = ::updateItem,
                 onRemove = {
                     if (!busy) items.removeAt(index)
@@ -560,6 +609,7 @@ private fun BulkFlowItemCard(
     index: Int,
     item: BulkFlowItem,
     editable: Boolean,
+    outputOptions: List<BulkOutputOption>,
     onChange: (BulkFlowItem) -> Unit,
     onRemove: () -> Unit,
     onAddReference: () -> Unit
@@ -637,22 +687,82 @@ private fun BulkFlowItemCard(
                 }
             }
 
-            // Output
+            // Output — sesuai paket langganan (centang = sesuai paket, turbo bisa diketik)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.size(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..4).forEach { out ->
-                        FilterChip(
-                            selected = item.output == out,
-                            onClick = { if (editable) onChange(item.copy(output = out)) },
-                            label = { Text(out.toString(), fontSize = 10.sp) },
-                            enabled = editable,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
-                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (outputOptions.isEmpty()) {
+                        // Paket tidak dikenal → fallback pilihan 1..4 seperti sebelumnya.
+                        (1..4).forEach { out ->
+                            FilterChip(
+                                selected = item.output == out,
+                                onClick = { if (editable) onChange(item.copy(output = out)) },
+                                label = { Text(out.toString(), fontSize = 10.sp) },
+                                enabled = editable,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White, labelColor = BulkMuted
+                                )
                             )
-                        )
+                        }
+                    } else {
+                        outputOptions.forEach { option ->
+                            val selected = option.enabled && when {
+                                option.custom -> item.customOutput.isNotBlank() ||
+                                    item.output == 0
+                                else -> item.output == option.value
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!editable || !option.enabled) return@FilterChip
+                                    if (option.custom) {
+                                        // Turbo: kosongi output chip, biarkan diketik.
+                                        onChange(item.copy(output = 0, customOutput = ""))
+                                    } else {
+                                        onChange(item.copy(output = option.value ?: 1, customOutput = ""))
+                                    }
+                                },
+                                label = { Text(option.label, fontSize = 10.sp) },
+                                enabled = editable && option.enabled,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White, labelColor = BulkMuted
+                                )
+                            )
+                        }
+                        val turbo = outputOptions.firstOrNull { it.custom }
+                        if (turbo != null && (item.customOutput.isNotBlank() || item.output == 0)) {
+                            OutlinedTextField(
+                                value = item.customOutput,
+                                onValueChange = { if (editable) onChange(item.copy(customOutput = it)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Jumlah gambar (turbo, ketik sendiri)", fontSize = 10.sp) },
+                                placeholder = { Text("Misal: 50", fontSize = 10.sp) },
+                                singleLine = true,
+                                enabled = editable,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = androidx.compose.material3.TextFieldDefaults.outlinedTextFieldColors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = BulkAccent,
+                                    unfocusedBorderColor = Color(0xFF44444D),
+                                    focusedLabelColor = BulkAccent,
+                                    unfocusedLabelColor = BulkMuted
+                                )
+                            )
+                        }
+                        val activeNote = outputOptions.firstOrNull {
+                            it.enabled && (if (it.custom) item.customOutput.isNotBlank() || item.output == 0
+                            else item.output == it.value)
+                        }?.note
+                        if (activeNote != null) {
+                            Text(activeNote, color = BulkMuted, fontSize = 8.sp)
+                        }
                     }
                 }
             }
@@ -820,7 +930,7 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, item: BulkFlowItem)
         .put("type", item.type.name)
         .put("model", item.model)
         .put("ratio", item.ratio)
-        .put("output", item.output)
+        .put("output", item.resolvedOutput())
         .put("duration", duration)
         .put("prompt", item.prompt.trim())
         .put("account", accountLabel)
