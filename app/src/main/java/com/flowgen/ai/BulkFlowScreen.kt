@@ -385,9 +385,9 @@ fun BulkFlowScreen(
     // Runtime yang berjalan selama proses (detik).
     var elapsedSec by remember { mutableStateOf(0) }
     // Credit (kuota) Google Flow user — ditampilkan di blok akun.
-    var creditBalance by remember { mutableStateOf(0) }
+    var creditDisplay by remember { mutableStateOf("0") }
     LaunchedEffect(Unit) {
-        creditBalance = DashboardRepository.loadCreditBalance()
+        creditDisplay = DashboardRepository.loadCreditDisplay()
     }
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
@@ -698,15 +698,15 @@ fun BulkFlowScreen(
                             color = BulkMuted, fontSize = 10.sp
                         )
                     } else if (accountsExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             accounts.forEach { account ->
                                 val checked = selectedSlots.contains(account.slot)
                                 val disabled = !checked && selectedSlots.size >= maxAccounts
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .background(Color(0xFF1E1E24), RoundedCornerShape(9.dp))
+                                        .background(Color(0xFF1A1A20), RoundedCornerShape(8.dp))
                                         .clickable(enabled = !busy && !disabled) { toggleSlot(account.slot) }
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     // Checkbox
@@ -715,38 +715,39 @@ fun BulkFlowScreen(
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         if (checked) {
-                                            Text("✓", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.size(12.dp))
+                                            Text("✓", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.size(10.dp))
                                         } else {
-                                            Box(Modifier.size(12.dp))
+                                            Box(Modifier.size(10.dp))
                                         }
                                     }
-                                    Spacer(Modifier.size(9.dp))
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Spacer(Modifier.size(8.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(
                                             account.email.ifBlank { "Akun #${account.slot + 1} • belum login" },
                                             color = if (disabled) BulkMuted else Color.White,
                                             fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Credit Google Flow: $creditBalance", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        Text("Credit: $creditDisplay", color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    Text("#${account.slot + 1}", color = BulkMuted, fontSize = 9.sp)
+                                    Text("#${account.slot + 1}", color = BulkMuted, fontSize = 8.sp)
                                 }
                             }
                         }
                         Text(
                             "Centang akun mana saja yang akan digunakan (maks $maxAccounts sesuai paket). " +
                                 "Satu sistem generate dijalankan ke semua akun terpilih secara paralel.",
-                            color = BulkMuted, fontSize = 9.sp
+                            color = BulkMuted, fontSize = 8.sp
                         )
                     } else {
                         val firstLabel = accounts.firstOrNull()?.let {
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: $creditBalance  •  klik untuk melihat daftar akun",
+                            "$firstLabel  •  Credit: $creditDisplay  •  klik untuk melihat daftar akun",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }

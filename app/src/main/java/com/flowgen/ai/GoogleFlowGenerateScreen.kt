@@ -136,9 +136,9 @@ fun GoogleFlowGenerateScreen(
         mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
     }
     // Credit (kuota) Google Flow user — ditampilkan di blok akun.
-    var creditBalance by remember { mutableStateOf(0) }
+    var creditDisplay by remember { mutableStateOf("0") }
     LaunchedEffect(Unit) {
-        creditBalance = DashboardRepository.loadCreditBalance()
+        creditDisplay = DashboardRepository.loadCreditDisplay()
     }
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
@@ -220,33 +220,38 @@ fun GoogleFlowGenerateScreen(
                     if (savedAccounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 10.sp)
                     } else if (accountsExpanded) {
-                        savedAccounts.forEach { account ->
-                            val accountLabel = account.email.ifBlank { "Akun #${account.slot + 1} • belum login" }
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    selectedAccounts.clear()
-                                    selectedAccounts.add(account.slot)
-                                }.padding(vertical = 4.dp, horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    color = if (selectedAccounts.contains(account.slot)) GenerateAccent else Color(0xFF33333A),
-                                    shape = RoundedCornerShape(50)
-                                ) { Box(Modifier.size(8.dp)) }
-                                Spacer(Modifier.size(8.dp))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(accountLabel, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Credit Google Flow: $creditBalance", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            savedAccounts.forEach { account ->
+                                val accountLabel = account.email.ifBlank { "Akun #${account.slot + 1} • belum login" }
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .background(Color(0xFF1A1A20), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            selectedAccounts.clear()
+                                            selectedAccounts.add(account.slot)
+                                        }.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        color = if (selectedAccounts.contains(account.slot)) GenerateAccent else Color(0xFF33333A),
+                                        shape = RoundedCornerShape(50)
+                                    ) { Box(Modifier.size(10.dp)) }
+                                    Spacer(Modifier.size(8.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(accountLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Credit: $creditDisplay", color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text("#${account.slot + 1}", color = GenerateMuted, fontSize = 8.sp)
                                 }
                             }
                         }
-                        Text("Klik header untuk menyembunyikan daftar email.", color = GenerateMuted, fontSize = 9.sp)
+                        Text("Klik header untuk menyembunyikan daftar email.", color = GenerateMuted, fontSize = 8.sp)
                     } else {
                         val firstLabel = savedAccounts.firstOrNull()?.let {
                             it.email.ifBlank { "Akun #${it.slot + 1} • belum login" }
                         } ?: ""
                         Text(
-                            "$firstLabel  •  Credit: $creditBalance  •  klik untuk melihat daftar",
+                            "$firstLabel  •  Credit: $creditDisplay  •  klik untuk melihat daftar",
                             color = GenerateMuted, fontSize = 9.sp
                         )
                     }

@@ -88,22 +88,47 @@ object DashboardRepository {
     }
 
     /**
-     * Credit (kuota) Google Flow untuk user saat ini. Diambil dari baris terbaru
-     * [credit_ledger] (kolom [balance_after]) milik user. Jika tidak ada entri
-     * atau gagal ter-fetch, kembalikan 0.
+     * Credit (kuota) Google Flow untuk user saat ini, sebagai teks tampilan.
+     *
+     * - Bila langganan aktif user adalah paket **tak terbatas** (turbo /
+     *   unlimited / enterprise / business / ultimate), kembalikan "Tak terbatas".
+     * - Selain itu, ambil balance dari baris terbaru [credit_ledger]
+     *   (kolom [balance_after]). Jika tidak ada entri atau gagal ter-fetch,
+     *   kembalikan "0".
      */
-    suspend fun loadCreditBalance(): Int = withContext(Dispatchers.IO) {
+    suspend fun loadCreditDisplay(): String = withContext(Dispatchers.IO) {
         runCatching {
             val userId = AuthRepository.currentUserId()
-                ?: return@runCatching 0
+                ?: return@runCatching "0"
+            // Cari kode plan dari langganan aktif user (join subscriptions + plans).
+            val subRows = request(
+                "subscriptions",
+                "select=plan_id&user_id=eq.${encode(userId)}&status=eq.active&order=created_at.desc&limit=1",
+                "GET"
+            )
+            if (subRows.length() > 0) {
+                val planId = subRows.optJSONObject(0)?.optString("plan_id")
+                if (!planId.isNullOrBlank()) {
+                    val planRows = request(
+                        "subscription_plans",
+                        "select=code&id=eq.${encode(planId)}&limit=1",
+                        "GET"
+                    )
+                    val code = planRows.optJSONObject(0)?.optString("code")?.lowercase().orEmpty()
+                    val unlimited = listOf("turbo", "unlimited", "enterprise", "business", "ultimate")
+                        .any { code.contains(it) }
+                    if (unlimited) return@runCatching "Tak terbatas"
+                }
+            }
+            // Bukan unlimited → ambil balance dari credit_ledger.
             val rows = request(
                 "credit_ledger",
                 "select=balance_after&user_id=eq.${encode(userId)}&order=created_at.desc&limit=1",
                 "GET"
             )
-            if (rows.length() == 0) 0
-            else rows.optJSONObject(0)?.optInt("balance_after", 0) ?: 0
-        }.getOrDefault(0)
+            if (rows.length() == 0) "0"
+            else rows.optJSONObject(0)?.optInt("balance_after", 0)?.toString() ?: "0"
+        }.getOrDefault("0")
     }
 
     /** Active subscription plans — read by any authenticated user (RLS: is_active or staff). */
