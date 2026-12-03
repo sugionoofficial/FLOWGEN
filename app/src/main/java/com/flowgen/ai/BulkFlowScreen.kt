@@ -45,6 +45,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -646,15 +647,11 @@ fun BulkFlowScreen(
                                 val checked = selectedSlots.contains(account.slot)
                                 val disabled = !checked && selectedSlots.size >= maxAccounts
                                 DropdownMenuItem(
-                                    enabled = !busy && !disabled,
-                                    onClick = {
-                                        if (!disabled) toggleSlot(account.slot)
-                                    }
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    text = {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                         // Centang: kotak terisi bila dipilih.
                                         Surface(
                                             color = if (checked) BulkAccent else Color(0xFF33333A),
@@ -687,7 +684,10 @@ fun BulkFlowScreen(
                                             fontSize = 9.sp
                                         )
                                     }
-                                }
+                                },
+                                onClick = { if (!disabled) toggleSlot(account.slot) },
+                                enabled = !busy && !disabled,
+                                )
                             }
                         }
                     }
