@@ -1,11 +1,11 @@
 {
-  "versionCode": 59,
-  "versionName": "0.4.46",
+  "versionCode": 60,
+  "versionName": "0.4.47",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.46 — Perbaikan panel akun yang menghalangi download saat generate. Avatar (email/credit) tidak diklik selama generate; avatar-click + inspeksi hanya untuk update periodik email/credit setiap 5 detik (dijeda saat generate). Generate automation menggunakan inspeksi kontinu (jeda tetap diganti jeda kecil); jika blocking overlay dengan close (×) muncul, klik close dan inspeksi terus sampai tombol target ditemukan. Credit diupdate periodik di setiap akun Gmail.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.46/flowgen-0.4.46.apk",
-  "sha256": "3c1e39f1b2922a62bf2d07a82a3a46c752a476be03f3d01a416bfd819bae79c7",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.46",
-  "updatedAt": "2026-12-03T11:07:00Z"
+  "releaseNotes": "v0.4.47 — Credit per akun ditampilkan sebagai angka di halaman akun Google Flow. Sebelum generate VIDEO, cek credit akun terpilih: jika credit < 10, tampilkan notifikasi \"credit tidak cukup\" dan generate video dihentikan; generate IMAGE tetap diizinkan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.47/flowgen-0.4.47.apk",
+  "sha256": "b8ce541819567611d3fb4a16607d91e81d1c3386a042844a183fafabcec09f98",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.47",
+  "updatedAt": "2026-12-03T13:05:00Z"
 }
