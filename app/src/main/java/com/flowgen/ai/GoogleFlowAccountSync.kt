@@ -61,16 +61,7 @@ object GoogleFlowAccountSync {
     private val main = Handler(Looper.getMainLooper())
     private val lastStart = HashMap<Int, Long>()
 
-    fun serviceClass(slot: Int): Class<out GoogleFlowAccountSyncService> = when (slot) {
-        0 -> GoogleFlowAccountSyncSlot0Service::class.java
-        1 -> GoogleFlowAccountSyncSlot1Service::class.java
-        2 -> GoogleFlowAccountSyncSlot2Service::class.java
-        3 -> GoogleFlowAccountSyncSlot3Service::class.java
-        4 -> GoogleFlowAccountSyncSlot4Service::class.java
-        5 -> GoogleFlowAccountSyncSlot5Service::class.java
-        6 -> GoogleFlowAccountSyncSlot6Service::class.java
-        else -> GoogleFlowAccountSyncSlot7Service::class.java
-    }
+    fun serviceClass(slot: Int): Class<out GoogleFlowAccountSyncService> = FlowSlots.syncService(slot)
 
     const val STATUS_FILE = "google_flow_account_sync.json"
     private val statusJvmLock = Any()

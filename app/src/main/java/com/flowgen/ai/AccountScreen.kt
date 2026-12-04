@@ -69,16 +69,7 @@ fun AccountHubScreen(
     var pendingDeleteSlot by remember { mutableStateOf<Int?>(null) }
 
     fun browserIntent(account: GoogleFlowAccount, clearSession: Boolean = false, signinOnly: Boolean = false): Intent {
-        val activityClass = when (account.slot) {
-            0 -> GoogleFlowBrowserSlot0Activity::class.java
-            1 -> GoogleFlowBrowserSlot1Activity::class.java
-            2 -> GoogleFlowBrowserSlot2Activity::class.java
-            3 -> GoogleFlowBrowserSlot3Activity::class.java
-            4 -> GoogleFlowBrowserSlot4Activity::class.java
-            5 -> GoogleFlowBrowserSlot5Activity::class.java
-            6 -> GoogleFlowBrowserSlot6Activity::class.java
-            else -> GoogleFlowBrowserSlot7Activity::class.java
-        }
+        val activityClass = FlowSlots.browserActivity(account.slot)
         return Intent(context, activityClass).apply {
             putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account.email)
             putExtra(GoogleFlowBrowserActivity.EXTRA_CLEAR_SESSION, clearSession)
@@ -179,9 +170,28 @@ fun AccountHubScreen(
                 }
             }
             Text("Setiap akun dibuka dalam proses browser dan penyimpanan WebView yang terpisah.", color = AccountMuted, fontSize = 11.sp)
+            run {
+                val tier = FlowPlanLimits.currentTier()
+                val planMax = FlowPlanLimits.currentMaxAccounts()
+                val limitLabel = if (FlowPlanLimits.isUnlimited(tier)) "tanpa batas" else "maks $planMax"
+                Text(
+                    "${accounts.size} akun terdaftar • ${if (tier == FlowPlanTier.NONE) "Tanpa paket" else "Paket " + tier.label}: $limitLabel",
+                    color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+            }
             Button(
                 onClick = {
                     message = null
+                    // Batas akun sesuai paket langganan (Premium 10, Pertamax 20, Turbo tanpa batas).
+                    val planMax = FlowPlanLimits.currentMaxAccounts()
+                    if (accounts.size >= planMax) {
+                        val tier = FlowPlanLimits.currentTier()
+                        message = if (tier == FlowPlanTier.NONE)
+                            "Berlangganan dulu untuk menambah lebih dari $planMax akun Google Flow."
+                        else
+                            "Paket ${tier.label} maksimal $planMax akun Google Flow. Upgrade paket untuk menambah akun."
+                        return@Button
+                    }
                     val (account, error) = GoogleFlowAccountStore.create(context)
                     if (account == null) message = error
                     else {

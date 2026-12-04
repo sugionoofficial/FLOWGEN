@@ -176,16 +176,7 @@ class MainActivity : ComponentActivity() {
                             accountList.firstOrNull { it.email.equals(accountRef, ignoreCase = true) }
                         }
                         if (account != null) {
-                            val browserClass = when (account.slot) {
-                                0 -> GoogleFlowBrowserSlot0Activity::class.java
-                                1 -> GoogleFlowBrowserSlot1Activity::class.java
-                                2 -> GoogleFlowBrowserSlot2Activity::class.java
-                                3 -> GoogleFlowBrowserSlot3Activity::class.java
-                                4 -> GoogleFlowBrowserSlot4Activity::class.java
-                                5 -> GoogleFlowBrowserSlot5Activity::class.java
-                                6 -> GoogleFlowBrowserSlot6Activity::class.java
-                                else -> GoogleFlowBrowserSlot7Activity::class.java
-                            }
+                            val browserClass = FlowSlots.browserActivity(account.slot)
                             startActivity(
                                 Intent(this, browserClass)
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account.email)
@@ -924,6 +915,13 @@ private fun FlowGenApp(
         isActive = subscription?.isActive == true,
         nowMillis = nowElapsed
     )
+
+    SideEffect {
+        FlowGenSession.planCode = subscription?.planCode
+        FlowGenSession.planName = subscription?.planName
+        FlowGenSession.maxBulkAccounts = subscription?.maxBulkAccounts
+        FlowGenSession.subscriptionActive = subscription?.isActive == true
+    }
 
     // Floating "subscribe first" gate — shown when a user without an active
     // subscription tries to generate content or use Chat AI.

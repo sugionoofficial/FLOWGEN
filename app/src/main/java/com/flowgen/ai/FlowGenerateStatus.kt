@@ -86,7 +86,11 @@ object FlowInspectSettings {
     }
 }
 
-/** Info sesi aplikasi di proses utama (role pengguna yang sedang login). */
+/** Info sesi aplikasi di proses utama (role + paket langganan pengguna yang login). */
 object FlowGenSession {
     @Volatile var isStaff: Boolean = false
+    @Volatile var planCode: String? = null
+    @Volatile var planName: String? = null
+    @Volatile var maxBulkAccounts: Int? = null
+    @Volatile var subscriptionActive: Boolean = false
 }
