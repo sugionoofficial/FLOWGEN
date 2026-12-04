@@ -1587,18 +1587,39 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
                         Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted)
                     }
                 }
-                AndroidView(
-                    factory = { context ->
-                        VideoView(context).apply {
-                            setVideoURI(Uri.parse(video.url))
-                            setOnPreparedListener { it.start() } // autoplay
-                        }
-                    },
-                    modifier = Modifier
+                var playerState by remember(video.id) { mutableStateOf(if (video.url.isBlank()) "error" else "loading") }
+                Box(
+                    Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
-                        .background(Color.Black, RoundedCornerShape(12.dp))
-                )
+                        .background(Color.Black, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (video.url.isNotBlank()) {
+                        AndroidView(
+                            factory = { context ->
+                                VideoView(context).apply {
+                                    setVideoURI(Uri.parse(video.url))
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        playerState = "playing"
+                                        mp.start() // autoplay
+                                    }
+                                    setOnErrorListener { _, _, _ ->
+                                        playerState = "error"
+                                        true // jangan tampilkan dialog error sistem
+                                    }
+                                }
+                            },
+                            onRelease = { it.stopPlayback() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    when (playerState) {
+                        "loading" -> CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                        "error" -> Text("Video tidak dapat diputar.", color = Muted, fontSize = 12.sp)
+                    }
+                }
                 Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
                     Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }

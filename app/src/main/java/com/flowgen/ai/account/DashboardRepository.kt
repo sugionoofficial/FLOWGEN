@@ -157,14 +157,20 @@ object DashboardRepository {
         maxBulkAccounts = r.optInt("max_bulk_accounts", 0)
     )
 
-    suspend fun insertVideo(video: DashboardVideo) {
-        withContext(Dispatchers.IO) {
-            val body = JSONObject()
-                .put("title", video.title)
-                .put("category", video.category)
-                .put("url", video.url)
-            postRow("dashboard_videos", body)
-        }
+    /** Tambah contoh video; mengembalikan baris yang tersimpan (dengan id asli dari database). */
+    suspend fun insertVideo(video: DashboardVideo): DashboardVideo = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("title", video.title)
+            .put("category", video.category)
+            .put("url", video.url)
+        val rows = postRowReturning("dashboard_videos", body)
+        val r = rows.optJSONObject(0) ?: error("Video tersimpan, tetapi respons database kosong. Muat ulang halaman.")
+        DashboardVideo(
+            id = r.optString("id"),
+            title = r.optString("title"),
+            category = r.optString("category"),
+            url = r.optString("url")
+        )
     }
 
     suspend fun updateVideo(video: DashboardVideo) {
@@ -177,9 +183,111 @@ object DashboardRepository {
         }
     }
 
-    suspend fun deleteVideo(id: String) {
+    /** Hapus baris contoh video sekaligus file unggahannya (jika berasal dari bucket dashboard-videos). */
+    suspend fun deleteVideo(id: String, url: String = "") {
         withContext(Dispatchers.IO) {
             deleteRow("dashboard_videos", id)
+            deleteUploadedVideo(url)
+        }
+    }
+
+    // ---- Upload video contoh (Supabase Storage, bucket publik dashboard-videos) ----
+
+    const val VIDEO_BUCKET = "dashboard-videos"
+    const val VIDEO_MAX_BYTES = 100L * 1024 * 1024
+
+    private fun publicVideoPrefix(): String =
+        "${BuildConfig.SUPABASE_URL.trimEnd('/')}/storage/v1/object/public/$VIDEO_BUCKET/"
+
+    fun isUploadedVideo(url: String): Boolean = url.startsWith(publicVideoPrefix())
+
+    /**
+     * Unggah file video ke bucket `dashboard-videos` lalu kembalikan URL publiknya.
+     * [onProgress] dipanggil dengan nilai 0f..1f dari thread IO.
+     */
+    suspend fun uploadVideo(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        mimeType: String,
+        sizeBytes: Long,
+        onProgress: (Float) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+        require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
+        val token = AuthRepository.currentAccessToken()
+            ?: error("Sesi login telah berakhir. Silakan login kembali.")
+        val mime = mimeType.ifBlank { "video/mp4" }
+        val ext = when (mime) {
+            "video/webm" -> "webm"
+            "video/quicktime" -> "mov"
+            "video/3gpp" -> "3gp"
+            "video/x-matroska" -> "mkv"
+            else -> "mp4"
+        }
+        val path = "videos/${java.util.UUID.randomUUID()}.$ext"
+        val connection = (URL("$baseUrl/storage/v1/object/$VIDEO_BUCKET/$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 180_000
+            doOutput = true
+            if (sizeBytes > 0) setFixedLengthStreamingMode(sizeBytes) else setChunkedStreamingMode(256 * 1024)
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", mime)
+            setRequestProperty("Cache-Control", "max-age=3600")
+            setRequestProperty("x-upsert", "false")
+        }
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: error("File video tidak dapat dibaca.")
+            input.use { inp ->
+                connection.outputStream.use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var sent = 0L
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        sent += n
+                        if (sizeBytes > 0) onProgress((sent.toFloat() / sizeBytes).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val text = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val detail = runCatching { JSONObject(text).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
+                throw IllegalStateException(
+                    when {
+                        code == 413 || detail?.contains("size", true) == true -> "Ukuran video melebihi batas 100 MB."
+                        code == 403 || code == 401 -> "Upload ditolak. Hanya Owner/Admin yang dapat mengunggah video contoh."
+                        else -> detail ?: "Upload video gagal ($code)."
+                    }
+                )
+            }
+            onProgress(1f)
+            publicVideoPrefix() + path
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Hapus file video unggahan lama (diabaikan bila URL bukan dari bucket dashboard-videos). */
+    suspend fun deleteUploadedVideo(url: String) {
+        if (!isUploadedVideo(url)) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+                val token = AuthRepository.currentAccessToken() ?: return@runCatching
+                val path = url.removePrefix(publicVideoPrefix()).substringBefore('?')
+                val connection = (URL("$baseUrl/storage/v1/object/$VIDEO_BUCKET/$path").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                try { connection.responseCode } finally { connection.disconnect() }
+            }
         }
     }
 
@@ -216,6 +324,13 @@ object DashboardRepository {
         val token = AuthRepository.currentAccessToken()
             ?: error("Sesi login telah berakhir. Silakan login kembali.")
         httpJson("$baseUrl/rest/v1/$table", "POST", token, body)
+    }
+
+    private fun postRowReturning(table: String, body: JSONObject): JSONArray {
+        val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+        val token = AuthRepository.currentAccessToken()
+            ?: error("Sesi login telah berakhir. Silakan login kembali.")
+        return httpJson("$baseUrl/rest/v1/$table", "POST", token, body)
     }
 
     private fun patchRow(table: String, body: JSONObject, filter: String? = null) {

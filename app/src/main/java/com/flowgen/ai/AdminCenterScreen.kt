@@ -66,6 +66,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 
 import com.flowgen.ai.BuildConfig
 import com.flowgen.ai.account.AdminUserAccount
@@ -250,7 +257,10 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var editingVideo by remember { mutableStateOf<DashboardVideo?>(null) }
-    var addingVideo by remember { mutableStateOf(false) }
+    var addingCategory by remember { mutableStateOf<String?>(null) }
+    var deletingVideo by remember { mutableStateOf<DashboardVideo?>(null) }
+    var videoMessage by remember { mutableStateOf<String?>(null) }
+    var videoError by remember { mutableStateOf<String?>(null) }
     var editingAccount by remember { mutableStateOf<DashboardAccountStats?>(null) }
 
     fun reload() {
@@ -269,7 +279,7 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (loading) {
             Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = AdminAccent)
@@ -310,13 +320,16 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
 
             // Example videos per category
             Text("Contoh Video (dapat diedit admin/owner)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("Upload video dari perangkat (maks 1 menit, 100 MB) atau tempel URL video.", color = AdminMuted, fontSize = 11.sp)
+            videoError?.let { Text(it, color = AdminAccent, fontSize = 11.sp) }
+            videoMessage?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
             VideoCategories.forEach { category ->
                 val items = videos.filter { it.category == category }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(category.uppercase(), color = AdminAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text("${items.size}", color = AdminMuted, fontSize = 11.sp)
-                        IconButton(onClick = { addingVideo = true }) {
+                        IconButton(onClick = { videoError = null; videoMessage = null; addingCategory = category }) {
                             Icon(Icons.Default.Add, contentDescription = "Tambah", tint = AdminAccent)
                         }
                     }
@@ -326,15 +339,8 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                         items.forEach { item ->
                             VideoRow(
                                 item = AdminVideoItem(item.id, item.title, item.category, item.url),
-                                onEdit = { editingVideo = item },
-                                onDelete = {
-                                    scope.launch {
-                                        try {
-                                            DashboardRepository.deleteVideo(item.id)
-                                            videos = videos.filterNot { it.id == item.id }
-                                        } catch (_: Exception) { }
-                                    }
-                                }
+                                onEdit = { videoError = null; videoMessage = null; editingVideo = item },
+                                onDelete = { videoError = null; videoMessage = null; deletingVideo = item }
                             )
                         }
                     }
@@ -383,39 +389,66 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
         )
     }
 
-    if (addingVideo) {
+    addingCategory?.let { category ->
         VideoEditDialog(
             title = "Tambah contoh video",
-            initial = AdminVideoItem(key = "v${System.currentTimeMillis()}", title = "", category = VideoCategories.first(), url = ""),
+            initial = null,
+            defaultCategory = category,
             categories = VideoCategories,
-            onConfirm = { item ->
-                scope.launch {
-                    try {
-                        DashboardRepository.insertVideo(DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url))
-                        videos = videos + DashboardVideo(id = item.key, title = item.title, category = item.category, url = item.url)
-                    } catch (_: Exception) { }
-                }
-                addingVideo = false
+            onSaved = { saved ->
+                videos = videos + saved
+                videoMessage = "Contoh video \"${saved.title.ifBlank { "Tanpa judul" }}\" ditambahkan."
+                addingCategory = null
             },
-            onDismiss = { addingVideo = false }
+            onDismiss = { addingCategory = null }
         )
     }
 
     editingVideo?.let { item ->
         VideoEditDialog(
             title = "Edit contoh video",
-            initial = AdminVideoItem(item.id, item.title, item.category, item.url),
+            initial = item,
+            defaultCategory = item.category,
             categories = VideoCategories,
-            onConfirm = { updated ->
-                scope.launch {
-                    try {
-                        DashboardRepository.updateVideo(DashboardVideo(id = item.id, title = updated.title, category = updated.category, url = updated.url))
-                        videos = videos.map { if (it.id == item.id) it.copy(title = updated.title, category = updated.category, url = updated.url) else it }
-                    } catch (_: Exception) { }
-                }
+            onSaved = { saved ->
+                videos = videos.map { if (it.id == saved.id) saved else it }
+                videoMessage = "Contoh video \"${saved.title.ifBlank { "Tanpa judul" }}\" diperbarui."
                 editingVideo = null
             },
             onDismiss = { editingVideo = null }
+        )
+    }
+
+    deletingVideo?.let { item ->
+        var deleting by remember(item.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!deleting) deletingVideo = null },
+            containerColor = AdminPanel,
+            title = { Text("Hapus contoh video?", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "\"${item.title.ifBlank { "Tanpa judul" }}\" akan dihapus dari Dashboard" +
+                        if (DashboardRepository.isUploadedVideo(item.url)) " beserta file videonya." else ".",
+                    color = AdminMuted, fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !deleting, onClick = {
+                    deleting = true
+                    scope.launch {
+                        try {
+                            DashboardRepository.deleteVideo(item.id, item.url)
+                            videos = videos.filterNot { it.id == item.id }
+                            videoMessage = "Contoh video dihapus."
+                        } catch (e: Exception) {
+                            videoError = e.message ?: "Gagal menghapus video."
+                        }
+                        deleting = false
+                        deletingVideo = null
+                    }
+                }) { Text(if (deleting) "Menghapus…" else "Hapus", color = AdminAccent) }
+            },
+            dismissButton = { TextButton(enabled = !deleting, onClick = { deletingVideo = null }) { Text("Batal", color = AdminMuted) } }
         )
     }
 }
@@ -442,10 +475,26 @@ private fun VideoRow(item: AdminVideoItem, onEdit: () -> Unit, onDelete: () -> U
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(item.title.ifBlank { "Tanpa judul" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(item.url.ifBlank { "—" }, color = AdminMuted, fontSize = 11.sp, maxLines = 1)
+                Text(item.title.ifBlank { "Tanpa judul" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                val uploaded = DashboardRepository.isUploadedVideo(item.url)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(5.dp))
+                            .background((if (uploaded) AdminGood else if (item.url.isBlank()) AdminWarn else AdminMuted).copy(alpha = 0.18f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            if (uploaded) "UPLOAD" else if (item.url.isBlank()) "BELUM ADA VIDEO" else "URL",
+                            color = if (uploaded) AdminGood else if (item.url.isBlank()) AdminWarn else Color.White,
+                            fontSize = 8.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!uploaded && item.url.isNotBlank()) {
+                        Text(item.url, color = AdminMuted, fontSize = 10.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
             }
             IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AdminAccent) }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = AdminWarn) }
@@ -453,34 +502,296 @@ private fun VideoRow(item: AdminVideoItem, onEdit: () -> Unit, onDelete: () -> U
     }
 }
 
+/** Batas durasi upload contoh video: 1 menit (toleransi 0,5 detik untuk pembulatan container). */
+private const val VIDEO_MAX_DURATION_MS = 60_000L
+private const val VIDEO_DURATION_TOLERANCE_MS = 500L
+private val VideoAllowedMimes = setOf("video/mp4", "video/webm", "video/quicktime", "video/3gpp", "video/x-matroska")
+
+private data class PickedVideo(
+    val uri: android.net.Uri,
+    val name: String,
+    val size: Long,
+    val mime: String,
+    val durationMs: Long,
+    val thumb: androidx.compose.ui.graphics.ImageBitmap?
+)
+
+private fun formatVideoDuration(ms: Long): String {
+    val totalSec = (ms + 500) / 1000
+    return "%d:%02d".format(totalSec / 60, totalSec % 60)
+}
+
+private fun formatVideoSize(bytes: Long): String = when {
+    bytes <= 0 -> "-"
+    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
+/** Baca info video yang dipilih + validasi (format, ukuran ≤100 MB, durasi ≤1 menit). */
+private fun inspectPickedVideo(context: android.content.Context, uri: android.net.Uri): Result<PickedVideo> = runCatching {
+    var name = ""
+    var size = -1L
+    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)
+        ?.use { c ->
+            if (c.moveToFirst()) {
+                val ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                val si = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (ni >= 0) name = c.getString(ni).orEmpty()
+                if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+            }
+        }
+    if (size < 0) size = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+    if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/') ?: "video"
+    var mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+    if (mime.isBlank() || mime == "application/octet-stream") {
+        mime = when (name.substringAfterLast('.', "").lowercase()) {
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "3gp" -> "video/3gpp"
+            "mkv" -> "video/x-matroska"
+            else -> mime
+        }
+    }
+    if (mime !in VideoAllowedMimes) error("Format video belum didukung. Gunakan MP4, WebM, MOV, 3GP, atau MKV.")
+    if (size == 0L) error("File video kosong.")
+    if (size > DashboardRepository.VIDEO_MAX_BYTES) error("Ukuran video ${formatVideoSize(size)} melebihi batas 100 MB.")
+
+    val retriever = android.media.MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(context, uri)
+        val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            ?: error("Durasi video tidak dapat dibaca. Pastikan file adalah video yang valid.")
+        if (duration > VIDEO_MAX_DURATION_MS + VIDEO_DURATION_TOLERANCE_MS) {
+            error("Durasi video ${formatVideoDuration(duration)} melebihi batas maksimal 1 menit. Potong video terlebih dahulu.")
+        }
+        val frame = runCatching { retriever.getFrameAtTime(minOf(1_000_000L, duration * 500L)) }.getOrNull()
+        val thumb = frame?.let {
+            val scale = minOf(1f, 480f / maxOf(it.width, it.height))
+            (if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(it, (it.width * scale).toInt().coerceAtLeast(1), (it.height * scale).toInt().coerceAtLeast(1), true) else it)
+                .asImageBitmap()
+        }
+        PickedVideo(uri, name, size, mime, duration, thumb)
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
 @Composable
 private fun VideoEditDialog(
     title: String,
-    initial: AdminVideoItem,
+    initial: DashboardVideo?,
+    defaultCategory: String,
     categories: List<String>,
-    onConfirm: (AdminVideoItem) -> Unit,
+    onSaved: (DashboardVideo) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var fieldTitle by remember(initial.key) { mutableStateOf(initial.title) }
-    var fieldCat by remember(initial.key) { mutableStateOf(initial.category) }
-    var fieldUrl by remember(initial.key) { mutableStateOf(initial.url) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val key = initial?.id ?: "new"
+    var fieldTitle by remember(key) { mutableStateOf(initial?.title.orEmpty()) }
+    var fieldCat by remember(key) { mutableStateOf(initial?.category?.takeIf { it in categories } ?: defaultCategory) }
+    var fieldUrl by remember(key) { mutableStateOf(initial?.url?.takeUnless { DashboardRepository.isUploadedVideo(it) }.orEmpty()) }
+    var picked by remember(key) { mutableStateOf<PickedVideo?>(null) }
+    var checking by remember(key) { mutableStateOf(false) }
+    var saving by remember(key) { mutableStateOf(false) }
+    var uploadProgress by remember(key) { mutableStateOf(0f) }
+    var error by remember(key) { mutableStateOf<String?>(null) }
+    val existingUploaded = initial?.url?.takeIf { DashboardRepository.isUploadedVideo(it) }
+    var keepExistingUpload by remember(key) { mutableStateOf(existingUploaded != null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        checking = true
+        error = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { inspectPickedVideo(context, uri) }
+            checking = false
+            res.onSuccess {
+                picked = it
+                keepExistingUpload = false
+                fieldUrl = ""
+                if (fieldTitle.isBlank()) fieldTitle = it.name.substringBeforeLast('.').replace(Regex("[_-]+"), " ").trim().take(80)
+            }.onFailure { error = it.message ?: "Video tidak valid." }
+        }
+    }
+
+    fun save() {
+        val video = picked
+        val url = fieldUrl.trim()
+        if (video == null && !keepExistingUpload && url.isBlank()) {
+            error = "Pilih video untuk diunggah atau isi URL video."
+            return
+        }
+        if (video == null && !keepExistingUpload && !(url.startsWith("https://") || url.startsWith("http://"))) {
+            error = "URL video harus diawali https://"
+            return
+        }
+        saving = true
+        error = null
+        uploadProgress = 0f
+        scope.launch {
+            var uploadedUrl: String? = null
+            try {
+                val finalUrl = when {
+                    video != null -> DashboardRepository.uploadVideo(context, video.uri, video.mime, video.size) { p ->
+                        scope.launch(Dispatchers.Main) { uploadProgress = p }
+                    }.also { uploadedUrl = it }
+                    keepExistingUpload && existingUploaded != null -> existingUploaded
+                    else -> url
+                }
+                val data = DashboardVideo(
+                    id = initial?.id.orEmpty(),
+                    title = fieldTitle.trim(),
+                    category = fieldCat,
+                    url = finalUrl
+                )
+                val saved = if (initial == null) {
+                    DashboardRepository.insertVideo(data)
+                } else {
+                    DashboardRepository.updateVideo(data)
+                    data
+                }
+                // Video unggahan lama diganti → hapus file lamanya dari storage.
+                if (existingUploaded != null && existingUploaded != finalUrl) {
+                    DashboardRepository.deleteUploadedVideo(existingUploaded)
+                }
+                saving = false
+                onSaved(saved)
+            } catch (e: Exception) {
+                // Upload berhasil tetapi simpan data gagal → bersihkan file yatim.
+                uploadedUrl?.let { DashboardRepository.deleteUploadedVideo(it) }
+                saving = false
+                error = e.message ?: "Gagal menyimpan contoh video."
+            }
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving && !checking) onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         containerColor = AdminPanel,
-        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold) },
+        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = fieldTitle, onValueChange = { fieldTitle = it }, label = { Text("Judul") }, singleLine = true)
-                OutlinedTextField(value = fieldCat, onValueChange = { fieldCat = it }, label = { Text("Kategori (${categories.joinToString()})") }, singleLine = true)
-                OutlinedTextField(value = fieldUrl, onValueChange = { fieldUrl = it }, label = { Text("URL video") }, singleLine = true)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = fieldTitle, onValueChange = { fieldTitle = it.take(120) },
+                    label = { Text("Judul") }, singleLine = true, enabled = !saving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Kategori", color = AdminMuted, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    categories.forEach { c ->
+                        val active = fieldCat == c
+                        Surface(
+                            onClick = { if (!saving) fieldCat = c },
+                            color = if (active) AdminAccent else AdminPanelAlt,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).height(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(c.uppercase(), color = Color.White, fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                Text("Video (maks 1 menit · 100 MB · MP4/WebM/MOV)", color = AdminMuted, fontSize = 11.sp)
+                val video = picked
+                if (video != null || (keepExistingUpload && existingUploaded != null)) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AdminPanelAlt).padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.width(72.dp).height(48.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val thumb = video?.thumb
+                            if (thumb != null) {
+                                androidx.compose.foundation.Image(thumb, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Icon(Icons.Default.PlayArrow, null, tint = AdminAccent, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (video != null) {
+                                Text(video.name, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("${formatVideoDuration(video.durationMs)} · ${formatVideoSize(video.size)}", color = AdminGood, fontSize = 10.sp)
+                                Text("Siap diunggah", color = AdminMuted, fontSize = 9.sp)
+                            } else {
+                                Text("Video unggahan saat ini", color = Color.White, fontSize = 11.sp)
+                                Text("Tetap dipakai bila tidak diganti", color = AdminMuted, fontSize = 9.sp)
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { runCatching { picker.launch(arrayOf("video/*")) }.onFailure { error = "Tidak dapat membuka pemilih file." } },
+                        enabled = !saving && !checking,
+                        colors = ButtonDefaults.buttonColors(containerColor = AdminAccent),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        if (checking) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        else Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when {
+                                checking -> "Memeriksa video…"
+                                video != null || (keepExistingUpload && existingUploaded != null) -> "Ganti Video"
+                                else -> "Upload Video"
+                            },
+                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (video != null && !saving) {
+                        TextButton(onClick = { picked = null; keepExistingUpload = existingUploaded != null }) {
+                            Text("Batalkan", color = AdminMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                if (video == null && !(keepExistingUpload && existingUploaded != null)) {
+                    OutlinedTextField(
+                        value = fieldUrl, onValueChange = { fieldUrl = it.trim() },
+                        label = { Text("atau URL video (opsional)") }, singleLine = true, enabled = !saving,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (keepExistingUpload && existingUploaded != null && video == null && !saving) {
+                    TextButton(onClick = { keepExistingUpload = false }) {
+                        Text("Pakai URL video sebagai gantinya", color = AdminMuted, fontSize = 11.sp)
+                    }
+                }
+
+                if (saving) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { if (video != null) uploadProgress else 1f },
+                        color = AdminAccent, trackColor = AdminPanelAlt,
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Text(
+                        if (video != null && uploadProgress < 1f) "Mengunggah video… ${(uploadProgress * 100).toInt()}%" else "Menyimpan…",
+                        color = AdminMuted, fontSize = 10.sp
+                    )
+                }
+                error?.let { Text(it, color = AdminAccent, fontSize = 11.sp) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onConfirm(initial.copy(title = fieldTitle, category = fieldCat, url = fieldUrl))
-            }) { Text("Simpan", color = AdminAccent) }
+            TextButton(enabled = !saving && !checking, onClick = { save() }) {
+                Text(if (saving) "Menyimpan…" else "Simpan", color = AdminAccent)
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) { Text("Batal", color = AdminMuted) }
+        }
     )
 }
 
