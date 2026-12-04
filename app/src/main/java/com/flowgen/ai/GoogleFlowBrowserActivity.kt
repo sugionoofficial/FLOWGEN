@@ -472,6 +472,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         retryCount = retryPrefs.getInt(retryLogKey, 0)
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
+        registerCancelReceiver()
+        if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized) {
+            setTaskStatus("Menyiapkan sesi Google Flow", if (headless) "Generate berjalan di balik layar…" else "Membuka Google Flow…")
+        }
         if (signinOnly) {
             // Mode penambahan akun: langsung ke kartu login Google (accounts.google.com),
             // bukan halaman depan flow.google.com. Tambah continue=flow.google.com agar
@@ -615,13 +619,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val automationMode = taskPrompt.isNotBlank()
         val background = browserBgColor
         if (headless) {
-            // Berjalan di balik layar: window transparan dan tidak fokus sehingga
-            // layar FLOWGEN Studio di bawah tetap terlihat dan dapat diinteraksikan.
+            // Berjalan di balik layar: window transparan, tidak fokus, tidak bisa
+            // disentuh, dan tanpa peredupan — layar FLOWGEN di bawahnya tetap
+            // terlihat dan dapat dipakai seperti biasa selama generate berjalan.
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setFlags(
-                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             )
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            // Nothing of the Google session is displayed in this mode.
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.setBackgroundDrawable(ColorDrawable(background))
         }
@@ -653,7 +661,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // otomatisasi tetapi disembunyikan dari pengguna (alpha 0, tidak
                 // bisa disentuh, tanpa panel). Pengguna hanya melihat layar
                 // FLOWGEN Studio yang menunjukkan progress di luar activity ini.
-                webView.alpha = 0f
+                // Alpha nyaris 0 (bukan 0): view ber-alpha 0 tidak digambar sehingga
+                // Chromium dapat menahan frame/animasi halaman Flow.
+                webView.alpha = HEADLESS_ALPHA
                 webView.isClickable = false
                 webView.isFocusable = false
                 webView.isFocusableInTouchMode = false
@@ -869,7 +879,42 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         finish()
     }
 
+    /**
+     * Headless (di balik layar): hide = true → WebView tak terlihat, window tidak
+     * menerima sentuhan. hide = false → tampilkan halaman Flow sementara untuk
+     * tindakan yang wajib dilakukan pengguna (login Google / onboarding /
+     * persetujuan yang tidak bisa diklik otomatis).
+     */
+    private fun setHeadlessHidden(hide: Boolean) {
+        if (!headless) return
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val lp = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            if (hide) {
+                window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                window.addFlags(lp)
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                webView.alpha = HEADLESS_ALPHA
+                webView.isClickable = false
+                webView.isFocusable = false
+                webView.isFocusableInTouchMode = false
+                webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                window.clearFlags(lp)
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                window.setBackgroundDrawable(ColorDrawable(browserBgColor))
+                webView.alpha = 1f
+                webView.isClickable = true
+                webView.isFocusable = true
+                webView.isFocusableInTouchMode = true
+                webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        }
+    }
+
     private fun revealGoogleFlowPage() {
+        if (headless) { setHeadlessHidden(true); return }
         runOnUiThread {
             // Keep the Google Flow WebView alive and focused behind the FLOWGEN
             // task surface. Only expose it for an interactive Google sign-in.
@@ -889,7 +934,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      * consent, image-usage agreement, Google sign-in). Touches pass through the
      * transparent overlay everywhere except on the FLOWGEN panel itself.
      */
-    private fun revealFlowForManualTouch() {
+    private fun revealFlowForManualTouch(required: Boolean = false) {
+        if (headless) {
+            // Di balik layar halaman Flow hanya ditampilkan bila pengguna memang
+            // harus menyentuhnya; selain itu tetap tersembunyi.
+            setHeadlessHidden(!required)
+            return
+        }
         runOnUiThread {
             if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
             window.setBackgroundDrawable(ColorDrawable(browserBgColor))
@@ -915,12 +966,78 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun setTaskStatus(title: String, detail: String, running: Boolean = true) {
         logStep("status", "$title — $detail")
+        reportTaskStatus(title, detail, running)
         runOnUiThread {
             taskStatusView?.text = title
             taskDetailView?.text = detail
             taskProgressView?.visibility = if (running) View.VISIBLE else View.GONE
             taskCloseView?.visibility = if (running) View.GONE else View.VISIBLE
             taskCancelView?.visibility = if (running) View.VISIBLE else View.GONE
+        }
+    }
+
+    private var statusSeq = 0
+    private var lastStatusWriteAt = 0L
+    private var lastStatusTitle = ""
+    private var terminalHandled = false
+
+    /**
+     * Status tugas untuk layar Generate (proses utama) + penanganan akhir tugas
+     * di balik layar: tugas yang berhenti (running = false) tanpa dilanjutkan
+     * dalam 8 dtk dianggap gagal final → notifikasi lalu activity ditutup, agar
+     * tidak ada browser tersembunyi yang tertinggal.
+     */
+    private fun reportTaskStatus(title: String, detail: String, running: Boolean) {
+        if (taskPrompt.isBlank()) return
+        statusSeq += 1
+        val now = System.currentTimeMillis()
+        val success = title == "GENERATE BERHASIL" || historyFinalized
+        if (batchIndex < 0 && (title != lastStatusTitle || !running || now - lastStatusWriteAt > 2_000L)) {
+            lastStatusTitle = title
+            lastStatusWriteAt = now
+            FlowGenerateStatusStore.write(
+                this, taskId, accountSlot, title, detail,
+                state = when { success -> "success"; running -> "running"; else -> "stopped" },
+                headless = headless, results = uploadedResultUrls.size
+            )
+        }
+        if (running || success || terminalHandled) return
+        val seq = statusSeq
+        handler.postDelayed({
+            if (seq != statusSeq || terminalHandled || historyFinalized || isFinishing || isDestroyed) return@postDelayed
+            terminalHandled = true
+            if (batchIndex < 0) {
+                FlowGenerateStatusStore.write(this, taskId, accountSlot, title, detail, "failed", headless, uploadedResultUrls.size)
+                Toast.makeText(applicationContext, "Generate gagal: $title", Toast.LENGTH_LONG).show()
+            }
+            if (headless) {
+                setResult(RESULT_CANCELED, bulkResultIntent(false))
+                finish()
+            }
+        }, 8_000L)
+    }
+
+    private val cancelReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val wanted = intent?.getStringExtra(FlowGenerateStatusStore.EXTRA_TASK_ID).orEmpty()
+            if (wanted.isNotBlank() && wanted != taskId) return
+            if (taskPrompt.isBlank() || isFinishing || isDestroyed) return
+            terminalHandled = true
+            FlowGenerateStatusStore.write(this@GoogleFlowBrowserActivity, taskId, accountSlot,
+                "Generate dibatalkan", "Dibatalkan dari halaman Generate.", "cancelled", headless, uploadedResultUrls.size)
+            cancelActiveTask()
+        }
+    }
+    private var cancelReceiverRegistered = false
+
+    private fun registerCancelReceiver() {
+        if (cancelReceiverRegistered || taskPrompt.isBlank()) return
+        val filter = android.content.IntentFilter(FlowGenerateStatusStore.ACTION_CANCEL)
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, cancelReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            cancelReceiverRegistered = true
         }
     }
 
@@ -1902,7 +2019,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "ONBOARDING_MANUAL" -> {
                     onboardingManualWaits += 1
-                    revealFlowForManualTouch()
+                    revealFlowForManualTouch(required = true)
                     setTaskStatus(
                         "Selesaikan onboarding Google Flow",
                         "Gulir teks ketentuan lalu ketuk tombol lanjut (Continue/Lanjutkan) langsung pada halaman Flow. FLOWGEN melanjutkan otomatis setelah wizard selesai."
@@ -1916,7 +2033,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "ONBOARDING_WAIT" -> {
                     onboardingManualWaits += 1
-                    revealFlowForManualTouch()
+                    revealFlowForManualTouch(required = true)
                     setTaskStatus(
                         "Google Flow menunggu tindakan Anda",
                         "Kartu sambutan/onboarding terdeteksi. Ketuk tombol lanjut pada halaman Flow; otomatisasi berlanjut setelahnya."
@@ -2553,7 +2670,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // the user instead of stalling silently.
                     awaitingManualAction = true
                     consentManualWaits += 1
-                    revealFlowForManualTouch()
+                    revealFlowForManualTouch(required = true)
                     taskResumeUploadView?.visibility = View.VISIBLE
                     setTaskStatus(
                         "Persetujuan upload diperlukan",
@@ -4182,6 +4299,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (success) {
                     historyFinalized = true
                     persistTaskState()
+                    if (batchIndex < 0) {
+                        Toast.makeText(
+                            applicationContext,
+                            "✅ Generate berhasil — " + uploadedResultUrls.size + " hasil tersimpan di History",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                     if (!isFinishing && !isDestroyed) {
                         setTaskStatus(
                             "GENERATE BERHASIL",
@@ -4628,6 +4752,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
                     googleSignInStarted = true
                     onSignInPage = true
+                    setHeadlessHidden(false)
                     // Google sign-in requires direct user interaction; temporarily
                     // uncover the same WebView, then restore the FLOWGEN task screen.
                     taskOverlayFrame?.visibility = View.GONE
@@ -4798,6 +4923,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (cancelReceiverRegistered) { runCatching { unregisterReceiver(cancelReceiver) }; cancelReceiverRegistered = false }
+        if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized && !terminalHandled) {
+            FlowGenerateStatusStore.write(this, taskId, accountSlot, "Generate dihentikan",
+                "Proses Google Flow ditutup sebelum selesai.", "stopped", headless, uploadedResultUrls.size)
+        }
         FlowSlotProcessState.browserActivities = (FlowSlotProcessState.browserActivities - 1).coerceAtLeast(0)
         handler.removeCallbacksAndMessages(null)
         fileChooserCallback?.onReceiveValue(null)
@@ -4829,6 +4959,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         /** true → mode penambahan akun: paksa kartu login Google; setelah login
          *  sukses langsung kembali ke FLOWGEN tanpa menampilkan flow.google.com. */
         const val EXTRA_SIGNIN_ONLY = "flowgen.google.signin_only"
+        /** Alpha WebView saat di balik layar: tak terlihat tetapi tetap digambar. */
+        const val HEADLESS_ALPHA = 0.01f
         const val FLOW_URL = "https://flow.google.com/"
         /** Kartu login Google Accounts; continue ke flow.google.com agar setelah
          *  login sukses redirect balik tertangkap dan activity bisa diselesaikan

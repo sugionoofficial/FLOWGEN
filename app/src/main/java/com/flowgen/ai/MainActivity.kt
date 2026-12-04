@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -191,6 +192,12 @@ class MainActivity : ComponentActivity() {
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_TASK_JSON, taskJson)
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_USER_ID, AuthRepository.currentUserId().orEmpty())
                                     .putExtra(GoogleFlowBrowserActivity.EXTRA_APP_ACCESS_TOKEN, AuthRepository.currentAccessToken().orEmpty())
+                                    // Role user: generate selalu di balik layar. Admin/Owner
+                                    // bisa membuka layar Google Flow lewat Admin Center › Inspek › Flow.
+                                    .putExtra(
+                                        GoogleFlowBrowserActivity.EXTRA_HEADLESS,
+                                        !(FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(this))
+                                    )
                             )
                         } else {
                             android.widget.Toast.makeText(this, "Akun Google Flow tidak ditemukan. Muat ulang menu AKUN.", android.widget.Toast.LENGTH_LONG).show()
@@ -237,6 +244,7 @@ private fun FlowGenRoot(
     var updateNote by remember { mutableStateOf<String?>(null) }
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var remoteConfig by remember { mutableStateOf(RemoteFeatureConfig()) }
+    SideEffect { FlowGenSession.isStaff = profile?.isStaff == true }
     var accountError by remember { mutableStateOf<String?>(null) }
     val rootScope = rememberCoroutineScope()
     val appContext = LocalContext.current

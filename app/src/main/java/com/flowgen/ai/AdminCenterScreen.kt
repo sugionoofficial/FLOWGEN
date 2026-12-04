@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -55,6 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,7 +88,8 @@ private val AdminWarn = Color(0xFFFFB454)
 enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Dashboard("Dashboard", Icons.Default.Build),
     User("User", Icons.Default.Person),
-    Langganan("Langganan", Icons.Default.VideoLibrary)
+    Langganan("Langganan", Icons.Default.VideoLibrary),
+    Inspek("Inspek", Icons.Default.BugReport)
 }
 
 // ---- Data model ----
@@ -112,7 +119,7 @@ fun AdminCenterScreen(
             Text("ADMIN CENTER", color = AdminAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             TextButton(onClick = onBack) { Text("Kembali", color = Color.White) }
         }
-        Text("Kelola Dashboard, User & Langganan", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Kelola Dashboard, User, Langganan & Inspek", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
         // Child navigation
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,6 +149,88 @@ fun AdminCenterScreen(
             )
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
             AdminSection.Langganan -> AdminLanggananSection()
+            AdminSection.Inspek -> AdminInspekSection()
+        }
+    }
+}
+
+// ---- Inspek section ----
+
+/**
+ * Alat inspeksi untuk Admin/Owner. Tombol kecil "Flow" membuka blok melayang
+ * berisi saklar mode layar Google Flow: ON → generate menampilkan halaman
+ * Google Flow (untuk melihat langsung di mana otomatisasi tersendat);
+ * OFF → generate berjalan di balik layar seperti untuk role user.
+ */
+@Composable
+private fun AdminInspekSection() {
+    val context = LocalContext.current
+    var flowVisible by remember { mutableStateOf(FlowInspectSettings.flowScreenVisible(context)) }
+    var showFlowPopup by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Alat bantu inspeksi masalah generate.", color = AdminMuted, fontSize = 11.sp)
+        Box {
+            Surface(
+                onClick = { showFlowPopup = !showFlowPopup },
+                color = if (showFlowPopup) AdminAccent else AdminPanel,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text("Flow", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        Modifier.size(7.dp).clip(CircleShape)
+                            .background(if (flowVisible) AdminGood else AdminMuted)
+                    )
+                }
+            }
+            if (showFlowPopup) {
+                Popup(
+                    alignment = Alignment.TopStart,
+                    offset = IntOffset(0, with(density) { 42.dp.roundToPx() }),
+                    onDismissRequest = { showFlowPopup = false },
+                    properties = PopupProperties(focusable = true)
+                ) {
+                    Surface(
+                        color = AdminPanelAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier.width(260.dp)
+                            .border(1.dp, AdminAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("GOOGLE FLOW", color = AdminAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Mode layar Google Flow", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (flowVisible) "ON • halaman Flow terbuka saat generate" else "OFF • generate di balik layar",
+                                        color = if (flowVisible) AdminGood else AdminMuted, fontSize = 10.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = flowVisible,
+                                    onCheckedChange = {
+                                        flowVisible = it
+                                        FlowInspectSettings.setFlowScreenVisible(context, it)
+                                    }
+                                )
+                            }
+                            Text(
+                                "Hanya berlaku untuk akun Admin/Owner di perangkat ini. Nyalakan untuk melihat langsung " +
+                                    "proses generate di Google Flow saat mencari penyebab masalah; matikan lagi setelah selesai.",
+                                color = AdminMuted, fontSize = 9.sp, lineHeight = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
