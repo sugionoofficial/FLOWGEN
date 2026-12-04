@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
@@ -36,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.DropdownMenu
@@ -50,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -79,6 +84,143 @@ fun GoogleFlowGenerateScreen(
     onUpdateClick: () -> Unit = {},
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val generateStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
+        while (true) {
+            value = FlowGenerateStatusStore.read(context)
+            delay(1_000L)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        GoogleFlowGenerateContent(
+            padding = padding,
+            onStartGoogleFlowGeneration = { ref, json ->
+                val active = generateStatus?.takeIf { it.isActive() }
+                val slot = runCatching { JSONObject(json).optInt("accountSlot", -1) }.getOrDefault(-1)
+                if (active != null && active.slot == slot) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Generate di akun ini masih berjalan. Tunggu hingga selesai atau batalkan dulu.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    onStartGoogleFlowGeneration(ref, json)
+                }
+            },
+            enabled = enabled,
+            updateAvailable = updateAvailable,
+            onUpdateClick = onUpdateClick,
+            hasActiveSubscription = hasActiveSubscription,
+            onRequireSubscription = onRequireSubscription
+        )
+        FlowGenerateStatusOverlay(
+            status = generateStatus,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(padding)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        )
+    }
+}
+
+/**
+ * Notifikasi bawah layar Generate: progres saat generate berjalan di balik layar,
+ * lalu notifikasi hasil untuk SETIAP generate yang selesai (berhasil / gagal /
+ * dibatalkan). Notifikasi akhir tampil sekali per tugas (diingat di prefs).
+ */
+@Composable
+private fun FlowGenerateStatusOverlay(status: FlowGenerateStatusStore.Status?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("flow_generate_notify", Context.MODE_PRIVATE) }
+    var notice by remember { mutableStateOf<FlowGenerateStatusStore.Status?>(null) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) { now = System.currentTimeMillis(); delay(1_000L) }
+    }
+    LaunchedEffect(status?.taskId, status?.state) {
+        val s = status ?: return@LaunchedEffect
+        if (s.running || s.taskId.isBlank()) return@LaunchedEffect
+        val key = s.taskId + ":" + s.state
+        val fresh = System.currentTimeMillis() - s.updatedAt < 10 * 60_000L
+        if (!fresh || prefs.getString("last", "") == key) return@LaunchedEffect
+        prefs.edit().putString("last", key).apply()
+        notice = s
+        delay(if (s.state == "success") 7_000L else 10_000L)
+        if (notice?.taskId == s.taskId) notice = null
+    }
+    val running = status?.takeIf { it.isActive(now) }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        notice?.let { n ->
+            val ok = n.state == "success"
+            val tint = when {
+                ok -> Color(0xFF34D399)
+                n.state == "cancelled" -> Color(0xFFFFC46B)
+                else -> GenerateAccent
+            }
+            val title = when {
+                ok -> "Generate berhasil"
+                n.state == "cancelled" -> "Generate dibatalkan"
+                else -> "Generate gagal"
+            }
+            val detail = when {
+                ok -> (if (n.results > 0) "${n.results} hasil" else "Hasil") + " tersimpan di History • Akun #${n.slot + 1}"
+                else -> n.title.ifBlank { n.detail }
+            }
+            Surface(
+                color = Color(0xFF1B1B21), shape = RoundedCornerShape(12.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth().clickable { notice = null }
+            ) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                        null, tint = tint, modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.size(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(detail, color = GenerateMuted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("✕", color = GenerateMuted, fontSize = 12.sp)
+                }
+            }
+        }
+        running?.let { r ->
+            val elapsed = ((now - r.startedAt).coerceAtLeast(0L) / 1000L)
+            Surface(
+                color = Color(0xFF1B1B21), shape = RoundedCornerShape(12.dp),
+                shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = GenerateAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Generate berjalan" + (if (r.headless) " di balik layar" else "") +
+                                " • " + "%d:%02d".format(elapsed / 60, elapsed % 60),
+                            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(r.title, color = GenerateMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(
+                        onClick = { FlowGenerateStatusStore.requestCancel(context, r.taskId) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("BATAL", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoogleFlowGenerateContent(
+    padding: PaddingValues,
+    onStartGoogleFlowGeneration: (String, String) -> Unit,
+    enabled: Boolean,
+    updateAvailable: Boolean,
+    onUpdateClick: () -> Unit,
+    hasActiveSubscription: Boolean,
+    onRequireSubscription: () -> Unit
 ) {
     var showFlowWorkspace by remember { mutableStateOf(false) }
 
@@ -445,6 +587,8 @@ fun GoogleFlowGenerateScreen(
                 Spacer(Modifier.size(6.dp))
                 Text("GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
+            // Ruang untuk notifikasi/progres di bagian bawah layar.
+            Spacer(Modifier.height(72.dp))
         }
     }
 }
