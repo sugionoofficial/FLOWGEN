@@ -1,11 +1,11 @@
 {
-  "versionCode": 83,
-  "versionName": "0.4.70",
+  "versionCode": 84,
+  "versionName": "0.4.71",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center → Dashboard: kartu progres akun kini bisa digeser ke samping (carousel) sehingga tidak memanjang ke bawah. Statistik Gambar/Video/Music kini sinkron otomatis dengan hasil generate sebenarnya dari riwayat, plus tombol Sinkron untuk owner/admin.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.70/flowgen-0.4.70.apk",
-  "sha256": "b808de4a591fa0f6ae4454b98b9087f5bc4bf7a8b85e8b360ca256b4cc3926bb",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.70",
-  "updatedAt": "2026-12-04T11:23:07Z"
+  "releaseNotes": "Perbaikan Generate Video: setelan tidak lagi stuck (menu model hanya buka-tutup). Model video dibaca langsung dari panel Flow, durasi video kini diatur otomatis (Omni 10 detik, Veo 8 detik), dan nama model Veo dicocokkan dengan benar.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.71/flowgen-0.4.71.apk",
+  "sha256": "d760de76fb0c9329786d52f4b08c32344c82247d97357ab99430188b62e5d162",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.71",
+  "updatedAt": "2026-12-04T11:40:39Z"
 }
