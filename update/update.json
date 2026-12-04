@@ -1,11 +1,11 @@
 {
-  "versionCode": 73,
-  "versionName": "0.4.60",
+  "versionCode": 74,
+  "versionName": "0.4.61",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Blok loading Bulk Flow kini menampilkan proses yang sedang berlangsung di tiap akun (email, batch, tahap, detail, dan durasi). Warna proses kini hijau terang di Bulk Flow dan Generate Google Flow.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.60/flowgen-0.4.60.apk",
-  "sha256": "1ac84dee6d9d84ee7200d5fa2c0c09d23d2870a4475da68388334e02482f5d28",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.60",
-  "updatedAt": "2026-12-04T06:41:12Z"
+  "releaseNotes": "Bulk Flow jauh lebih cepat: satu browser per akun mengerjakan semua batch-nya tanpa dibuka-tutup ulang, unduhan hasil kini beberapa kali lebih cepat, dan upload hasil berjalan paralel. Pemantauan generate juga lebih responsif (berlaku juga untuk Generate Google Flow).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.61/flowgen-0.4.61.apk",
+  "sha256": "06e2aa5c686a9e9512f42d6373f4a7be7bc6883e95addd42e237b99f5026dd99",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.61",
+  "updatedAt": "2026-12-04T07:13:38Z"
 }
