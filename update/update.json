@@ -1,11 +1,11 @@
 {
-  "versionCode": 92,
-  "versionName": "0.4.79",
+  "versionCode": 93,
+  "versionName": "0.4.80",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan referensi foto + video: FLOWGEN menunggu aset selesai diunggah sebelum dipasang, tidak lagi mengetuk ganda, dan otomatis kembali ke project bila halaman detail aset terbuka — generate tidak macet lagi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.79/flowgen-0.4.79.apk",
-  "sha256": "6f47a7d2eabf92ffc8b920e7cdae5842367300c22a75c045bbce9385a92a99b3",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.79",
-  "updatedAt": "2026-12-04T15:54:14Z"
+  "releaseNotes": "Perbaikan generate macet: kartu gagal Google Flow (ikon warning \"Failed\", termasuk penolakan kebijakan \"Our policies prevent…\") kini terdeteksi. Generate langsung dihentikan dengan alasan jelas (kredit dikembalikan Flow), tidak lagi inspeksi berulang \"gagal 0\". Ditambah batas 3 menit bila progres hilang tanpa hasil.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.80/flowgen-0.4.80.apk",
+  "sha256": "a919c6b5745a11e79e7c4fb17c99c024d6aacf756b086be8266436315299fb52",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.80",
+  "updatedAt": "2026-12-04T16:07:23Z"
 }
