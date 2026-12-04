@@ -5030,7 +5030,9 @@ object GoogleFlowAccountStore {
     private const val KEY_V2 = "google_flow_accounts_v2"
     private const val LEGACY_KEY = "google_flow_accounts"
     const val FILE_NAME = "google_flow_accounts.json"
-    const val MAX_ACCOUNTS = 8
+    /** Batas teknis slot akun di perangkat (proses terpisah per akun).
+     *  Batas per paket langganan diatur oleh [FlowPlanLimits]. */
+    const val MAX_ACCOUNTS = 100
     /** Batas minimal credit Google Flow untuk generate video. Di bawah ini →
      *  notif "credit tidak cukup" saat akun dipilih untuk video (image tetap bisa). */
     const val MIN_CREDIT_FOR_VIDEO = 10
@@ -5109,7 +5111,7 @@ object GoogleFlowAccountStore {
         val accounts = load(context).toMutableList()
         val used = accounts.map { it.slot }.toSet()
         val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
-            ?: return null to "Maksimal $MAX_ACCOUNTS akun Google Flow untuk tahap ini."
+            ?: return null to "Maksimal $MAX_ACCOUNTS akun Google Flow per perangkat."
         val account = GoogleFlowAccount("", slot)
         accounts.add(account)
         persist(context, accounts)

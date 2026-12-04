@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -119,30 +121,13 @@ private const val BULK_BATCH_SIZE = 4
  * besar (mis. 40) tercapai, satu item dipecah jadi beberapa batch yang dijalankan
  * berulang sampai kumulatifnya memenuhi target.
  */
-data class BulkBatch(val index: Int, val item: BulkFlowItem, val output: Int)
+data class BulkBatch(val index: Int, val item: BulkFlowItem, val output: Int, val slot: Int = -1)
 
 /** Model / ratio option sets — mirrors the single-generate Google Flow screen. */
 private val BULK_IMAGE_MODELS = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
 private val BULK_VIDEO_MODELS = listOf("Omni 1.1 flash", "Omni 1.2 flash", "Veo 3.1 lite", "Veo 3.1 fast")
 private val BULK_IMAGE_RATIOS = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
 private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
-
-/**
- * Opsi OUTPUT bulk sesuai paket langganan user.
- * - Premium Bulk  → 40 gambar/item
- * - Pertamax Bulk → 120 gambar/item
- * - Turbo Bulk    → tak terbatas, jumlah diketik sendiri (value null)
- * Opsi yang tidak sesuai paket ditampilkan tapi dinonaktifkan (grey out),
- * opsi yang sesuai paket menjadi tercentang (checked).
- */
-data class BulkOutputOption(
-    val label: String,
-    /** Jumlah gambar per item; null artinya bebas diketik (turbo). */
-    val value: Int?,
-    val note: String,
-    val enabled: Boolean,
-    val custom: Boolean = value == null
-)
 
 /**
  * Menentukan batas maksimal akun Google Flow yang bisa dipakai bulk sesuai paket
@@ -153,60 +138,38 @@ data class BulkOutputOption(
 object BulkFlowConfig {
     const val MAX_SLOTS = GoogleFlowAccountStore.MAX_ACCOUNTS
 
-    /** Opsi output berdasarkan kode/nama paket langganan. */
-    fun outputOptions(planCode: String?, planName: String?): List<BulkOutputOption> {
-        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
-        val isPremium = raw.contains("premium")
-        val isPertamax = raw.contains("pertamax")
-        val isTurbo = raw.contains("turbo") || raw.contains("unlimited")
-        val all = listOf(
-            BulkOutputOption("Premium Bulk 40", 40, "40 gambar", enabled = isPremium),
-            BulkOutputOption("Pertamax Bulk 120", 120, "120 gambar", enabled = isPertamax),
-            BulkOutputOption("Turbo Bulk", null, "tak terbatas, ketik sendiri", enabled = isTurbo)
-        )
-        return if (all.none { it.enabled }) emptyList() else all
-    }
+    /**
+     * Maks akun Google Flow untuk bulk sesuai paket langganan
+     * (Premium 10, Pertamax 20, Turbo tanpa batas). Lihat [FlowPlanLimits].
+     */
+    fun maxAccounts(planCode: String?, planName: String?, maxBulkAccounts: Int? = null): Int =
+        FlowPlanLimits.maxAccounts(FlowPlanLimits.tier(planCode, planName), maxBulkAccounts)
 
     /**
-     * Maks akun Google Flow untuk bulk sesuai paket langganan.
-     *
-     * Prioritas:
-     * 1. Nilai data-driven dari kolom `subscription_plans.max_bulk_accounts`
-     *    ([maxBulkAccounts]) jika tersedia (> 0).
-     * 2. Fallback pemetaan berjenjang berdasarkan kode/nama paket, agar tetap
-     *    bekerja bila kolom tersebut belum diisi.
+     * Batas maksimal OUTPUT per tugas bulk. null = tanpa batas (Turbo image).
+     * - Image: maks akun paket × 4 (Premium 40, Pertamax 80, Turbo tanpa batas).
+     * - Video: akun terpilih (credit ≥ 50) × video per akun menurut model
+     *   (Omni 1.1 flash ×3, Omni 1.2 flash ×2, Veo ×5).
      */
-    fun maxAccounts(planCode: String?, planName: String?, maxBulkAccounts: Int? = null): Int {
-        // Sumber utama: nilai data-driven dari subscription_plans.max_bulk_accounts
-        // (diatur admin per paket). Pakai ini bila tersedia (> 0).
-        maxBulkAccounts?.takeIf { it > 0 }?.let { return minOf(it, MAX_SLOTS) }
-        // Fallback: pemetaan berjenjang berdasarkan kode/nama paket.
-        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
-        return when {
-            // Turbo / unlimited → semua akun tersedia (tak terbatas).
-            raw.contains("turbo") || raw.contains("unlimited") ||
-                raw.contains("enterprise") || raw.contains("business") ||
-                raw.contains("ultimate") -> MAX_SLOTS
-            raw.contains("pro") || raw.contains("premium") || raw.contains("plus") -> 3
-            raw.contains("starter") || raw.contains("basic") || raw.contains("lite") -> 1
-            // Plan tidak terdeteksi (mis. langganan belum ter-load): jangan batasi
-            // akun secara artifisial — izinkan semua slot. Admin dapat menetapkan
-            // max_bulk_accounts per paket untuk membatasi bila diperlukan.
-            else -> MAX_SLOTS
+    fun maxOutput(tier: FlowPlanTier, planMaxAccounts: Int, type: BulkFlowType, model: String, selectedEligible: Int): Int? =
+        when {
+            tier == FlowPlanTier.NONE -> 0
+            type == BulkFlowType.IMAGE ->
+                if (FlowPlanLimits.isUnlimited(tier)) null else planMaxAccounts * FlowPlanLimits.IMAGES_PER_ACCOUNT
+            else -> selectedEligible * FlowPlanLimits.videosPerAccount(model)
         }
+
+    /** Maks browser akun paralel menurut RAM perangkat (≈1,25 browser per GB). */
+    fun parallelLimit(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(info)
+        val gb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
+        return (gb * 1.25).toInt().coerceIn(3, 20)
     }
 
     /** Activity kelas browser untuk slot tertentu (setiap slot di process terpisah). */
-    fun browserActivityClass(slot: Int): Class<*> = when (slot) {
-        0 -> GoogleFlowBrowserSlot0Activity::class.java
-        1 -> GoogleFlowBrowserSlot1Activity::class.java
-        2 -> GoogleFlowBrowserSlot2Activity::class.java
-        3 -> GoogleFlowBrowserSlot3Activity::class.java
-        4 -> GoogleFlowBrowserSlot4Activity::class.java
-        5 -> GoogleFlowBrowserSlot5Activity::class.java
-        6 -> GoogleFlowBrowserSlot6Activity::class.java
-        else -> GoogleFlowBrowserSlot7Activity::class.java
-    }
+    fun browserActivityClass(slot: Int): Class<*> = FlowSlots.browserActivity(slot)
 }
 
 /** Hasil satu batch: [index] urutan global, [slot] akun, [urls] tautan hasil. */
@@ -292,33 +255,75 @@ object BulkFlowController {
 
     val isRunning: Boolean get() = status.value == BulkFlowStatus.RUNNING
 
-    /** Ubah item-item jadi daftar batch berurutan (masing-masing hingga BULK_BATCH_SIZE). */
-    private fun buildBatches(items: List<BulkFlowItem>): List<BulkBatch> {
+    /**
+     * Pecah target jadi batch (maks [BULK_BATCH_SIZE] per generate) dengan slot
+     * akun eksplisit.
+     * - IMAGE: batch x4 dibagi round-robin ke akun terpilih.
+     * - VIDEO: target dibagi rata per akun dan tiap akun maks
+     *   [FlowPlanLimits.videosPerAccount] video (sesuai syarat credit 50),
+     *   lalu jatah tiap akun dipecah jadi batch maks x4.
+     */
+    private fun buildBatches(items: List<BulkFlowItem>, slotList: List<Int>): List<BulkBatch> {
         val list = ArrayList<BulkBatch>()
+        if (slotList.isEmpty()) return list
         var idx = 0
         for (item in items) {
-            var remaining = item.resolvedOutput()
-            while (remaining > 0) {
-                val count = minOf(BULK_BATCH_SIZE, remaining)
-                list.add(BulkBatch(idx, item, count))
-                idx += 1
-                remaining -= count
+            val target = item.resolvedOutput()
+            if (item.type == BulkFlowType.VIDEO) {
+                val perAccount = FlowPlanLimits.videosPerAccount(item.model)
+                val total = target.coerceAtMost(perAccount * slotList.size)
+                val base = total / slotList.size
+                val extra = total % slotList.size
+                // Alokasi per slot, lalu susun batch berselang-seling antar akun
+                // agar semua akun mulai bersamaan.
+                val remaining = slotList.mapIndexed { i, slot -> slot to (base + if (i < extra) 1 else 0) }
+                    .filter { it.second > 0 }.map { it.first to it.second }.toMutableList()
+                while (remaining.isNotEmpty()) {
+                    val iterator = remaining.listIterator()
+                    while (iterator.hasNext()) {
+                        val (slot, left) = iterator.next()
+                        val count = minOf(BULK_BATCH_SIZE, left)
+                        list.add(BulkBatch(idx, item, count, slot))
+                        idx += 1
+                        if (left - count > 0) iterator.set(slot to (left - count)) else iterator.remove()
+                    }
+                }
+            } else {
+                var remaining = target
+                var n = 0
+                while (remaining > 0) {
+                    val count = minOf(BULK_BATCH_SIZE, remaining)
+                    list.add(BulkBatch(idx, item, count, slotList[n % slotList.size]))
+                    idx += 1
+                    n += 1
+                    remaining -= count
+                }
             }
         }
         return list
     }
 
-    /** Slot untuk batch ke-[index] berdasarkan distribusi round-robin. */
+    /** Slot akun untuk batch ke-[index]. */
     private fun slotFor(index: Int): Int {
+        batches.value.getOrNull(index)?.slot?.takeIf { it >= 0 }?.let { return it }
         val s = slots.value
         return if (s.isEmpty()) 0 else s[index % s.size]
     }
 
-    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>) {
+    /**
+     * Maks browser akun yang berjalan bersamaan. Semua akun terpilih tetap
+     * dipakai; bila melebihi kapasitas RAM perangkat, sisanya mulai otomatis
+     * begitu ada akun yang selesai (mencegah Android mematikan browser).
+     */
+    var maxParallel: Int = Int.MAX_VALUE
+        private set
+
+    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>, parallelLimit: Int = Int.MAX_VALUE) {
         if (status.value == BulkFlowStatus.RUNNING) return
         val prepared = newItems.filter { it.prompt.isNotBlank() }
         if (prepared.isEmpty() || newSlots.isEmpty()) return
-        val all = buildBatches(prepared)
+        maxParallel = parallelLimit.coerceAtLeast(1)
+        val all = buildBatches(prepared, newSlots)
         batches.value = all
         slots.value = newSlots.toList()
         totalTarget.value = all.sumOf { it.output }
@@ -327,9 +332,9 @@ object BulkFlowController {
         inFlightSlots.value = emptySet()
         slotQueues.clear()
         slotCursor.clear()
-        // Distribusi round-robin: batch ke-i ke slot ke-(i % n).
+        // Antrian per slot sesuai slot eksplisit tiap batch.
         for ((i, batch) in all.withIndex()) {
-            val slot = newSlots[i % newSlots.size]
+            val slot = if (batch.slot >= 0) batch.slot else newSlots[i % newSlots.size]
             slotQueues.getOrPut(slot) { mutableListOf() }.add(i)
         }
         for (slot in newSlots) slotCursor[slot] = 0
@@ -342,6 +347,7 @@ object BulkFlowController {
     private fun launchForSlot(slot: Int) {
         if (status.value != BulkFlowStatus.RUNNING) return
         if (inFlightSlots.value.contains(slot)) return
+        if (inFlightSlots.value.size >= maxParallel) return
         val queue = slotQueues[slot] ?: return
         val pos = slotCursor[slot] ?: 0
         if (pos >= queue.size) return
@@ -367,8 +373,10 @@ object BulkFlowController {
         val sorted = results.sortedBy { it.index }
         results.clear()
         results.addAll(sorted)
-        // Lanjutkan ke batch berikutnya pada slot ini (masih paralel dengan slot lain).
+        // Lanjutkan ke batch berikutnya pada slot ini (masih paralel dengan slot
+        // lain), lalu isi kapasitas yang kosong dengan akun yang masih antre.
         launchForSlot(slot)
+        for (other in slots.value) launchForSlot(other)
         if (status.value == BulkFlowStatus.RUNNING && inFlightSlots.value.isEmpty() &&
             results.size >= batches.value.size
         ) {
@@ -412,6 +420,7 @@ fun BulkFlowScreen(
 ) {
     val context = LocalContext.current
     val accounts = rememberFlowAccounts(context)
+    val planTier = remember(planCode, planName) { FlowPlanLimits.tier(planCode, planName) }
     val maxAccounts = remember(planCode, planName, maxBulkAccounts) {
         minOf(BulkFlowConfig.maxAccounts(planCode, planName, maxBulkAccounts), BulkFlowConfig.MAX_SLOTS)
     }
@@ -425,8 +434,6 @@ fun BulkFlowScreen(
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
 
-    // Opsi OUTPUT sesuai paket langganan (centang = sesuai paket, lain di-grey).
-    val outputOptions = remember(planCode, planName) { BulkFlowConfig.outputOptions(planCode, planName) }
 
     // Bind launcher ke controller dan bangun Intent per batch.
     val taskLauncher = rememberLauncherForActivityResult(
@@ -451,12 +458,20 @@ fun BulkFlowScreen(
     }
 
     // Pilih akun pertama otomatis; bersihkan slot yang sudah tidak ada.
+    // Syarat bulk: credit akun ≥ 50 — akun di bawahnya tidak bisa dipilih.
     LaunchedEffect(accounts) {
-        selectedSlots.removeAll { slot -> accounts.none { it.slot == slot } }
-        if (selectedSlots.isEmpty() && accounts.isNotEmpty()) {
-            selectedSlots.add(accounts.first().slot)
+        if (BulkFlowController.isRunning) return@LaunchedEffect
+        selectedSlots.removeAll { slot ->
+            accounts.firstOrNull { it.slot == slot }?.let { !FlowPlanLimits.bulkEligible(it) } ?: true
+        }
+        if (selectedSlots.isEmpty()) {
+            accounts.firstOrNull { FlowPlanLimits.bulkEligible(it) }?.let { selectedSlots.add(it.slot) }
         }
     }
+    val eligibleSelected = selectedSlots.count { slot ->
+        accounts.firstOrNull { it.slot == slot }?.let { FlowPlanLimits.bulkEligible(it) } == true
+    }
+    val maxOutput = BulkFlowConfig.maxOutput(planTier, maxAccounts, item.value.type, item.value.model, eligibleSelected)
 
     val running = BulkFlowController.isRunning
     val done = BulkFlowController.status.value == BulkFlowStatus.DONE
@@ -492,11 +507,11 @@ fun BulkFlowScreen(
                 val batches = BulkFlowController.batches.value.size
                 val target = BulkFlowController.totalTarget.value
                 val slots = BulkFlowController.slots.value.size
-                notify("Bulk dimulai: $batches batch, $target gambar, $slots akun aktif.")
+                notify("Bulk dimulai: $batches batch, $target hasil, $slots akun.")
             }
             BulkFlowStatus.DONE -> {
                 val doneCount = BulkFlowController.doneImages.value
-                notify("Bulk selesai: $doneCount gambar tersimpan di History.", true)
+                notify("Bulk selesai: $doneCount hasil tersimpan di History.", true)
             }
             BulkFlowStatus.CANCELLED -> {
                 notify("Bulk dihentikan. Hasil yang sudah selesai tersimpan di History.")
@@ -511,7 +526,7 @@ fun BulkFlowScreen(
         if (size > 0 && size != lastNotifiedResults.value) {
             val r = BulkFlowController.results.last()
             if (r.success) {
-                notify("Batch #${r.index + 1} selesai: ${r.urls.size} gambar.")
+                notify("Batch #${r.index + 1} selesai: ${r.urls.size} hasil.")
             } else {
                 notify("Batch #${r.index + 1} gagal pada akun slot ${r.slot + 1}.")
             }
@@ -546,14 +561,12 @@ fun BulkFlowScreen(
             selectedSlots.remove(slot)
         } else {
             if (selectedSlots.size >= maxAccounts) return
-            selectedSlots.add(slot)
-            // Syarat generate video: credit minimal 10. Image tetap bisa.
-            if (item.value.type == BulkFlowType.VIDEO) {
-                val acc = accounts.firstOrNull { it.slot == slot }
-                if (acc?.creditNumber?.let { it in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO } == true) {
-                    notify("Credit tidak cukup (${acc.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Akun #${slot + 1} tidak dapat buat video; Image masih tersedia.", true)
-                }
+            val acc = accounts.firstOrNull { it.slot == slot } ?: return
+            if (!FlowPlanLimits.bulkEligible(acc)) {
+                notify("Akun #${slot + 1} tidak bisa dipilih: credit minimal ${FlowPlanLimits.MIN_BULK_CREDIT} untuk Bulk Flow.", true)
+                return
             }
+            selectedSlots.add(slot)
         }
     }
 
@@ -563,17 +576,27 @@ fun BulkFlowScreen(
             return
         }
         if (item.value.prompt.isBlank()) return
-        // Syarat generate video: setiap akun terpilih minimal credit 10. Image tetap bisa.
-        if (item.value.type == BulkFlowType.VIDEO) {
-            val lowCredit = selectedSlots.mapNotNull { slot ->
-                accounts.firstOrNull { it.slot == slot }
-            }.filter { it.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO }
-            if (lowCredit.isNotEmpty()) {
-                notify("Credit tidak cukup di akun ${lowCredit.joinToString(", ") { "#" + (it.slot + 1) + " (${it.creditNumber})" }} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}. Generate video dihentikan; Image masih tersedia.", true)
-                return
-            }
+        // Syarat bulk: setiap akun terpilih minimal credit 50.
+        val chosen = selectedSlots.mapNotNull { slot -> accounts.firstOrNull { it.slot == slot } }
+        val lowCredit = chosen.filterNot { FlowPlanLimits.bulkEligible(it) }
+        if (lowCredit.isNotEmpty()) {
+            notify("Credit akun ${lowCredit.joinToString(", ") { "#" + (it.slot + 1) }} di bawah ${FlowPlanLimits.MIN_BULK_CREDIT}. Bulk dihentikan.", true)
+            return
         }
-        BulkFlowController.start(listOf(item.value), selectedSlots.toList())
+        if (chosen.isEmpty()) {
+            notify("Pilih minimal 1 akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}.", true)
+            return
+        }
+        val requested = item.value.resolvedOutput()
+        val limit = maxOutput
+        if (limit != null && limit <= 0) {
+            notify("Paket langganan belum mendukung Bulk Flow.", true)
+            return
+        }
+        val target = if (limit == null) requested else requested.coerceAtMost(limit)
+        if (target != requested) notify("Output disesuaikan ke maksimal $target sesuai paket & akun.")
+        val runItem = item.value.copy(output = target, customOutput = target.toString())
+        BulkFlowController.start(listOf(runItem), chosen.map { it.slot }, BulkFlowConfig.parallelLimit(context))
         elapsedSec = 0
     }
 
@@ -658,7 +681,7 @@ fun BulkFlowScreen(
                             strokeCap = StrokeCap.Round
                         )
                         Text(
-                            "$doneImages / $totalTarget gambar • $totalBatches batch • " +
+                            "$doneImages / $totalTarget hasil • $totalBatches batch • " +
                                 "${BulkFlowController.inFlightSlots.value.size} akun aktif",
                             color = BulkMuted, fontSize = 9.sp
                         )
@@ -678,7 +701,7 @@ fun BulkFlowScreen(
                                         Icon(Icons.Default.CheckCircle, null, tint = BulkOk, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.size(8.dp))
                                         Text(
-                                            "Batch #${r.index + 1} • Akun #${r.slot + 1} • ${r.urls.size} gambar",
+                                            "Batch #${r.index + 1} • Akun #${r.slot + 1} • ${r.urls.size} hasil",
                                             color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f)
                                         )
                                         Text("✓", color = BulkOk, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -694,7 +717,7 @@ fun BulkFlowScreen(
                     if (done || cancelled) {
                         Text(
                             if (cancelled) "Generate dihentikan. Hasil yang sudah selesai tersimpan di History."
-                            else "Semua batch selesai. $doneImages gambar tersimpan di History.",
+                            else "Semua batch selesai. $doneImages hasil tersimpan di History.",
                             color = BulkMuted, fontSize = 9.sp
                         )
                     }
@@ -737,7 +760,7 @@ fun BulkFlowScreen(
                         Spacer(Modifier.size(6.dp))
                         Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
-                        Text("${selectedSlots.size}/$maxAccounts dipilih", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("${selectedSlots.size}/${if (FlowPlanLimits.isUnlimited(planTier)) "∞" else maxAccounts.toString()} dipilih", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         Icon(
                             Icons.Default.ExpandMore, null, tint = BulkMuted,
                             modifier = Modifier.size(18.dp)
@@ -752,7 +775,8 @@ fun BulkFlowScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             accounts.forEach { account ->
                                 val checked = selectedSlots.contains(account.slot)
-                                val disabled = !checked && selectedSlots.size >= maxAccounts
+                                val eligible = FlowPlanLimits.bulkEligible(account)
+                                val disabled = !eligible || (!checked && selectedSlots.size >= maxAccounts)
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .background(Color(0xFF1A1A20), RoundedCornerShape(8.dp))
@@ -782,14 +806,19 @@ fun BulkFlowScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") +
+                                                if (!eligible) "  •  min ${FlowPlanLimits.MIN_BULK_CREDIT}, tidak bisa dipilih" else "",
+                                            color = if (eligible) BulkAccent else BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold
+                                        )
                                     }
                                     Text("#${account.slot + 1}", color = BulkMuted, fontSize = 8.sp)
                                 }
                             }
                         }
                         Text(
-                            "Centang akun mana saja yang akan digunakan (maks $maxAccounts sesuai paket). " +
+                            "Centang akun mana saja yang akan digunakan (maks ${if (FlowPlanLimits.isUnlimited(planTier)) "tanpa batas" else maxAccounts.toString()} sesuai paket). " +
+                                "Hanya akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} yang bisa dipilih. " +
                                 "Satu sistem generate dijalankan ke semua akun terpilih secara paralel.",
                             color = BulkMuted, fontSize = 8.sp
                         )
@@ -811,7 +840,10 @@ fun BulkFlowScreen(
             BulkGenerateCard(
                 item = item.value,
                 editable = true,
-                outputOptions = outputOptions,
+                planTier = planTier,
+                planMaxAccounts = maxAccounts,
+                eligibleSelected = eligibleSelected,
+                maxOutput = maxOutput,
                 onChange = ::updateItem,
                 onAddReference = {
                     refPicker.launch(arrayOf("image/*", "video/*"))
@@ -821,8 +853,8 @@ fun BulkFlowScreen(
 
         // ── Generate ─────────────────────────────────────────────────────────────
         if (!busy) {
-            val canGenerate = hasActiveSubscription && selectedSlots.isNotEmpty() &&
-                item.value.prompt.isNotBlank()
+            val canGenerate = hasActiveSubscription && eligibleSelected > 0 &&
+                item.value.prompt.isNotBlank() && (maxOutput == null || maxOutput > 0)
             Button(
                 onClick = ::runBulk,
                 enabled = canGenerate,
@@ -917,7 +949,10 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
 private fun BulkGenerateCard(
     item: BulkFlowItem,
     editable: Boolean,
-    outputOptions: List<BulkOutputOption>,
+    planTier: FlowPlanTier,
+    planMaxAccounts: Int,
+    eligibleSelected: Int,
+    maxOutput: Int?,
     onChange: (BulkFlowItem) -> Unit,
     onAddReference: () -> Unit
 ) {
@@ -981,85 +1016,16 @@ private fun BulkGenerateCard(
                 }
             }
 
-            // Output — sesuai paket langganan (centang = sesuai paket, turbo bisa diketik)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.size(6.dp))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (outputOptions.isEmpty()) {
-                        // Paket tidak dikenal → fallback pilihan 1..4 seperti sebelumnya.
-                        (1..4).forEach { out ->
-                            FilterChip(
-                                selected = item.output == out,
-                                onClick = { if (editable) onChange(item.copy(output = out)) },
-                                label = { Text(out.toString(), fontSize = 10.sp) },
-                                enabled = editable,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
-                                    selectedLabelColor = Color.White, labelColor = BulkMuted
-                                )
-                            )
-                        }
-                    } else {
-                        outputOptions.forEach { option ->
-                            val selected = option.enabled && when {
-                                option.custom -> item.customOutput.isNotBlank() ||
-                                    item.output == 0
-                                else -> item.output == option.value
-                            }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (!editable || !option.enabled) return@FilterChip
-                                    if (option.custom) {
-                                        // Turbo: kosongi output chip, biarkan diketik.
-                                        onChange(item.copy(output = 0, customOutput = ""))
-                                    } else {
-                                        onChange(item.copy(output = option.value ?: 1, customOutput = ""))
-                                    }
-                                },
-                                label = { Text(option.label, fontSize = 10.sp) },
-                                enabled = editable && option.enabled,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
-                                    selectedLabelColor = Color.White, labelColor = BulkMuted
-                                )
-                            )
-                        }
-                        val turbo = outputOptions.firstOrNull { it.custom }
-                        if (turbo != null && (item.customOutput.isNotBlank() || item.output == 0)) {
-                            OutlinedTextField(
-                                value = item.customOutput,
-                                onValueChange = { if (editable) onChange(item.copy(customOutput = it)) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Jumlah gambar (turbo, ketik sendiri)", fontSize = 10.sp) },
-                                placeholder = { Text("Misal: 50", fontSize = 10.sp) },
-                                singleLine = true,
-                                enabled = editable,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = BulkAccent,
-                                    unfocusedBorderColor = Color(0xFF44444D),
-                                    focusedLabelColor = BulkAccent,
-                                    unfocusedLabelColor = BulkMuted
-                                )
-                            )
-                        }
-                        val activeNote = outputOptions.firstOrNull {
-                            it.enabled && (if (it.custom) item.customOutput.isNotBlank() || item.output == 0
-                            else item.output == it.value)
-                        }?.note
-                        if (activeNote != null) {
-                            Text(activeNote, color = BulkMuted, fontSize = 8.sp)
-                        }
-                    }
-                }
-            }
+            // Output — satu kartu sesuai paket langganan pengguna, jumlah bisa diisi 1..maks.
+            BulkOutputCard(
+                item = item,
+                editable = editable,
+                planTier = planTier,
+                planMaxAccounts = planMaxAccounts,
+                eligibleSelected = eligibleSelected,
+                maxOutput = maxOutput,
+                onChange = onChange
+            )
 
             // Referensi
             BulkReferenceSection(
@@ -1082,6 +1048,120 @@ private fun BulkGenerateCard(
                 shape = RoundedCornerShape(10.dp)
             )
             Text("${item.prompt.length} karakter", color = BulkMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+        }
+    }
+}
+
+/**
+ * Kartu OUTPUT tunggal sesuai paket langganan. Jumlah hasil per tugas bisa
+ * diisi sendiri mulai 1 sampai batas paket:
+ * - Image: maks akun paket × 4 (Turbo tanpa batas).
+ * - Video: akun terpilih (credit ≥ 50) × video per akun menurut model.
+ */
+@Composable
+private fun BulkOutputCard(
+    item: BulkFlowItem,
+    editable: Boolean,
+    planTier: FlowPlanTier,
+    planMaxAccounts: Int,
+    eligibleSelected: Int,
+    maxOutput: Int?,
+    onChange: (BulkFlowItem) -> Unit
+) {
+    val isVideo = item.type == BulkFlowType.VIDEO
+    val unit = if (isVideo) "video" else "gambar"
+    val current = item.customOutput.trim().toIntOrNull() ?: item.output
+    // Jaga nilai tetap di rentang 1..maks saat batas berubah (ganti model/akun).
+    LaunchedEffect(maxOutput, item.type) {
+        if (maxOutput != null && maxOutput > 0 && current > maxOutput) {
+            onChange(item.copy(output = maxOutput, customOutput = maxOutput.toString()))
+        } else if (current < 1 && (maxOutput == null || maxOutput > 0)) {
+            onChange(item.copy(output = 1, customOutput = "1"))
+        }
+    }
+    val formula = when {
+        planTier == FlowPlanTier.NONE -> "Berlangganan untuk memakai Bulk Flow."
+        !isVideo && maxOutput == null -> "Tanpa batas akun × 4 gambar = tanpa batas"
+        !isVideo -> "$planMaxAccounts akun × ${FlowPlanLimits.IMAGES_PER_ACCOUNT} = maks $maxOutput gambar"
+        else -> "$eligibleSelected akun (credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}) × " +
+            "${FlowPlanLimits.videosPerAccount(item.model)} = maks ${maxOutput ?: 0} video"
+    }
+    Surface(
+        color = Color(0xFF1B1B22),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+            .border(1.dp, BulkAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    if (planTier == FlowPlanTier.NONE) "TANPA PAKET" else "${planTier.label} BULK",
+                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Default.CheckCircle, null, tint = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkOk, modifier = Modifier.size(14.dp))
+            }
+            val enabledInput = editable && (maxOutput == null || maxOutput > 0)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val v = (current - 1).coerceAtLeast(1)
+                        onChange(item.copy(output = v, customOutput = v.toString()))
+                    },
+                    enabled = enabledInput && current > 1,
+                    modifier = Modifier.size(width = 40.dp, height = 36.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) { Text("−", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                OutlinedTextField(
+                    value = item.customOutput.ifBlank { if (item.output > 0) item.output.toString() else "" },
+                    onValueChange = { raw ->
+                        if (!enabledInput) return@OutlinedTextField
+                        val digits = raw.filter { it.isDigit() }.take(6)
+                        val parsed = digits.toIntOrNull()
+                        val clamped = parsed?.let { v -> if (maxOutput != null) v.coerceAtMost(maxOutput) else v }
+                        onChange(item.copy(output = clamped?.coerceAtLeast(1) ?: item.output, customOutput = clamped?.toString() ?: digits))
+                    },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    enabled = enabledInput,
+                    label = { Text("Jumlah $unit (1–${maxOutput ?: "∞"})", fontSize = 9.sp) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = BulkAccent,
+                        unfocusedBorderColor = Color(0xFF44444D),
+                        focusedLabelColor = BulkAccent,
+                        unfocusedLabelColor = BulkMuted
+                    )
+                )
+                OutlinedButton(
+                    onClick = {
+                        val v = (current + 1).let { if (maxOutput != null) it.coerceAtMost(maxOutput) else it }
+                        onChange(item.copy(output = v, customOutput = v.toString()))
+                    },
+                    enabled = enabledInput && (maxOutput == null || current < maxOutput),
+                    modifier = Modifier.size(width = 40.dp, height = 36.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) { Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+            Text(formula, color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            if (isVideo) {
+                Text(
+                    "Omni 1.1 flash ×3 • Omni 1.2 flash ×2 • Veo ×5 per akun (credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}).",
+                    color = BulkMuted, fontSize = 8.sp
+                )
+                if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE) {
+                    Text("Pilih akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} untuk menentukan jumlah video.", color = BulkBad, fontSize = 8.sp)
+                }
+            }
         }
     }
 }
