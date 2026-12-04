@@ -66,6 +66,58 @@ object FlowGenerateStatusStore {
         )
     }.getOrNull()
 
+    /**
+     * Status proses per akun untuk Bulk Flow. Tiap slot berjalan di prosesnya
+     * sendiri (:flow_account_N), jadi tiap slot menulis file sendiri agar tidak
+     * saling menimpa. Dibaca blok loading di layar Bulk Flow.
+     */
+    data class BulkSlotStatus(
+        val bulkId: String,
+        val slot: Int,
+        val batchIndex: Int,
+        val title: String,
+        val detail: String,
+        val running: Boolean,
+        val results: Int,
+        val updatedAt: Long,
+        val startedAt: Long
+    )
+
+    private fun bulkFile(context: Context, slot: Int) = File(context.filesDir, "flow_bulk_status_$slot.json")
+
+    fun writeBulk(
+        context: Context, bulkId: String, slot: Int, batchIndex: Int,
+        title: String, detail: String, running: Boolean, results: Int
+    ) {
+        if (bulkId.isBlank() || slot < 0) return
+        runCatching {
+            val previous = readBulk(context, slot)
+            val started = if (previous?.bulkId == bulkId && previous.batchIndex == batchIndex) previous.startedAt
+                else System.currentTimeMillis()
+            val json = JSONObject()
+                .put("bulkId", bulkId).put("slot", slot).put("batchIndex", batchIndex)
+                .put("title", title).put("detail", detail.take(300))
+                .put("running", running).put("results", results)
+                .put("updatedAt", System.currentTimeMillis())
+                .put("startedAt", started)
+            val target = bulkFile(context, slot)
+            val tmp = File(context.filesDir, target.name + ".tmp")
+            tmp.writeText(json.toString())
+            tmp.renameTo(target)
+        }
+    }
+
+    fun readBulk(context: Context, slot: Int): BulkSlotStatus? = runCatching {
+        val o = JSONObject(bulkFile(context, slot).readText())
+        BulkSlotStatus(
+            bulkId = o.optString("bulkId"), slot = o.optInt("slot", slot),
+            batchIndex = o.optInt("batchIndex", -1),
+            title = o.optString("title"), detail = o.optString("detail"),
+            running = o.optBoolean("running"), results = o.optInt("results"),
+            updatedAt = o.optLong("updatedAt"), startedAt = o.optLong("startedAt")
+        )
+    }.getOrNull()
+
     /** Batalkan semua batch Bulk Flow [bulkId] yang sedang berjalan. */
     fun requestBulkCancel(context: Context, bulkId: String) {
         context.sendBroadcast(

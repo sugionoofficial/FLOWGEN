@@ -1020,14 +1020,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         statusSeq += 1
         val now = System.currentTimeMillis()
         val success = title == "GENERATE BERHASIL" || historyFinalized
-        if (batchIndex < 0 && (title != lastStatusTitle || !running || now - lastStatusWriteAt > 2_000L)) {
+        if (title != lastStatusTitle || !running || now - lastStatusWriteAt > 2_000L) {
             lastStatusTitle = title
             lastStatusWriteAt = now
-            FlowGenerateStatusStore.write(
-                this, taskId, accountSlot, title, detail,
-                state = when { success -> "success"; running -> "running"; else -> "stopped" },
-                headless = headless, results = uploadedResultUrls.size
-            )
+            if (batchIndex < 0) {
+                FlowGenerateStatusStore.write(
+                    this, taskId, accountSlot, title, detail,
+                    state = when { success -> "success"; running -> "running"; else -> "stopped" },
+                    headless = headless, results = uploadedResultUrls.size
+                )
+            } else {
+                // Bulk Flow: info proses per akun untuk blok loading Bulk Flow.
+                FlowGenerateStatusStore.writeBulk(
+                    this, taskBulkId, accountSlot, batchIndex, title, detail,
+                    running = running && !success, results = uploadedResultUrls.size
+                )
+            }
         }
         if (running || success || terminalHandled) return
         val seq = statusSeq
