@@ -1,11 +1,11 @@
 {
-  "versionCode": 79,
-  "versionName": "0.4.66",
+  "versionCode": 80,
+  "versionName": "0.4.67",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Owner/Admin: tombol INSPEK di tiap akun yang sedang berjalan di Bulk Flow untuk melihat browser akun, tahap saat ini, lama tahap, dan log langkah — memudahkan menemukan titik stuck.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.66/flowgen-0.4.66.apk",
-  "sha256": "ddca1cc698c0615185ccfe73a30baa832c7dfd7602d13a31404130e5e84f09e3",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.66",
-  "updatedAt": "2026-12-04T09:26:29Z"
+  "releaseNotes": "Perbaikan stuck saat mengunduh hasil yang berada di luar layar (otomatis digulir), rasio pilihan pengguna wajib sesuai sebelum Generate, dan unduhan tidak lagi stuck selamanya.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.67/flowgen-0.4.67.apk",
+  "sha256": "1758c338ce2d1dfd4a6f3476e5520c5bbadabbfc12f8394e0bc66d1325489a12",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.67",
+  "updatedAt": "2026-12-04T09:59:13Z"
 }
