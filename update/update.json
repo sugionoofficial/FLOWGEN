@@ -1,11 +1,11 @@
 {
-  "versionCode": 80,
-  "versionName": "0.4.67",
+  "versionCode": 81,
+  "versionName": "0.4.68",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan stuck saat mengunduh hasil yang berada di luar layar (otomatis digulir), rasio pilihan pengguna wajib sesuai sebelum Generate, dan unduhan tidak lagi stuck selamanya.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.67/flowgen-0.4.67.apk",
-  "sha256": "1758c338ce2d1dfd4a6f3476e5520c5bbadabbfc12f8394e0bc66d1325489a12",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.67",
-  "updatedAt": "2026-12-04T09:59:13Z"
+  "releaseNotes": "Fitur baru: Admin Center → Provider (Cloudflare Workers AI: sinkron model LLM, Vision & Image, saklar ON/OFF per model). Alat baru Metadata di menu Tools: cek tag AI pada gambar/video dengan model Vision, lalu hapus metadata secara lossless dengan proses yang sama persis seperti BLEA.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.68/flowgen-0.4.68.apk",
+  "sha256": "2c208dc78b52e4c7470bf0a0d49108d28971000e8171513e723ffb699fdc9f9e",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.68",
+  "updatedAt": "2026-12-04T10:38:28Z"
 }
