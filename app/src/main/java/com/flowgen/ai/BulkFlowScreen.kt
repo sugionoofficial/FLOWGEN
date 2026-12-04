@@ -1656,6 +1656,9 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, chunk: List<BulkBat
         .put("ratio", item.ratio)
         .put("output", batch.output)
         .put("duration", duration)
+        // Video: mode Material (Ingredients) + resolusi 720p seperti halaman Generate.
+        .put("videoMode", if (item.type == BulkFlowType.VIDEO) FlowVideoMode.INGREDIENTS.code else "")
+        .put("resolution", if (item.type == BulkFlowType.VIDEO) FlowVideoParams.RESOLUTION else "")
         .put("prompt", item.prompt.trim())
         .put("account", accountLabel)
         .put("accountSlot", slot)
