@@ -1,11 +1,11 @@
 {
-  "versionCode": 84,
-  "versionName": "0.4.71",
+  "versionCode": 85,
+  "versionName": "0.4.72",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Generate Video: setelan tidak lagi stuck (menu model hanya buka-tutup). Model video dibaca langsung dari panel Flow, durasi video kini diatur otomatis (Omni 10 detik, Veo 8 detik), dan nama model Veo dicocokkan dengan benar.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.71/flowgen-0.4.71.apk",
-  "sha256": "d760de76fb0c9329786d52f4b08c32344c82247d97357ab99430188b62e5d162",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.71",
-  "updatedAt": "2026-12-04T11:40:39Z"
+  "releaseNotes": "Generate Video kini berjalan step demi step seperti Generate Gambar: setiap step diinspeksi dulu dan baru dijalankan setelah target step berikutnya terlihat (tidak ada lagi menu buka-tutup). Video diunduh dalam kualitas asli lalu otomatis kembali ke halaman Generate FLOWGEN.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.72/flowgen-0.4.72.apk",
+  "sha256": "b87312d2b2c719b94ca18f732df6fee64ce8f76a0e1e084af019492c541d5e28",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.72",
+  "updatedAt": "2026-12-04T11:55:13Z"
 }
