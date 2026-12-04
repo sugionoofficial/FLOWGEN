@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -1361,6 +1362,11 @@ private fun ToolsScreen(
         )
         return
     }
+    if (openTool == "video") {
+        BackHandler { openTool = null }
+        VideoToolScreen(padding = padding, onBack = { openTool = null })
+        return
+    }
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1385,6 +1391,31 @@ private fun ToolsScreen(
                     Text("Metadata", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Cek tag AI pada gambar / video dengan model Vision, lalu hapus metadata secara lossless.",
+                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
+        // Video Tools: potong video & ambil gambar dari detik manapun.
+        Surface(
+            onClick = { if (canUse) openTool = "video" else onRequireSubscription() },
+            color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.ContentCut, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Potong Video & Ambil Gambar", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Potong bagian video tanpa menurunkan kualitas, dan simpan gambar (JPG/PNG) dari detik manapun.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
