@@ -141,6 +141,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var insertPolls = 0
     private var taskInspectView: TextView? = null
     private var inspectTickerRunning = false
+    /** Teks target inspect-before-act terakhir (juga untuk panel inspeksi Bulk). */
+    private var lastInspectText = ""
+
+    // ── Inspeksi Bulk Flow (khusus Owner/Admin, dibuka dari blok loading) ──
+    private var browserRoot: FrameLayout? = null
+    private var inspectMode = false
+    private var inspectPanelTicking = false
+    private var inspectCollapsed = false
+    private var inspectPanel: LinearLayout? = null
+    private var inspectBody: LinearLayout? = null
+    private var inspectCollapseView: TextView? = null
+    private var inspectTitleView: TextView? = null
+    private var inspectDetailView: TextView? = null
+    private var inspectStallView: TextView? = null
+    private var inspectUrlView: TextView? = null
+    private var inspectTargetView: TextView? = null
+    private var inspectLogView: TextView? = null
+    private var inspectLogScroll: android.widget.ScrollView? = null
+    private var inspectReceiverRegistered = false
+    private var curStatusTitle = ""
+    private var curStatusDetail = ""
+    private var curStatusChangedAt = 0L
+    private var inspectEmail = ""
 
     /**
      * Inspect-before-act layer, prepended to every automation script.
@@ -725,6 +748,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             ))
             }
         }
+        browserRoot = root
+        inspectEmail = email
         setContentView(root)
     }
 
@@ -872,7 +897,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val text = runCatching {
                     (org.json.JSONTokener("[" + raw + "]").nextValue() as JSONArray).optString(0)
                 }.getOrDefault("")
-                if (text.isNotBlank() && text != "null") taskInspectView?.text = "🔍 " + text
+                if (text.isNotBlank() && text != "null") {
+                    lastInspectText = text
+                    taskInspectView?.text = "🔍 " + text
+                }
             }
             handler.postDelayed({ tick() }, 300L)
         }
@@ -1040,6 +1068,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      */
     private fun setHeadlessHidden(hide: Boolean) {
         if (!headless) return
+        // Saat Owner/Admin sedang menginspeksi, halaman Flow tetap terlihat.
+        if (hide && inspectMode) return
         runOnUiThread {
             if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
             val lp = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -1055,7 +1085,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             } else {
                 window.clearFlags(lp)
-                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                // Saat inspeksi, screenshot diizinkan agar posisi stuck bisa dilaporkan.
+                if (inspectMode) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                else window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 window.setBackgroundDrawable(ColorDrawable(browserBgColor))
                 webView.alpha = 1f
                 webView.isClickable = true
@@ -1119,6 +1151,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun setTaskStatus(title: String, detail: String, running: Boolean = true) {
         logStep("status", "$title — $detail")
+        if (title != curStatusTitle) curStatusChangedAt = System.currentTimeMillis()
+        curStatusTitle = title
+        curStatusDetail = detail
         reportTaskStatus(title, detail, running)
         runOnUiThread {
             taskStatusView?.text = title
@@ -1205,6 +1240,224 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 this, cancelReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
             )
             cancelReceiverRegistered = true
+        }
+        if (batchIndex >= 0 && headless && !inspectReceiverRegistered) {
+            runCatching {
+                androidx.core.content.ContextCompat.registerReceiver(
+                    this, inspectReceiver, android.content.IntentFilter(ACTION_BULK_INSPECT),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                inspectReceiverRegistered = true
+            }
+        }
+    }
+
+    /** Perintah buka/tutup inspeksi dari blok loading Bulk Flow (proses utama). */
+    private val inspectReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent == null || batchIndex < 0 || !headless) return
+            if (intent.getIntExtra(EXTRA_BULK_SLOT, -1) != accountSlot) return
+            if (intent.getBooleanExtra(EXTRA_INSPECT_SHOW, true)) showBulkInspect() else hideBulkInspect()
+        }
+    }
+
+    private fun dpx(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    /**
+     * Tampilkan browser akun ini (yang biasanya tersembunyi) beserta panel
+     * inspeksi: tahap saat ini, lama tahap tidak berubah, URL, target klik
+     * terakhir, dan log langkah otomatisasi — untuk melihat di mana proses stuck.
+     */
+    private fun showBulkInspect() {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        inspectMode = true
+        setHeadlessHidden(false)
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        ensureInspectPanel()
+        inspectPanel?.visibility = View.VISIBLE
+        inspectPanel?.bringToFront()
+        // Bawa browser akun ini ke paling depan (di atas browser akun lain).
+        runCatching {
+            startActivity(Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }
+        logStep("inspect", "Inspeksi dibuka oleh Owner/Admin")
+        updateInspectPanel()
+        startInspectPanelTicker()
+    }
+
+    private fun hideBulkInspect() {
+        if (!inspectMode) return
+        inspectMode = false
+        inspectPanel?.visibility = View.GONE
+        logStep("inspect", "Inspeksi ditutup")
+        // Login Google yang masih menunggu tetap ditampilkan; selain itu sembunyikan lagi.
+        setHeadlessHidden(!onSignInPage)
+    }
+
+    private fun inspectButton(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        setTextColor(color)
+        textSize = 9f
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(dpx(7), dpx(4), dpx(7), dpx(4))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dpx(6).toFloat()
+            setColor(Color.argb(255, 38, 38, 46))
+            setStroke(dpx(1), Color.argb(120, Color.red(color), Color.green(color), Color.blue(color)))
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun ensureInspectPanel() {
+        if (inspectPanel != null) return
+        val root = browserRoot ?: return
+        val green = Color.rgb(57, 255, 136)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpx(9), dpx(7), dpx(9), dpx(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dpx(12).toFloat()
+                setColor(Color.argb(238, 16, 16, 21))
+                setStroke(dpx(1), Color.argb(150, 57, 255, 136))
+            }
+            elevation = 24f
+            isClickable = true
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "🔍 INSPEKSI • Akun ${accountSlot + 1}" + (if (inspectEmail.isNotBlank()) " • $inspectEmail" else "")
+            setTextColor(green)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val gap = { v: View -> header.addView(v, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dpx(5) }) }
+        inspectCollapseView = inspectButton("KECILKAN", Color.WHITE) {
+            inspectCollapsed = !inspectCollapsed
+            inspectBody?.visibility = if (inspectCollapsed) View.GONE else View.VISIBLE
+            inspectCollapseView?.text = if (inspectCollapsed) "BESARKAN" else "KECILKAN"
+        }
+        gap(inspectCollapseView!!)
+        gap(inspectButton("SALIN LOG", Color.rgb(140, 200, 255)) { copyInspectReport() })
+        gap(inspectButton("TUTUP", Color.rgb(255, 119, 125)) { hideBulkInspect() })
+        panel.addView(header)
+
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        inspectTitleView = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, dpx(5), 0, 0)
+        }
+        inspectDetailView = TextView(this).apply { setTextColor(muted); textSize = 10f }
+        inspectStallView = TextView(this).apply {
+            textSize = 10f; setTypeface(null, Typeface.BOLD); setPadding(0, dpx(3), 0, 0)
+        }
+        inspectUrlView = TextView(this).apply {
+            setTextColor(muted); textSize = 9f; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }
+        inspectTargetView = TextView(this).apply {
+            setTextColor(Color.rgb(140, 200, 255)); textSize = 9f; maxLines = 2
+        }
+        inspectLogView = TextView(this).apply {
+            setTextColor(Color.rgb(200, 200, 208)); textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        inspectLogScroll = android.widget.ScrollView(this).apply {
+            setBackgroundColor(Color.argb(255, 10, 10, 14))
+            setPadding(dpx(5), dpx(4), dpx(5), dpx(4))
+            addView(inspectLogView)
+        }
+        body.addView(inspectTitleView)
+        body.addView(inspectDetailView)
+        body.addView(inspectStallView)
+        body.addView(inspectUrlView)
+        body.addView(inspectTargetView)
+        body.addView(TextView(this).apply {
+            text = "LOG LANGKAH (terbaru di bawah)"
+            setTextColor(green); textSize = 8f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, dpx(5), 0, dpx(2))
+        })
+        body.addView(inspectLogScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpx(150)))
+        inspectBody = body
+        panel.addView(body)
+        inspectPanel = panel
+        root.addView(panel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ).apply {
+            leftMargin = dpx(8); rightMargin = dpx(8); bottomMargin = dpx(28)
+        })
+    }
+
+    private fun startInspectPanelTicker() {
+        if (inspectPanelTicking) return
+        inspectPanelTicking = true
+        fun tick() {
+            if (!inspectMode || isFinishing || isDestroyed) {
+                inspectPanelTicking = false
+                return
+            }
+            updateInspectPanel()
+            handler.postDelayed({ tick() }, 700L)
+        }
+        handler.postDelayed({ tick() }, 700L)
+    }
+
+    private fun inspectStallSeconds(): Long =
+        if (curStatusChangedAt <= 0L) 0L else (System.currentTimeMillis() - curStatusChangedAt) / 1000L
+
+    private var lastInspectLogText = ""
+
+    private fun updateInspectPanel() {
+        if (inspectPanel == null) return
+        inspectTitleView?.text = curStatusTitle.ifBlank { "Menyiapkan…" }
+        inspectDetailView?.text = curStatusDetail
+        val stall = inspectStallSeconds()
+        inspectStallView?.text = "⏱ Tahap ini belum berubah ${stall} dtk • Batch #${batchIndex + 1}" +
+            " • antrean ${pendingBatches.size} • hasil ${uploadedResultUrls.size}/$taskOutputCount"
+        inspectStallView?.setTextColor(
+            when {
+                stall < 30 -> Color.rgb(57, 255, 136)
+                stall < 90 -> Color.rgb(255, 200, 70)
+                else -> Color.rgb(255, 80, 90)
+            }
+        )
+        inspectUrlView?.text = "URL: " + (if (::webView.isInitialized) webView.url.orEmpty() else "")
+        inspectTargetView?.text = "Target klik terakhir: " + lastInspectText.ifBlank { "—" }
+        val logText = synchronized(statusLog) { statusLog.toList().takeLast(30).joinToString("\n") }
+        if (logText != lastInspectLogText) {
+            lastInspectLogText = logText
+            inspectLogView?.text = logText
+            inspectLogScroll?.post { inspectLogScroll?.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    /** Salin laporan inspeksi lengkap ke clipboard agar mudah dikirim. */
+    private fun copyInspectReport() {
+        val report = buildString {
+            append("FLOWGEN ").append(BuildConfig.VERSION_NAME).append(" — Inspeksi Bulk Flow\n")
+            append("Akun ").append(accountSlot + 1).append(": ").append(inspectEmail).append('\n')
+            append("Bulk ").append(taskBulkId).append(" • Batch #").append(batchIndex + 1)
+                .append(" • antrean ").append(pendingBatches.size)
+                .append(" • hasil ").append(uploadedResultUrls.size).append('/').append(taskOutputCount).append('\n')
+            append("Model ").append(taskModel).append(" • ").append(taskType).append(" • ").append(taskRatio).append('\n')
+            append("Tahap: ").append(curStatusTitle).append(" — ").append(curStatusDetail).append('\n')
+            append("Tahap belum berubah: ").append(inspectStallSeconds()).append(" dtk\n")
+            append("URL: ").append(if (::webView.isInitialized) webView.url.orEmpty() else "").append('\n')
+            append("Target klik terakhir: ").append(lastInspectText).append("\n\nLOG:\n")
+            synchronized(statusLog) { statusLog.forEach { append(it).append('\n') } }
+        }
+        runCatching {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("FLOWGEN inspeksi", report))
+            Toast.makeText(this, "Log inspeksi disalin", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -5166,6 +5419,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (inspectMode) { hideBulkInspect(); return }
         if (taskPrompt.isNotBlank() && taskCloseView?.visibility != View.VISIBLE && !isFinishing) {
             Toast.makeText(
                 this,
@@ -5184,6 +5438,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         reportBulkResult(historyFinalized)
         reportRemainingBatchesFailed()
         if (cancelReceiverRegistered) { runCatching { unregisterReceiver(cancelReceiver) }; cancelReceiverRegistered = false }
+        if (inspectReceiverRegistered) { runCatching { unregisterReceiver(inspectReceiver) }; inspectReceiverRegistered = false }
         if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized && !terminalHandled) {
             FlowGenerateStatusStore.write(this, taskId, accountSlot, "Generate dihentikan",
                 "Proses Google Flow ditutup sebelum selesai.", "stopped", headless, uploadedResultUrls.size)
@@ -5214,6 +5469,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         const val ACTION_BULK_RESULT = "com.flowgen.ai.BULK_BATCH_RESULT"
         const val EXTRA_BULK_SLOT = "flowgen.bulk.slot"
         const val EXTRA_BULK_SUCCESS = "flowgen.bulk.success"
+        /** Buka/tutup inspeksi browser akun Bulk Flow (khusus Owner/Admin). */
+        const val ACTION_BULK_INSPECT = "com.flowgen.ai.BULK_INSPECT"
+        const val EXTRA_INSPECT_SHOW = "flowgen.bulk.inspect_show"
         /** Tautan hasil (signed URL) yang diupload — dikembalikan saat activity selesai. */
         const val EXTRA_RESULT_URLS = "flowgen.bulk.result_urls"
         /** true → activity berjalan di balik layar: WebView disembunyikan, tidak

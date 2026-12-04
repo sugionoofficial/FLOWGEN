@@ -1107,6 +1107,9 @@ private fun BulkProcessBlocks(
         Brush.verticalGradient(listOf(Color(0xFFB8FFD6), BulkNeonGreen, BulkNeonDeep.copy(alpha = 0.35f)))
     }
     val panelBrush = remember { Brush.verticalGradient(listOf(Color(0xFF1D1D25), Color(0xFF131318))) }
+    val context = LocalContext.current
+    // Tombol INSPEK per akun hanya untuk role owner/admin.
+    val canInspect = FlowGenSession.isStaff
     Column(
         Modifier.fillMaxWidth()
             .drawBehind {
@@ -1221,6 +1224,23 @@ private fun BulkProcessBlocks(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (canInspect) {
+                            Spacer(Modifier.size(6.dp))
+                            BulkInspectChip {
+                                context.sendBroadcast(
+                                    android.content.Intent(GoogleFlowBrowserActivity.ACTION_BULK_INSPECT)
+                                        .setPackage(context.packageName)
+                                        .putExtra(GoogleFlowBrowserActivity.EXTRA_BULK_SLOT, p.slot)
+                                        .putExtra(GoogleFlowBrowserActivity.EXTRA_INSPECT_SHOW, true)
+                                )
+                                if (p.startedAt <= 0L) {
+                                    android.widget.Toast.makeText(
+                                        context, "Browser akun ini belum siap, coba lagi sebentar.",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
                     }
                 }
                 if (processes.size > MAX_PROCESS_ROWS) {
@@ -1235,6 +1255,21 @@ private fun BulkProcessBlocks(
 }
 
 private const val MAX_PROCESS_ROWS = 8
+
+/** Tombol kecil INSPEK (owner/admin): tampilkan browser akun + log langkah. */
+@Composable
+private fun BulkInspectChip(onClick: () -> Unit) {
+    Box(
+        Modifier.height(20.dp)
+            .border(1.dp, Color(0xFF8CC8FF).copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+            .background(Color(0xFF16222E), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("🔍 INSPEK", color = Color(0xFF8CC8FF), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+    }
+}
 
 /** Busur hijau kecil berputar untuk tiap baris proses akun. */
 @Composable
