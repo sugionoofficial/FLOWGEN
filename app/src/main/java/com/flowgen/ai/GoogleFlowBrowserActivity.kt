@@ -246,7 +246,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
             res.x = cx; res.y = cy;
             if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
-              res.code = 'offscreen'; res.reason = 'di luar layar'; return fin();
+              // Target di luar layar (mis. hasil ke-4 di bawah layar setelah tata letak
+              // 16:9) tidak akan pernah lolos inspeksi bila hanya ditunggu — gulir
+              // target ke tengah layar; inspeksi berikutnya memakai posisi barunya.
+              res.code = 'offscreen'; res.reason = 'di luar layar → digulir ke tengah layar';
+              try { box.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); }
+              catch (e) { try { box.scrollIntoView(); } catch (e2) {} }
+              return fin();
             }
             if (!opts.skipCover) {
               const hit = document.elementFromPoint(cx, cy);
@@ -3564,7 +3570,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   }
                   window.__flowgenTaskSettingsVerified = {
                     type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
-                    ratioToken: sumRatioOk ? (curRatioTok || '') : curRatioTok,
+                    // Rasio yang dipilih pengguna wajib terlihat sebelum Generate; hanya
+                    // bila Flow benar-benar menolak (fallback 5× klik / tidak ditemukan)
+                    // rasio Flow dipakai. Dulu rasio salah (mis. crop_16_9) ikut tercatat
+                    // sebagai "terverifikasi" sehingga Generate jalan dengan rasio salah.
+                    ratioToken: sumRatioOk ? (curRatioTok || '')
+                      : ((S.ratioAccepted === norm(ratioTokenInline) && curRatioTok) ? norm(ratioTokenInline) : curRatioTok),
                     outputToken: curOut ? ('x' + curOut) : '',
                     inline: true
                   };
@@ -4006,7 +4017,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     settingsRecheckCount++
                     if (settingsRecheckCount >= 90) {
                         setTaskStatus("Validasi Generate gagal", "Kode: $full. Setelan Flow terus berubah/tidak cocok. Generate tidak dikirim.", false)
-                    } else if (settingsRecheckCount in listOf(8, 30, 60)) {
+                    } else if (settingsRecheckCount in listOf(3, 8, 20, 30, 45, 60, 75)) {
                         // Settings drifted or were never confirmed: re-run the settings
                         // inspection, which comes back here when it is done.
                         handler.postDelayed({ configureFlowSettings(0) }, 200L)
@@ -4124,6 +4135,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         // Batas waktu berbasis jam (bukan jumlah poll) karena interval poll kini
         // dinamis: cepat setelah aksi, lebih lambat saat menunggu.
         var stuckSince = 0L
+        var stuckRetries = 0
+        var stuckSavedCount = -1
         var downloadStartedAt = 0L
         var allOpenedSince = 0L
         val inspectStartedAt = System.currentTimeMillis()
@@ -4292,8 +4305,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     completionMonitorRunning = false
                     setTaskStatus("Hasil belum berhasil diunduh", "Generate selesai, tetapi file 1K tidak terkirim dalam 15 menit. $progressText", false)
                     updateGenerationHistoryFailure("Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K.")
+                } else if (stuckSince > 0L && nowMs - stuckSince >= 60_000L && stuckRetries >= 3 &&
+                    downloadedResultCount.get() > 0 && transfersInProgress.get() == 0 && activeResultDownloads.get() == 0) {
+                    // Sudah 3× dipicu ulang (±4 menit) tanpa hasil baru tersimpan: jangan
+                    // stuck selamanya — simpan hasil yang sudah ada dan lanjutkan tugas.
+                    completionMonitorRunning = false
+                    setTaskStatus(
+                        "Menyimpan hasil yang tersedia",
+                        "Hasil ke-" + (downloadedResultCount.get() + 1) + " tidak bisa diunduh setelah 3× dicoba ulang. $progressText"
+                    )
+                    finishGenerationSuccess()
                 } else if (stuckSince > 0L && nowMs - stuckSince >= 60_000L) {
                     stuckSince = 0L
+                    val savedNow = downloadedResultCount.get()
+                    if (savedNow != stuckSavedCount) { stuckSavedCount = savedNow; stuckRetries = 0 }
+                    stuckRetries += 1
                     setTaskStatus("Mencoba ulang unduhan", "Fungsi unduh belum terpicu — memicu ulang menu unduh pada hasil ini… $progressText")
                     webView.evaluateJavascript(
                         "(function(){" +
