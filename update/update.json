@@ -1,11 +1,11 @@
 {
-  "versionCode": 90,
-  "versionName": "0.4.77",
+  "versionCode": 91,
+  "versionName": "0.4.78",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Referensi video (mp4) kini memakai penanda @video1, @video2 (foto tetap @image1…). Kartu persetujuan “Rights to use this video/image” yang muncul saat upload kini diinspeksi lalu diklik otomatis (I agree, do not show again), jadi generate tidak macet lagi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.77/flowgen-0.4.77.apk",
-  "sha256": "99f214130db35c3a0db47acf381b549669107e8991aac53d0e8f4653f55de6ff",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.77",
-  "updatedAt": "2026-12-04T15:04:11Z"
+  "releaseNotes": "Perbaikan generate dengan referensi foto + video: chip video kini ikut terdeteksi di kotak prompt, jadi setelah foto, video, dan prompt masuk FLOWGEN langsung lanjut ke Generate (tidak lagi membuka daftar aset berulang-ulang).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.78/flowgen-0.4.78.apk",
+  "sha256": "f310e284f2a58b3994ad01149fbf35ad24037a1811c12460cc8b266087093cbe",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.78",
+  "updatedAt": "2026-12-04T15:35:50Z"
 }
