@@ -1,11 +1,11 @@
 {
-  "versionCode": 67,
-  "versionName": "0.4.54",
+  "versionCode": 68,
+  "versionName": "0.4.55",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "v0.4.54 — Tampilan AKUN lebih ringkas: halaman depan memakai grid 2 kolom (2 fitur akun per baris) dengan blok GOOGLE FLOW yang lebih kecil, dan blok email akun Google Flow serta font-nya diperkecil.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.54/flowgen-0.4.54.apk",
-  "sha256": "48cc08c5a6cbed811ab32d6f8941dc4d175de2813e95d2dcfb5c313c3ef2aece",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.54",
-  "updatedAt": "2026-12-04T02:52:38Z"
+  "releaseNotes": "Generate Google Flow kini berjalan di balik layar untuk role user, dengan kartu progres dan tombol BATAL di layar Generate. Notifikasi hasil muncul di bawah layar setiap generate berhasil (juga saat gagal/dibatalkan). Admin Center punya halaman Inspek: tombol Flow membuka saklar ON/OFF mode layar Google Flow untuk inspeksi masalah generate.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.55/flowgen-0.4.55.apk",
+  "sha256": "a6a073201ceae7db716bf7c3e5d84108e504f7d940d62a41c9067cbc3c66fada",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.55",
+  "updatedAt": "2026-12-04T03:25:10Z"
 }
