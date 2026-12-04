@@ -74,6 +74,16 @@ object FlowPlanLimits {
         else -> 3 // Omni 1.1 flash
     }
 
+    /**
+     * Video per akun dengan memperhitungkan credit akun: min(jatah paket per
+     * model, credit ÷ credit per video). credit < 0 (belum terbaca) → jatah paket.
+     */
+    fun videosPerAccount(model: String, credit: Int, creditPerVideo: Int): Int {
+        val plan = videosPerAccount(model)
+        if (credit < 0 || creditPerVideo <= 0) return plan
+        return minOf(plan, credit / creditPerVideo)
+    }
+
     /** true bila akun memenuhi syarat credit bulk (credit terbaca dan ≥ 50). */
     fun bulkEligible(account: GoogleFlowAccount) = account.creditNumber >= MIN_BULK_CREDIT
 }
