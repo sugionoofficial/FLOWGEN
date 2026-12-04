@@ -1,11 +1,11 @@
 {
-  "versionCode": 89,
-  "versionName": "0.4.76",
+  "versionCode": 90,
+  "versionName": "0.4.77",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tools baru: Potong Video & Ambil Gambar. Potong bagian video tanpa menurunkan kualitas (lossless) dan simpan gambar JPG/PNG resolusi asli dari detik manapun.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.76/flowgen-0.4.76.apk",
-  "sha256": "c188103767885ede05100d6ae7b60b86e4f95b90dfde266c6ce9d79f3887fb32",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.76",
-  "updatedAt": "2026-12-04T14:42:54Z"
+  "releaseNotes": "Referensi video (mp4) kini memakai penanda @video1, @video2 (foto tetap @image1…). Kartu persetujuan “Rights to use this video/image” yang muncul saat upload kini diinspeksi lalu diklik otomatis (I agree, do not show again), jadi generate tidak macet lagi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.77/flowgen-0.4.77.apk",
+  "sha256": "99f214130db35c3a0db47acf381b549669107e8991aac53d0e8f4653f55de6ff",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.77",
+  "updatedAt": "2026-12-04T15:04:11Z"
 }
