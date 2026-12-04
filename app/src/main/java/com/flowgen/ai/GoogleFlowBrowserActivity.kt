@@ -1895,6 +1895,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     .put("account_slot", accountSlot)
                     .put("reference_count", taskReferenceUris.size)
                     .put("reference_names", JSONArray(taskReferenceNames))
+                    // Untuk tombol USE di History: parameter lengkap + URI referensi lokal.
+                    .put("references", JSONArray(taskReferenceUris.map { it.toString() }))
+                    .put("video_mode", taskVideoMode)
+                    .put("resolution", taskResolution)
                     .put("created_at", java.time.Instant.now().toString())
                     .put("expires_at", java.time.Instant.now().plusSeconds(86400).toString())
                 val body = JSONObject()

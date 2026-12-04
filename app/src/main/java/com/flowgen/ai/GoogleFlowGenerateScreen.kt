@@ -235,7 +235,12 @@ private fun GoogleFlowGenerateContent(
     hasActiveSubscription: Boolean,
     onRequireSubscription: () -> Unit
 ) {
-    var showFlowWorkspace by remember { mutableStateOf(false) }
+    // Tombol USE di History langsung membuka workspace Google Flow.
+    var showFlowWorkspace by remember { mutableStateOf(FlowReuse.pending != null) }
+    val pendingReuse = FlowReuse.pending
+    LaunchedEffect(pendingReuse) {
+        if (pendingReuse != null && enabled) showFlowWorkspace = true
+    }
 
     if (!showFlowWorkspace) {
         Column(
@@ -335,6 +340,59 @@ private fun GoogleFlowGenerateContent(
             frameEndUri = uri
             frameEndName = resolveReferenceDisplayName(context, uri)
         }
+    }
+
+    // ===== USE dari History: pakai ulang parameter + prompt =====
+    // Foto referensi yang sudah expired / tidak bisa dibaca lagi dikosongkan.
+    LaunchedEffect(pendingReuse) {
+        val req = FlowReuse.consume() ?: return@LaunchedEffect
+        val imageModels = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
+        val imageRatios = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
+        fun pick(list: List<String>, value: String) = list.firstOrNull { it.equals(value.trim(), ignoreCase = true) }
+        when (req.type) {
+            "video" -> {
+                type = FlowGenerateType.VIDEO
+                val m = pick(FlowVideoParams.MODELS, req.model) ?: FlowVideoParams.DEFAULT_MODEL
+                videoModel = m
+                pick(FlowVideoParams.RATIOS, req.ratio)?.let { videoRatio = it }
+                videoOutput = req.output.coerceIn(1, 4)
+                videoResolution = FlowVideoParams.normalizeResolution(m, req.resolution)
+                videoDurationSel = FlowVideoParams.normalizeDuration(m, req.duration)
+                videoMode = if (req.videoMode.equals("frames", true)) FlowVideoMode.FRAMES else FlowVideoMode.INGREDIENTS
+            }
+            "image" -> {
+                type = FlowGenerateType.IMAGE
+                pick(imageModels, req.model)?.let { imageModel = it }
+                pick(imageRatios, req.ratio)?.let { imageRatio = it }
+                imageOutput = req.output.coerceIn(1, 4)
+            }
+        }
+        prompt = req.prompt
+        references.clear(); referenceNames.clear()
+        frameStartUri = null; frameStartName = ""; frameEndUri = null; frameEndName = ""
+        val readable = if (req.expired) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            req.references.mapIndexedNotNull { i, uri ->
+                if (FlowReuse.isReadable(context, uri)) uri to (req.referenceNames.getOrNull(i)?.takeIf { it.isNotBlank() }
+                    ?: resolveReferenceDisplayName(context, uri)) else null
+            }
+        }
+        if (req.type == "video" && req.videoMode.equals("frames", true)) {
+            readable.getOrNull(0)?.let { (u, n) -> frameStartUri = u; frameStartName = n }
+            readable.getOrNull(1)?.let { (u, n) -> frameEndUri = u; frameEndName = n }
+        } else {
+            readable.forEach { (u, n) -> references.add(u); referenceNames.add(n) }
+        }
+        val dropped = maxOf(req.references.size, req.referenceNames.size) - readable.size
+        val msg = buildString {
+            append(
+                when (req.type) {
+                    "music" -> "Generate musik belum tersedia di halaman ini — prompt dipakai ulang."
+                    else -> "Parameter & prompt dari History dipakai ulang."
+                }
+            )
+            if (dropped > 0) append(" Foto referensi sudah expired, dikosongkan.")
+        }
+        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
     }
 
     val models = if (type == FlowGenerateType.IMAGE) {
