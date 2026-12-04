@@ -1,11 +1,11 @@
 {
-  "versionCode": 77,
-  "versionName": "0.4.64",
+  "versionCode": 78,
+  "versionName": "0.4.65",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Halaman Bulk Flow kini lebih ringkas: blok, tombol, dan font lebih kecil dengan jarak yang lebih rapat, serta teks deskripsi panjang di atas dihapus.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.64/flowgen-0.4.64.apk",
-  "sha256": "84cdd54761fb4cbc30f45e0548ec76363ab1d3ff4c0ef5cb3a983f18741f1a7e",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.64",
-  "updatedAt": "2026-12-04T08:15:08Z"
+  "releaseNotes": "Blok OUTPUT di Bulk Flow kini satu baris ringkas setinggi pilihan rasio: tombol −/+, jumlah, paket, dan batas maksimal.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.65/flowgen-0.4.65.apk",
+  "sha256": "f4c39970c0a97aca11a74a6c099adb984c582329be6e9cca61430bda986aeae9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.65",
+  "updatedAt": "2026-12-04T09:11:32Z"
 }
