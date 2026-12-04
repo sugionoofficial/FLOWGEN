@@ -78,6 +78,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val isFramesTask: Boolean
         get() = taskType.equals("VIDEO", true) && taskVideoMode.equals("frames", true) && taskReferenceUris.isNotEmpty()
     private var taskReferenceUris: List<Uri> = emptyList()
+    /** Generate MOTION: path audio asli video gerakan yang ditempel ke hasil (kosong = tidak). */
+    private var taskMotionAudio = ""
     private var taskReferenceNames: List<String> = emptyList()
     private var taskReferencesDelivered = false
     // Duplicate-upload guard: once the references were handed to Flow, further
@@ -632,6 +634,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskDuration = task?.optString("duration").orEmpty()
         taskVideoMode = task?.optString("videoMode").orEmpty()
         taskResolution = task?.optString("resolution").orEmpty()
+        taskMotionAudio = task?.optString("motionAudio").orEmpty()
         framesSettingsDone = false
         taskReferenceUris = task?.optJSONArray("references")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
@@ -5210,8 +5213,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun uploadDownloadedResultInBackground(file: File, fileName: String, mimeType: String?, sourceUrl: String? = null) {
         val generation = batchGeneration
         Thread({
+            var uploadFile = file
+            var uploadName = fileName
             try {
-                val finalMime = resolveResultMimeType(mimeType, fileName)
+                var finalMime = resolveResultMimeType(mimeType, fileName)
+                // MOTION: tempel audio asli video gerakan ke video hasil Flow.
+                if (taskMotionAudio.isNotBlank() && finalMime.startsWith("video/")) {
+                    handler.post { if (!isFinishing && !isDestroyed) setTaskStatus("Menempel suara asli", "Mengganti audio hasil dengan suara video referensi gerakan…") }
+                    runCatching { FlowMotion.mergeAudio(this, file, taskMotionAudio) }
+                        .onSuccess { merged ->
+                            uploadFile = merged
+                            uploadName = fileName.substringBeforeLast('.', fileName) + ".mp4"
+                            finalMime = "video/mp4"
+                        }
+                        .onFailure { e ->
+                            handler.post {
+                                if (!isFinishing && !isDestroyed) setTaskStatus("Suara asli tidak bisa ditempel", (e.message ?: "Format audio tidak didukung") + " — hasil disimpan dengan audio Flow.")
+                            }
+                        }
+                }
                 val index = resultIndexSeq.incrementAndGet()
                 // Upload berjalan paralel dengan unduhan hasil berikutnya; coba
                 // ulang singkat agar gangguan jaringan sesaat tidak menggagalkan hasil.
@@ -5219,7 +5239,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 var lastError: Exception? = null
                 for (attempt in 0 until 3) {
                     try {
-                        storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
+                        storagePath = uploadResultToSupabase(uploadFile, uploadName, finalMime, index)
                         lastError = null
                         break
                     } catch (e: Exception) {
@@ -5259,6 +5279,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             } finally {
                 file.delete()
+                if (uploadFile !== file) uploadFile.delete()
                 if (generation == batchGeneration) finishActiveResultDownload()
             }
         }, "FlowGen-Result-Storage").start()
