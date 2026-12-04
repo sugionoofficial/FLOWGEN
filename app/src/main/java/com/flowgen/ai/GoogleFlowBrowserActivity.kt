@@ -189,8 +189,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      */
     private val inspectorJs = """
         (function(){
-          if (window.__fgInspectV === 5) return;
-          window.__fgInspectV = 5;
+          if (window.__fgInspectV === 6) return;
+          window.__fgInspectV = 6;
           window.__fgRects = new WeakMap();
           window.__fgFails = {};
           window.__fgFailSince = {};
@@ -495,12 +495,57 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           const gProgSel = 'mat-progress-spinner,mat-spinner,mat-progress-bar,[role="progressbar"],[aria-busy="true"]';
           const gProgCount = () => Array.from(document.querySelectorAll(gProgSel))
             .filter(el => gVisible(el) && !gInComposer(el)).length;
-          const gRetryCount = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(gVisible)
-            .filter(e => {
+          // Penanda kegagalan: tombol "Coba lagi"/"Try again" ATAU kartu hasil
+          // gagal (ikon warning + judul "Failed"/"Gagal", mis. kartu video
+          // "Our policies prevent editing…" yang hanya punya ikon refresh).
+          window.__fgFailureMarkers = function() {
+            const out = [];
+            document.querySelectorAll('button,[role="button"]').forEach(e => {
+              if (!gVisible(e)) return;
               const l = gNorm(e.innerText || e.textContent), a = gNorm(e.getAttribute('aria-label'));
-              return l === 'coba lagi' || l === 'try again' || a === 'coba lagi' || a === 'try again';
-            }).length;
+              if (l === 'coba lagi' || l === 'try again' || a === 'coba lagi' || a === 'try again') out.push(e);
+            });
+            document.querySelectorAll('mat-icon,.mat-icon,.google-symbols').forEach(i => {
+              if (!gVisible(i) || gInComposer(i)) return;
+              const t = gNorm(i.textContent);
+              if (t !== 'warning' && t !== 'error' && t !== 'error_outline') return;
+              let card = i.parentElement, hit = null;
+              for (let d = 0; card && d < 7; d++, card = card.parentElement) {
+                if (card === document.body) break;
+                const txt = gNorm(card.innerText || card.textContent);
+                if (txt.length > 900) break;
+                const failWord = /(^| )(failed|gagal)( |$)/.test(gNorm(card.innerText || ''))
+                  || Array.from(card.querySelectorAll('*')).some(e => /^(failed|gagal|generation failed|gagal dibuat)$/.test(gNorm(e.textContent)));
+                if (failWord && txt.length > 12) { hit = card; break; }
+              }
+              if (!hit) return;
+              if (out.some(o => hit.contains(o) || o.contains(hit))) return;
+              out.push(hit);
+            });
+            return out;
+          };
+          // Teks kartu gagal terbaru (untuk alasan yang ditampilkan ke pengguna).
+          window.__fgFailureText = function() {
+            const m = window.__fgFailureMarkers();
+            const last = m[m.length - 1];
+            if (!last) return '';
+            const card = last.tagName === 'BUTTON' ? (last.closest('[class*="tile"],[class*="card"],article,[role="listitem"]') || last.parentElement) : last;
+            return ((card && (card.innerText || card.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+          };
+          const gRetryCount = () => window.__fgFailureMarkers().length;
+          // Pesan penolakan kebijakan Flow (kartu "Failed — Our policies prevent…").
+          const gPolicyRe = /(our policies prevent|policies prevent|might violate our policies|kebijakan kami (tidak|melarang)|melanggar kebijakan)/ig;
+          const gBodyText = () => ((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\s+/g, ' ');
+          window.__fgPolicyCount = function() { return (gBodyText().match(gPolicyRe) || []).length; };
+          window.__fgPolicyText = function() {
+            const body = gBodyText(); gPolicyRe.lastIndex = 0;
+            let m, last = -1;
+            while ((m = gPolicyRe.exec(body))) last = m.index;
+            gPolicyRe.lastIndex = 0;
+            return last < 0 ? '' : body.slice(last, last + 280).trim();
+          };
           window.__fgGenSnapshot = function() {
+            window.__flowgenPolicyBaseline = window.__fgPolicyCount();
             const keys = Array.from(document.querySelectorAll('img,video')).map(gKey).filter(Boolean);
             window.__flowgenBaselineMedia = keys;
             window.__flowgenBaselineProgress = gProgCount();
@@ -509,7 +554,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             try {
               localStorage.setItem('flowgen:baselineMedia', JSON.stringify(keys.slice(-500)));
               localStorage.setItem('flowgen:baselineMeta', JSON.stringify({
-                p: window.__flowgenBaselineProgress, r: window.__flowgenRetryBaselineAtSubmit, t: window.__flowgenGenerateAt
+                p: window.__flowgenBaselineProgress, r: window.__flowgenRetryBaselineAtSubmit, t: window.__flowgenGenerateAt,
+                pc: window.__flowgenPolicyBaseline
               }));
             } catch (e) {}
           };
@@ -522,6 +568,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 window.__flowgenBaselineProgress = m.p || 0;
                 window.__flowgenRetryBaselineAtSubmit = m.r || 0;
                 window.__flowgenGenerateAt = m.t || Date.now();
+                window.__flowgenPolicyBaseline = m.pc || 0;
               } catch (e) { window.__flowgenBaselineMedia = []; }
             }
             const base = new Set(window.__flowgenBaselineMedia || []);
@@ -544,7 +591,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               readyEls: ready,
               promptCleared: !!editor && !gNorm(editor.innerText || editor.textContent),
               genDisabled: !!gen && (gen.disabled || gen.getAttribute('aria-disabled') === 'true'),
-              sinceSubmit: Math.round((Date.now() - (window.__flowgenGenerateAt || Date.now())) / 1000)
+              sinceSubmit: Math.round((Date.now() - (window.__flowgenGenerateAt || Date.now())) / 1000),
+              failText: failNew > 0 ? window.__fgFailureText() : '',
+              policyText: window.__fgPolicyCount() > (window.__flowgenPolicyBaseline || 0) ? window.__fgPolicyText() : ''
             };
           };
         })();
@@ -4610,6 +4659,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val inspectStartedAt = System.currentTimeMillis()
         var lastSignature = ""
         var stableInspections = 0
+        var sawRunning = false
+        var idleSince = 0L
+        var failAccountedSince = 0L
         val expected = taskOutputCount.coerceIn(1, 10)
 
         fun finishIfDone(): Boolean {
@@ -4836,6 +4888,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 })();
             """.trimIndent()
             webView.evaluateJavascript(inspectorJs + script) { raw ->
+                if (!completionMonitorRunning || isFinishing || isDestroyed) return@evaluateJavascript
                 inspections += 1
                 val json = runCatching {
                     JSONObject((org.json.JSONTokener("[" + raw + "]").nextValue() as JSONArray).optString(0))
@@ -4858,11 +4911,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     " • gagal $failNew • " + since + " dtk sejak Generate"
                 val allAccounted = !running && (ready + failNew) >= expected
                 val partialSettled = !running && ready > 0 && stableInspections >= 8
+                val failText = json.optString("failText")
+                val policyText = json.optString("policyText")
+                val nowMs = System.currentTimeMillis()
+                if (running || fresh > 0) { sawRunning = true; idleSince = 0L }
+                else if (idleSince == 0L) idleSince = nowMs
+                val idleMs = if (idleSince > 0L) nowMs - idleSince else 0L
+                if (!(allAccounted && ready == 0)) failAccountedSince = 0L
+                else if (failAccountedSince == 0L) failAccountedSince = nowMs
                 when {
+                    !running && ready == 0 && policyText.isNotBlank() && (sawRunning || since >= 20) && idleMs >= 4_000L -> {
+                        // Flow menampilkan kartu "Failed — Our policies prevent…". Coba ulang
+                        // dengan referensi yang sama pasti ditolak lagi: hentikan sekarang.
+                        completionMonitorRunning = false
+                        markFailureHandledInPage()
+                        handleDetectedGenerationFailure("Kartu gagal Google Flow: $policyText", failNew.coerceAtLeast(1))
+                    }
+                    allAccounted && ready == 0 && failAccountedSince > 0L && nowMs - failAccountedSince >= 12_000L -> {
+                        // Monitor kegagalan belum bereaksi — proses langsung dari inspeksi
+                        // agar tidak berputar "gagal N" tanpa akhir.
+                        completionMonitorRunning = false
+                        markFailureHandledInPage()
+                        handleDetectedGenerationFailure(
+                            "Terdeteksi $failNew output gagal pada batch ini. " + failText.ifBlank { "Kartu gagal muncul di Google Flow." },
+                            failNew.coerceAtLeast(1)
+                        )
+                    }
                     allAccounted && ready == 0 -> {
                         // Every output failed — monitorGenerationFailure records/retries it.
                         setTaskStatus("Inspeksi #$inspections: generate GAGAL", "$summary. Kegagalan diproses (coba ulang otomatis bila tersedia)…")
                         handler.postDelayed({ inspect() }, 2000L)
+                    }
+                    sawRunning && !running && ready == 0 && failNew == 0 && idleMs >= 180_000L -> {
+                        // Progres sempat berjalan lalu hilang tanpa hasil maupun kartu gagal.
+                        completionMonitorRunning = false
+                        failureMonitorRunning = false
+                        val msg = "Proses generate di Google Flow berhenti tanpa hasil (progres hilang, tidak ada video/gambar baru selama 3 menit)."
+                        setTaskStatus("Generate berhenti tanpa hasil", msg, false)
+                        updateGenerationHistoryFailure(msg)
                     }
                     allAccounted || partialSettled -> {
                         setTaskStatus(
@@ -5449,7 +5535,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const signaturesKey = 'flowgen:' + taskKey + ':signatures';
                   const outputCountKey = 'flowgen:' + taskKey + ':outputCount';
                   const visible = e => { const r=e.getBoundingClientRect(),s=getComputedStyle(e); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"; };
-                  const retries = () => Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
+                  const retries = () => window.__fgFailureMarkers ? window.__fgFailureMarkers() : Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible).filter(e => {
                     const label=(e.innerText||e.textContent||'').replace(/\s+/g,' ').trim().toLowerCase();
                     const aria=(e.getAttribute('aria-label')||'').trim().toLowerCase();
                     return label==='coba lagi'||label==='try again'||aria==='coba lagi'||aria==='try again';
@@ -5528,6 +5614,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     const text=((card.innerText||card.textContent)||'').replace(/\s+/g,' ').trim();
                     if(/maaf, gambar ini gagal dibuat|tidak perlu menggunakan kredit/i.test(text)){detail=text;break;}
                   }
+                  if(!detail&&retry.tagName!=='BUTTON')detail=((retry.innerText||retry.textContent)||'').replace(/\s+/g,' ').trim();
                   if(!detail)detail=((retry.parentElement&&(retry.parentElement.innerText||retry.parentElement.textContent))||retry.innerText||'Tombol Coba lagi muncul').replace(/\s+/g,' ').trim();
                   detail=detail.slice(0,300);
                   const outputCount=liveOutputCount||window.__flowgenOutputCount||parseInt(localStorage.getItem(outputCountKey)||'',10)||0;
@@ -5565,6 +5652,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
     private fun handleDetectedGenerationFailure(message: String, detectedFailures: Int) {
         if (isFinishing || isDestroyed) return
+        // Ditolak kebijakan Google Flow (mis. "Our policies prevent editing or
+        // generating speech for people in uploaded videos"): mencoba ulang dengan
+        // referensi yang sama pasti gagal lagi — hentikan dan jelaskan alasannya.
+        if (isPolicyRejection(message)) {
+            failureMonitorRunning = false
+            completionMonitorRunning = false
+            val reason = policyReasonText(message)
+            getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE).edit()
+                .putString("${retryLogKey}_message", reason)
+                .apply()
+            updateGenerationHistoryFailure(reason)
+            setTaskStatus("Ditolak kebijakan Google Flow", reason, false)
+            return
+        }
         retryCount = (retryCount + 1).coerceAtMost(3)
         val failedOutputs = detectedFailures.coerceAtLeast(1)
         val totalKnown = taskOutputCount >= failedOutputs
@@ -5605,6 +5706,33 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 runPromptAutomation(taskPrompt, 0)
             }
         }, 300L)
+    }
+
+    /** Cegah monitor kegagalan memproses kartu gagal yang sama dua kali. */
+    private fun markFailureHandledInPage() {
+        getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE).edit()
+            .putBoolean("${retryLogKey}_submitted", false).putInt("${retryLogKey}_retry_baseline", -1)
+            .putString("${retryLogKey}_retry_signatures", "[]").apply()
+        if (::webView.isInitialized) webView.evaluateJavascript(
+            "window.__flowgenFailureHandled=true;window.__flowgenGenerateClicked=false;" +
+                "try{localStorage.removeItem('flowgen:'+" + JSONObject.quote(taskId) + "+':submitted');}catch(e){}", null
+        )
+    }
+
+    private fun isPolicyRejection(message: String): Boolean = Regex(
+        "our policies|policies prevent|prohibited use|violat|not allowed|tidak diizinkan|kebijakan kami|melanggar kebijakan|safety filter|might violate",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(message)
+
+    private fun policyReasonText(message: String): String {
+        val raw = message.substringAfter("batch ini. ", message).trim()
+        val people = Regex("people in uploaded videos|orang (di|dalam) video", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+        val explain = if (people)
+            "Google Flow menolak: kebijakannya tidak mengizinkan mengedit atau membuat suara untuk orang yang ada di video yang diunggah. Ganti referensi video (tanpa wajah/orang asli) atau gunakan foto saja."
+        else
+            "Google Flow menolak generate karena melanggar kebijakan penggunaannya. Ubah prompt atau referensi lalu coba lagi."
+        val refund = if (Regex("refund", RegexOption.IGNORE_CASE).containsMatchIn(raw)) " Kredit dikembalikan oleh Google Flow." else ""
+        return "$explain$refund Pesan Flow: ${raw.take(220)}"
     }
 
     private fun configureWebView() {
