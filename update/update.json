@@ -1,11 +1,11 @@
 {
-  "versionCode": 74,
-  "versionName": "0.4.61",
+  "versionCode": 75,
+  "versionName": "0.4.62",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Bulk Flow jauh lebih cepat: satu browser per akun mengerjakan semua batch-nya tanpa dibuka-tutup ulang, unduhan hasil kini beberapa kali lebih cepat, dan upload hasil berjalan paralel. Pemantauan generate juga lebih responsif (berlaku juga untuk Generate Google Flow).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.61/flowgen-0.4.61.apk",
-  "sha256": "06e2aa5c686a9e9512f42d6373f4a7be7bc6883e95addd42e237b99f5026dd99",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.61",
-  "updatedAt": "2026-12-04T07:13:38Z"
+  "releaseNotes": "Animasi loading Bulk Flow kini mulus, tidak lagi patah-patah, termasuk saat banyak akun berjalan bersamaan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.62/flowgen-0.4.62.apk",
+  "sha256": "6374293b5ca6a3b7b9d9d80a3961706b70d2af5e321c035dd873369ffa9fb8fd",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.62",
+  "updatedAt": "2026-12-04T07:43:34Z"
 }
