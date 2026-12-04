@@ -1,11 +1,11 @@
 {
-  "versionCode": 70,
-  "versionName": "0.4.57",
+  "versionCode": 71,
+  "versionName": "0.4.58",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Bulk Flow mengikuti paket langganan: kartu OUTPUT hanya satu sesuai paket dan jumlahnya bisa diisi sendiri (Premium maks 40 gambar, Pertamax 80, Turbo tanpa batas; video = akun × 3 Omni 1.1 flash / × 2 Omni 1.2 flash / × 5 Veo). Akun dengan credit di bawah 50 tidak bisa dipilih untuk bulk. Batas akun Google: Premium 10, Pertamax 20, Turbo tanpa batas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.57/flowgen-0.4.57.apk",
-  "sha256": "8d4f5e5b95bbd68558457cdfb79234aba892378f04b09fa73417113d356ad9d8",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.57",
-  "updatedAt": "2026-12-04T05:30:17Z"
+  "releaseNotes": "History Bulk Flow kini satu blok per tugas yang memuat semua hasil generate dan tampil bertahap. Warna status: SUCCESS hijau terang, CANCEL merah, PROCESSING putih beranimasi. Halaman Bulk Flow punya animasi proses premium dan runtime hijau terang beranimasi. Membatalkan bulk kini juga menghentikan batch yang sedang berjalan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.58/flowgen-0.4.58.apk",
+  "sha256": "2ca32cd727854aed77f5bbe6484ff4dce90b114e2da85099bf41e911c883d75e",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.58",
+  "updatedAt": "2026-12-04T05:52:47Z"
 }
