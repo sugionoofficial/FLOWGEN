@@ -80,6 +80,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskReferenceUris: List<Uri> = emptyList()
     /** Generate MOTION: path audio asli video gerakan yang ditempel ke hasil (kosong = tidak). */
     private var taskMotionAudio = ""
+    /** Generate MOTION: prompt gerakan netral untuk 1x coba ulang bila Flow menolak prompt. */
+    private var taskMotionSafePrompt = ""
+    private var motionSafeRetried = false
     private var taskReferenceNames: List<String> = emptyList()
     private var taskReferencesDelivered = false
     // Duplicate-upload guard: once the references were handed to Flow, further
@@ -685,6 +688,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskVideoMode = task?.optString("videoMode").orEmpty()
         taskResolution = task?.optString("resolution").orEmpty()
         taskMotionAudio = task?.optString("motionAudio").orEmpty()
+        taskMotionSafePrompt = task?.optString("motionSafePrompt").orEmpty()
+        motionSafeRetried = false
         framesSettingsDone = false
         taskReferenceUris = task?.optJSONArray("references")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
@@ -3124,7 +3129,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 // Exact file-name match on word boundaries ("images.jpeg" must not
                 // match "images (2).jpeg").
-                const hasName = (el, name) => (' ' + labelOf(el) + ' ').includes(' ' + norm(name) + ' ')
+                // Flow menampilkan aset VIDEO tanpa ekstensi ("motion-51438ebe Video"),
+                // aset foto dengan ekstensi ("images.jpeg Image"). Cocokkan juga nama
+                // tanpa ekstensi bila diikuti jenis aset / akhir label.
+                const stemRe = name => {
+                  const stem = norm(name).replace(/\.[a-z0-9]{2,5}$/, '');
+                  if (!stem || stem === norm(name)) return null;
+                  const esc = stem.replace(/[.*+?^${'$'}{}()|[\]\\]/g, '\\${'$'}&');
+                  return new RegExp('(^| )' + esc + '( (video|image|gambar|foto|videocam))?${'$'}');
+                };
+                const nameIn = (text, name) => {
+                  const t = norm(text);
+                  if ((' ' + t + ' ').includes(' ' + norm(name) + ' ')) return true;
+                  const re = stemRe(name);
+                  return !!re && re.test(t.replace(/^(uploading|mengunggah|processing|memproses) /, ''));
+                };
+                const hasName = (el, name) => nameIn(labelOf(el), name)
                   || norm(el.getAttribute('aria-label') || '') === norm(name);
                 // Which photos are already in the prompt: a photo counts as inserted
                 // when the chip count grew after tapping it.
@@ -3146,7 +3166,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   || assetItems.find(a => !inserted.some(n => hasName(a, n)))
                   || assetItems[0] || null;
                 const tileNamed = Array.from(document.querySelectorAll('.footer-title,.asset-title'))
-                  .some(el => expected.some(name => norm(el.textContent || '').includes(norm(name))));
+                  .some(el => expected.some(name => norm(el.textContent || '').includes(norm(name)) || nameIn(el.textContent || '', name)));
                 const spinSel = 'mat-progress-spinner,mat-spinner,[class*="spinner"],[class*="progress"],[class*="uploading"],[class*="processing"]';
                 const tileSpinning = Array.from(document.querySelectorAll('flow-tile-hover-footer,.footer-title'))
                   .some(el => {
@@ -5764,6 +5784,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         // generating speech for people in uploaded videos"): mencoba ulang dengan
         // referensi yang sama pasti gagal lagi — hentikan dan jelaskan alasannya.
         if (isPolicyRejection(message)) {
+            // Motion + Flow menilai PROMPT bermasalah ("Coba perintah lain") → coba
+            // sekali lagi dengan prompt gerakan netral (kredit gagal dikembalikan Flow).
+            if (isPromptRejection(message) && taskMotionSafePrompt.isNotBlank() && !motionSafeRetried &&
+                taskPrompt.trim() != taskMotionSafePrompt.trim()) {
+                motionSafeRetried = true
+                taskPrompt = taskMotionSafePrompt
+                completionMonitorRunning = false
+                generationSubmitted = false
+                settingsRecheckCount = 0
+                referenceReinserts = 0
+                taskReferencesDelivered = false
+                lastReferenceFeedAt = 0L
+                allowReferenceRefeed = false
+                persistTaskState()
+                setTaskStatus(
+                    "Prompt ditolak Google Flow",
+                    "Flow menilai prompt mungkin melanggar kebijakan. Mencoba ulang 1x dengan prompt gerakan netral: \"" + taskPrompt.take(140) + "\""
+                )
+                handler.postDelayed({
+                    if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                        webView.evaluateJavascript(RETRY_RESET_JS, null)
+                        runPromptAutomation(taskPrompt, 0)
+                    }
+                }, 600L)
+                return
+            }
             failureMonitorRunning = false
             completionMonitorRunning = false
             val reason = policyReasonText(message)
@@ -5808,10 +5854,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         setTaskStatus("Mencoba ulang generate", "Memulihkan prompt, mempertahankan referensi dan parameter di project yang sama. Percobaan " + (retryCount + 1) + "/3…")
         handler.postDelayed({
             if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
-                webView.evaluateJavascript(
-                    "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;",
-                    null
-                )
+                webView.evaluateJavascript(RETRY_RESET_JS, null)
                 runPromptAutomation(taskPrompt, 0)
             }
         }, 300L)
@@ -5828,6 +5871,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         )
     }
 
+    /** Reset status JS halaman Flow sebelum mengulang generate di project yang sama. */
+    private val RETRY_RESET_JS = "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;"
+
+    /** Flow meminta mengganti PROMPT ("Coba perintah lain" / "Try a different prompt"). */
+    private fun isPromptRejection(message: String): Boolean = Regex(
+        "coba perintah lain|perintah lain|try a different prompt|different prompt|try another prompt|might violate|mungkin melanggar",
+        RegexOption.IGNORE_CASE
+    ).containsMatchIn(message) && !Regex("people in uploaded videos|orang (di|dalam) video", RegexOption.IGNORE_CASE).containsMatchIn(message)
+
     private fun isPolicyRejection(message: String): Boolean = Regex(
         "our policies|policies prevent|prohibited use|violat|not allowed|tidak diizinkan|kebijakan kami|melanggar kebijakan|safety filter|might violate",
         RegexOption.IGNORE_CASE
@@ -5836,10 +5888,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun policyReasonText(message: String): String {
         val raw = message.substringAfter("batch ini. ", message).trim()
         val people = Regex("people in uploaded videos|orang (di|dalam) video", RegexOption.IGNORE_CASE).containsMatchIn(raw)
-        val explain = if (people)
-            "Google Flow menolak: kebijakannya tidak mengizinkan mengedit atau membuat suara untuk orang yang ada di video yang diunggah. Ganti referensi video (tanpa wajah/orang asli) atau gunakan foto saja."
-        else
-            "Google Flow menolak generate karena melanggar kebijakan penggunaannya. Ubah prompt atau referensi lalu coba lagi."
+        val explain = when {
+            people -> "Google Flow menolak: kebijakannya tidak mengizinkan mengedit atau membuat suara untuk orang yang ada di video yang diunggah. Ganti referensi video (tanpa wajah/orang asli) atau gunakan foto saja."
+            isPromptRejection(raw) && motionSafeRetried ->
+                "Google Flow tetap menolak walau sudah dicoba dengan prompt gerakan netral — kemungkinan besar karena isi REFERENSI (wajah orang asli/tokoh terkenal di foto atau video). Ganti foto karakter / video gerakan lalu coba lagi."
+            isPromptRejection(raw) ->
+                "Google Flow menilai prompt mungkin melanggar kebijakannya. Ubah prompt: hindari nama tokoh/orang nyata, merek, kekerasan, atau konten dewasa, lalu coba lagi."
+            else -> "Google Flow menolak generate karena melanggar kebijakan penggunaannya. Ubah prompt atau referensi lalu coba lagi."
+        }
         val refund = if (Regex("refund", RegexOption.IGNORE_CASE).containsMatchIn(raw)) " Kredit dikembalikan oleh Google Flow." else ""
         return "$explain$refund Pesan Flow: ${raw.take(220)}"
     }

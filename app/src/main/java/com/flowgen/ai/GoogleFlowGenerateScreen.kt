@@ -598,7 +598,7 @@ private fun GoogleFlowGenerateContent(
                     }
                     if (type == FlowGenerateType.MOTION) {
                         Text(
-                            "Motion: video referensi diedit dulu (audio dihapus, durasi dipotong) — Flow hanya meniru GERAKANNYA. Suara asli ditempel ke video hasil.",
+                            "Motion: video referensi diedit dulu (audio dihapus, durasi dipotong) — Flow hanya meniru GERAKANNYA. Suara asli ditempel ke video hasil. Hindari nama tokoh/orang nyata, kekerasan & konten dewasa di prompt; bila Flow menolak prompt, sistem otomatis mencoba 1x dengan prompt gerakan netral.",
                             color = GenerateMuted, fontSize = 8.sp
                         )
                     }
@@ -885,11 +885,12 @@ private fun GoogleFlowGenerateContent(
                     }
                     val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val newTaskId = java.util.UUID.randomUUID().toString()
-                    fun buildTask(taskRefs: List<Uri>, taskRefNames: List<String>, taskPrompt: String, motionAudio: String): String = JSONObject()
+                    fun buildTask(taskRefs: List<Uri>, taskRefNames: List<String>, taskPrompt: String, motionAudio: String, motionSafe: String = ""): String = JSONObject()
                         .put("taskId", newTaskId)
                         .put("type", if (type == FlowGenerateType.MOTION) FlowGenerateType.VIDEO.name else type.name)
                         .put("motion", type == FlowGenerateType.MOTION)
                         .put("motionAudio", motionAudio)
+                        .put("motionSafePrompt", motionSafe)
                         .put("model", selectedModel)
                         .put("ratio", selectedRatio)
                         .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
@@ -931,7 +932,8 @@ private fun GoogleFlowGenerateContent(
                                 // Video gerakan (tanpa audio) = @video1; foto karakter = @image1…
                                 onStartGoogleFlowGeneration(
                                     accountRef,
-                                    buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "")
+                                    buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "",
+                                        FlowMotion.safePrompt(imgIdx.indices.map { "@image${it + 1}" }))
                                 )
                             }.onFailure { e ->
                                 android.widget.Toast.makeText(context, "Gagal menyiapkan video gerakan: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
