@@ -189,8 +189,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      */
     private val inspectorJs = """
         (function(){
-          if (window.__fgInspectV === 4) return;
-          window.__fgInspectV = 4;
+          if (window.__fgInspectV === 5) return;
+          window.__fgInspectV = 5;
           window.__fgRects = new WeakMap();
           window.__fgFails = {};
           window.__fgFailSince = {};
@@ -286,6 +286,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           // inspections caused purely by an overlay/animation, a direct element
           // click (not coordinate based, so it cannot hit the wrong control) is allowed.
           window.__fgClick = function(el, label, opts) {
+            const consentDlg = window.__fgConsentDialog && window.__fgConsentDialog();
+            if (consentDlg && !(el && consentDlg.contains(el))) {
+              // Step tujuan tertutup kartu persetujuan: setujui dulu, inspeksi ulang nanti.
+              window.__fgAcceptConsent();
+              return false;
+            }
             const r = window.__fgInspect(el, label, opts);
             if (!r.ok && !r.forceable) return false;
             if (!r.ok) window.__flowgenLastInspect.reason = r.reason + ' → klik langsung ke elemen';
@@ -314,6 +320,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           window.__fgClickWhenFound = function(finder, label, opts) {
             let el = null;
             try { el = finder(); } catch (e) { return 'WAIT|pencarian target gagal'; }
+            // Kartu persetujuan (hak penggunaan foto/video) menutupi step lain:
+            // setujui dulu (dengan inspeksi), lalu step tujuan diinspeksi ulang.
+            const consentDlg = window.__fgConsentDialog();
+            if (consentDlg && !(el && consentDlg.contains(el))) {
+              const c = window.__fgAcceptConsent();
+              if (c === 'CLICKED') return 'WAIT|kartu persetujuan disetujui — step diinspeksi ulang';
+              return 'WAIT|kartu persetujuan terbuka — ' + c.replace('WAIT|', '');
+            }
             if (!el) return 'WAIT|target belum terlihat';
             const r = window.__fgInspect(el, label, opts);
             if (!r.ok && !r.forceable) return 'WAIT|' + r.reason;
@@ -337,6 +351,57 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           window.__fgClickEl = function(el, label, opts) {
             if (!el) return false;
             return window.__fgClickWhenFound(() => el, label, opts) === 'CLICKED';
+          };
+          // ---- Kartu persetujuan upload ("Rights to use this video/image") ----
+          // Muncul setelah foto/video diunggah: Cancel / "I agree, do not show
+          // again" / "I agree". Dikenali dari komponennya (flow-upload-consent-dialog)
+          // atau teksnya (EN/ID).
+          const cNorm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const cVisible = e => {
+            const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+            return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+          };
+          const consentText = /rights? to use|usage rights|permission to use|necessary rights|hak (untuk )?(menggunakan|penggunaan)|hak penggunaan|izin (untuk )?menggunakan|hak yang diperlukan/i;
+          window.__fgConsentDialog = function() {
+            const host = Array.from(document.querySelectorAll('flow-upload-consent-dialog')).find(cVisible);
+            if (host) return host.closest('mat-dialog-container,[role="dialog"],[role="alertdialog"]') || host;
+            return Array.from(document.querySelectorAll('mat-dialog-container,[role="alertdialog"],[role="dialog"]'))
+              .filter(cVisible)
+              .find(d => {
+                const t = d.innerText || d.textContent || '';
+                if (t.length > 1500 || !consentText.test(t)) return false;
+                return Array.from(d.querySelectorAll('button,[role="button"]'))
+                  .some(b => /agree|setuju/i.test(b.innerText || b.textContent || ''));
+              }) || null;
+          };
+          window.__fgConsentButton = function(dlg) {
+            dlg = dlg || window.__fgConsentDialog();
+            if (!dlg) return null;
+            const btns = Array.from(dlg.querySelectorAll('button,[role="button"]'))
+              .filter(cVisible)
+              .map(b => ({ el: b, t: cNorm(b.innerText || b.textContent || b.getAttribute('aria-label') || '') }))
+              .filter(b => /agree|setuju/.test(b.t) && !/cancel|batal|tolak|decline/.test(b.t));
+            const forever = /(do not|don.t|dont|never) show( this)? again|jangan (tampilkan|tunjukkan) lagi/;
+            return (btns.find(b => forever.test(b.t)) || btns[0] || {}).el || null;
+          };
+          // Inspeksi tombol setuju sampai terlihat & stabil, baru klik.
+          // 'CLICKED' | 'WAIT|alasan' | 'NO_BUTTON' | 'NONE'
+          window.__fgAcceptConsent = function() {
+            const dlg = window.__fgConsentDialog();
+            if (!dlg) return 'NONE';
+            const btn = window.__fgConsentButton(dlg);
+            if (!btn) {
+              window.__flowgenLastInspect = {t: Date.now(), label: 'kartu persetujuan', ok: false,
+                reason: 'tombol setuju belum terlihat', desc: 'flow-upload-consent-dialog', x: 0, y: 0};
+              return 'NO_BUTTON';
+            }
+            const label = 'tombol ' + (cNorm(btn.innerText || btn.textContent || '') || 'I agree');
+            const r = window.__fgInspect(btn, label);
+            if (!r.ok && !r.forceable) return 'WAIT|' + r.reason;
+            if (!r.ok) window.__flowgenLastInspect.reason = r.reason + ' → klik langsung ke elemen';
+            try { btn.click(); } catch (e) { return 'WAIT|klik tombol setuju gagal'; }
+            window.__flowgenConsentAccepted = (window.__flowgenConsentAccepted || 0) + 1;
+            return 'CLICKED';
           };
           // Mark the inspected element for a native Android touch; Kotlin
           // re-inspects it right before touching, using fresh coordinates.
@@ -502,6 +567,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 array.optString(index).takeIf { it.isNotBlank() }
             }
         }.orEmpty()
+        // Video (mp4/mov/…) dirujuk sebagai @videoN, foto sebagai @imageN —
+        // penanda lama "@image2" untuk video ke-2 dipetakan ke "@video1".
+        if (taskReferenceNames.isNotEmpty()) {
+            val kinds = taskReferenceNames.indices.map { i ->
+                FlowReferenceTags.isVideo(this, taskReferenceUris.getOrNull(i), taskReferenceNames[i])
+            }
+            taskPrompt = FlowReferenceTags.normalizePrompt(taskPrompt, kinds)
+        }
         appUserId = intent.getStringExtra(EXTRA_APP_USER_ID).orEmpty()
         appAccessToken = intent.getStringExtra(EXTRA_APP_ACCESS_TOKEN).orEmpty()
         batchIndex = intent.getIntExtra(EXTRA_BATCH_INDEX, -1)
@@ -1017,6 +1090,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         onboardingManualWaits = 0
         awaitingManualAction = false
         consentManualWaits = 0
+        consentPolls = 0
         rendererRecoveryAttempted = false
         bulkReported = false
         terminalHandled = false
@@ -2208,6 +2282,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var onboardingManualWaits = 0
     private var awaitingManualAction = false
     private var consentManualWaits = 0
+    /** Poll inspeksi kartu persetujuan upload (terpisah dari batas attempt upload). */
+    private var consentPolls = 0
 
     /** Poll from Android because Flow navigation may replace the JavaScript context. */
     /**
@@ -2597,41 +2673,28 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
               };
-              const uploadConsent = Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,[role="alertdialog"]'))
-                .find(dialog => {
-                  const text = dialog.innerText || dialog.textContent || '';
-                  // Rights-consent card triggered by an upload: it must mention both
-                  // usage rights AND the upload/media context, so unrelated legal
-                  // dialogs (terms of service etc.) are not picked up.
-                  return /hak untuk menggunakan (gambar|video|file|konten)|hak penggunaan (gambar|video|file|konten)|right to use|usage rights for (this )?(image|video|file)|permission to use (this )?(image|video|file)|izin menggunakan (gambar|video|file)/i
-                    .test(text) && /upload|unggah|foto|video|file|konten/i.test(text);
-                });
-              if (uploadConsent) {
-                // Upload-rights consent card: click "Saya setuju" / "I agree"
-                // automatically so the upload keeps going instead of stalling
-                // on the card. Fall back to the manual wait only when the agree
-                // button is missing or cannot be inspected.
-                // Prefer "Saya setuju, jangan tampilkan lagi" so the consent card
-                // never appears again for future projects; only fall back to the
-                // plain "Saya setuju" button if the dismiss-forever variant is
-                // not present in this Flow dialog variant.
-                const consentButtons = Array.from(uploadConsent.querySelectorAll('button,[role="button"],a'))
-                  .filter(visible)
-                  .map(b => ({ el: b, t: norm(b.innerText || b.textContent || b.getAttribute('aria-label') || '') }))
-                  .filter(b => b.t.includes('saya setuju') || b.t.includes('setujui') || b.t === 'setuju'
-                    || b.t.includes('i agree') || (b.t.includes('agree') && !b.t.includes('batal') && !b.t.includes('cancel')));
-                const consentBtn = consentButtons.find(b => b.t.includes('jangan tampilkan lagi'))?.el
-                  || consentButtons.find(b => b.t.includes('don\'t show again') || b.t.includes('dont show again'))?.el
-                  || consentButtons[0]?.el
-                  || null;
-                if (consentBtn) {
-                  window.__flowgenConsentClicks = (window.__flowgenConsentClicks || 0) + 1;
-                  if (window.__fgClickEl(consentBtn, 'tombol Saya setuju, jangan tampilkan lagi')) return 'UPLOAD_CONSENT_CLICKED';
-                  if (window.__flowgenConsentClicks >= 8) return 'UPLOAD_CONSENT_REQUIRED';
-                  const li = window.__flowgenLastInspect || {};
-                  return 'INSPECT_WAIT|CONSENT|tombol Saya setuju, jangan tampilkan lagi|' + (li.reason || 'memeriksa');
+              // Kartu persetujuan "Rights to use this video/image" (Cancel /
+              // I agree, do not show again / I agree) muncul setelah upload.
+              // Diinspeksi sampai tombol setuju terlihat & stabil, lalu diklik —
+              // utamakan "do not show again" agar tidak muncul lagi.
+              if (window.__fgConsentDialog()) {
+                const consentBtn = window.__fgConsentButton();
+                const consent = window.__fgAcceptConsent();
+                if (consent === 'CLICKED') {
+                  window.__flowgenConsentClicks = 0;
+                  // Upload baru benar-benar berjalan setelah persetujuan: mulai
+                  // ulang hitungan inspeksi upload dari sekarang.
+                  window.__flowgenUploadInspections = 0;
+                  window.__flowgenUploadStart = Date.now();
+                  return 'UPLOAD_CONSENT_CLICKED';
                 }
-                return 'UPLOAD_CONSENT_REQUIRED';
+                window.__flowgenConsentClicks = (window.__flowgenConsentClicks || 0) + 1;
+                if (consent === 'NO_BUTTON' || !consentBtn) {
+                  if (window.__flowgenConsentClicks >= 25) return 'UPLOAD_CONSENT_REQUIRED';
+                  return 'INSPECT_WAIT|CONSENT|kartu persetujuan|tombol setuju belum terlihat';
+                }
+                const btnLabel = 'tombol ' + norm(consentBtn.innerText || consentBtn.textContent || 'I agree');
+                return 'INSPECT_WAIT|CONSENT|' + btnLabel + '|' + consent.replace('WAIT|', '');
               }
               const labelOf = e => norm([
                 e.getAttribute('aria-label'), e.getAttribute('title'),
@@ -2956,7 +3019,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   } else {
                     const why = (namedTiles.length || named.length)
                       ? readyNames.length + '/' + expected.length + ' foto siap, sisanya masih diproses'
-                      : 'foto belum muncul di project';
+                      : 'file belum muncul di project';
                     window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: false,
                       reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
                     // Safety net: setelah ~3 min inspeksi tanpa konfirmasi,
@@ -3215,12 +3278,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     )
                 }
                 "UPLOAD_CONSENT_CLICKED" -> {
+                    consentPolls += 1
                     setTaskStatus(
                         "Persetujuan upload diklik otomatis",
-                        "Kartu persetujuan hak penggunaan sudah disetujui dengan “Saya setuju, jangan tampilkan lagi” — kartu tidak akan muncul lagi dan proses upload dilanjutkan…"
+                        "Kartu “Rights to use” sudah disetujui (I agree, do not show again) setelah tombolnya lolos inspeksi — kartu tidak muncul lagi dan upload dilanjutkan…"
                     )
-                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
-                    else setTaskStatus("Menunggu konfirmasi Google Flow", "Google Flow belum menyelesaikan pemasangan referensi. Generate tidak dijalankan.", false)
+                    // Tidak memakan jatah attempt upload: lanjut ke step berikutnya
+                    // (inspeksi upload / + prompt) dengan attempt yang sama.
+                    if (consentPolls < 400) handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 700L)
+                    else setTaskStatus("Kartu persetujuan terus muncul", "Google Flow terus menampilkan kartu persetujuan. Setujui kartu secara manual lalu jalankan generate kembali.", false)
                 }
                 "ASSET_SELECTED", "PROMPT_RESTORED", "ASSET_DIALOG_CLOSING" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
@@ -3372,9 +3438,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         if (phase == "INSERT") {
                             continueInsertPhase(attempt, 450L, title, detail)
                         } else if (phase == "CONSENT") {
-                            setTaskStatus("Menyetujui kartu persetujuan", "Mengecek posisi tombol “Saya setuju, jangan tampilkan lagi” — akan diklik otomatis segera setelah posisinya stabil…")
-                            if (attempt < 160) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
-                            else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “Saya setuju, jangan tampilkan lagi” tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
+                            consentPolls += 1
+                            setTaskStatus("Inspeksi kartu persetujuan", "Kartu “Rights to use” terdeteksi — $what: $why. Diklik otomatis begitu tombolnya terlihat & stabil…")
+                            if (consentPolls < 400) handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 250L)
+                            else setTaskStatus("Inspeksi persetujuan tidak lolos", "Tombol “I agree” pada kartu persetujuan tidak dapat diklik otomatis. Setujui kartu pada halaman Flow secara manual.", false)
                         } else if (attempt < 160) {
                             setTaskStatus(title, detail)
                             handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 200L)
@@ -3389,7 +3456,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         val why = parts.drop(2).joinToString("|")
                         continueInsertPhase(
                             attempt, 5000L, "Inspeksi upload #$n",
-                            "Memeriksa setiap 5 detik apakah foto " + taskReferenceNames.firstOrNull().orEmpty() +
+                            "Memeriksa setiap 5 detik apakah file " + taskReferenceNames.firstOrNull().orEmpty() +
                                 " sudah benar-benar ada di Google Flow — $why."
                         )
                     } else if (response.startsWith("NATIVE_TAP|") && tapLabel.startsWith("INSERT_")) {

@@ -745,8 +745,9 @@ private fun GoogleFlowGenerateContent(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val refTags = FlowReferenceTags.tags(context, references.toList(), referenceNames.toList())
                             referenceNames.forEachIndexed { index, name ->
-                                val tag = "@image${index + 1}"
+                                val tag = refTags.getOrNull(index) ?: "@image${index + 1}"
                                 FilterChip(
                                     selected = prompt.contains(tag, ignoreCase = true),
                                     onClick = {
