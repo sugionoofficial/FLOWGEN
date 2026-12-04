@@ -70,6 +70,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -261,7 +268,8 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
     var deletingVideo by remember { mutableStateOf<DashboardVideo?>(null) }
     var videoMessage by remember { mutableStateOf<String?>(null) }
     var videoError by remember { mutableStateOf<String?>(null) }
-    var editingAccount by remember { mutableStateOf<DashboardAccountStats?>(null) }
+    var syncingStats by remember { mutableStateOf(false) }
+    var statsMessage by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -293,30 +301,26 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                 }
             }
         } else {
-            // Per-account: each account shows 3 stat blocks in a row
-            if (stats.isEmpty()) {
-                Text("Belum ada data akun dashboard.", color = AdminMuted, fontSize = 12.sp)
-            }
-            stats.forEach { account ->
-                Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(account.displayName.ifBlank { "Akun" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(account.email, color = AdminMuted, fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { editingAccount = account }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit statistik", tint = AdminAccent)
-                            }
+            AccountProgressCarousel(
+                stats = stats,
+                syncing = syncingStats,
+                message = statsMessage,
+                onSync = {
+                    if (!syncingStats) scope.launch {
+                        syncingStats = true
+                        statsMessage = null
+                        statsMessage = try {
+                            val n = DashboardRepository.syncAccountStats()
+                            stats = DashboardRepository.loadAccountStats()
+                            onSubscriptionChanged()
+                            "$n akun disinkronkan dengan riwayat generate."
+                        } catch (e: Exception) {
+                            "Sinkron gagal: " + (e.message ?: "coba lagi.")
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatBlock("Gambar", account.imageCount, Icons.Default.Collections, modifier = Modifier.weight(1f))
-                            StatBlock("Video", account.videoCount, Icons.Default.VideoLibrary, modifier = Modifier.weight(1f))
-                            StatBlock("Music", account.musicCount, Icons.Default.PlayArrow, modifier = Modifier.weight(1f))
-                        }
+                        syncingStats = false
                     }
                 }
-            }
+            )
 
             // Example videos per category
             Text("Contoh Video (dapat diedit admin/owner)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -347,46 +351,6 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (editingAccount != null) {
-        val account = editingAccount!!
-        var img by remember(account.userId) { mutableStateOf(account.imageCount.toString()) }
-        var vid by remember(account.userId) { mutableStateOf(account.videoCount.toString()) }
-        var mus by remember(account.userId) { mutableStateOf(account.musicCount.toString()) }
-        AlertDialog(
-            onDismissRequest = { editingAccount = null },
-            containerColor = AdminPanel,
-            title = { Text("Edit statistik akun", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(account.email, color = AdminMuted, fontSize = 12.sp)
-                    OutlinedTextField(value = img, onValueChange = { img = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate gambar") }, singleLine = true)
-                    OutlinedTextField(value = vid, onValueChange = { vid = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate video") }, singleLine = true)
-                    OutlinedTextField(value = mus, onValueChange = { mus = it.filter(Char::isDigit).take(5) }, label = { Text("Total generate music") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            DashboardRepository.updateAccountStats(
-                                userId = account.userId,
-                                displayName = account.displayName,
-                                email = account.email,
-                                imageCount = img.toIntOrNull() ?: 0,
-                                videoCount = vid.toIntOrNull() ?: 0,
-                                musicCount = mus.toIntOrNull() ?: 0
-                            )
-                            stats = stats.map { if (it.userId == account.userId) account.copy(imageCount = img.toIntOrNull() ?: 0, videoCount = vid.toIntOrNull() ?: 0, musicCount = mus.toIntOrNull() ?: 0) else it }
-                            onSubscriptionChanged()
-                        } catch (_: Exception) { }
-                    }
-                    editingAccount = null
-                }) { Text("Simpan", color = AdminAccent) }
-            },
-            dismissButton = { TextButton(onClick = { editingAccount = null }) { Text("Batal", color = AdminMuted) } }
-        )
     }
 
     addingCategory?.let { category ->
@@ -453,17 +417,163 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
     }
 }
 
+/**
+ * Progres akun dalam carousel horizontal (geser kiri/kanan) agar daftar akun
+ * tidak memanjang ke bawah. Angka dihitung otomatis oleh database dari
+ * generation_history (trigger) — tidak lagi diisi manual.
+ */
+@Composable
+private fun AccountProgressCarousel(
+    stats: List<DashboardAccountStats>,
+    syncing: Boolean,
+    message: String?,
+    onSync: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val snap = rememberSnapFlingBehavior(lazyListState = listState)
+    val current by remember(stats.size) {
+        derivedStateOf {
+            if (stats.size > 1 && !listState.canScrollForward) stats.size - 1 else listState.firstVisibleItemIndex
+        }
+    }
+    val totalAll = stats.sumOf { it.total }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("PROGRES AKUN", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "${stats.size} akun · $totalAll hasil · sinkron otomatis dari riwayat",
+                    color = AdminMuted, fontSize = 10.sp
+                )
+            }
+            Surface(
+                color = AdminPanelAlt,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.height(26.dp).clip(RoundedCornerShape(50)).clickable(enabled = !syncing, onClick = onSync)
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (syncing) {
+                        CircularProgressIndicator(color = AdminAccent, strokeWidth = 1.5.dp, modifier = Modifier.size(11.dp))
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = AdminAccent, modifier = Modifier.size(13.dp))
+                    }
+                    Text(if (syncing) "Sinkron…" else "Sinkron", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        message?.let {
+            Text(it, color = if (it.startsWith("Sinkron gagal")) AdminAccent else AdminGood, fontSize = 10.sp)
+        }
+        if (stats.isEmpty()) {
+            Text("Belum ada data akun dashboard.", color = AdminMuted, fontSize = 11.sp)
+            return@Column
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Satu akun hampir selebar layar; kartu berikutnya sedikit terlihat
+            // sebagai petunjuk bisa digeser.
+            val cardWidth = if (stats.size == 1) maxWidth else maxWidth * 0.86f
+            LazyRow(
+                state = listState,
+                flingBehavior = snap,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(stats, key = { it.userId }) { account ->
+                    AccountProgressCard(account, totalAll, Modifier.width(cardWidth))
+                }
+            }
+        }
+        if (stats.size > 1) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                stats.forEachIndexed { index, _ ->
+                    val active = index == current
+                    Box(
+                        Modifier
+                            .padding(horizontal = 2.dp)
+                            .size(width = if (active) 14.dp else 5.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) AdminAccent else AdminPanelAlt)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("${(current + 1).coerceAtMost(stats.size)}/${stats.size}", color = AdminMuted, fontSize = 9.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountProgressCard(account: DashboardAccountStats, totalAll: Int, modifier: Modifier = Modifier) {
+    val total = account.total
+    val share = if (totalAll > 0) total.toFloat() / totalAll else 0f
+    Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(14.dp), modifier = modifier) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).background(AdminPanelAlt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        account.displayName.ifBlank { account.email }.take(1).uppercase().ifBlank { "?" },
+                        color = AdminAccent, fontSize = 12.sp, fontWeight = FontWeight.Black
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(account.displayName.ifBlank { "Akun" }, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(account.email, color = AdminMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(total.toString(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                    Text("total hasil", color = AdminMuted, fontSize = 9.sp)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatBlock("Gambar", account.imageCount, Icons.Default.Collections, modifier = Modifier.weight(1f))
+                StatBlock("Video", account.videoCount, Icons.Default.VideoLibrary, modifier = Modifier.weight(1f))
+                StatBlock("Music", account.musicCount, Icons.Default.PlayArrow, modifier = Modifier.weight(1f))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Kontribusi", color = AdminMuted, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                    Text("${(share * 100).toInt()}%", color = AdminMuted, fontSize = 9.sp)
+                }
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(AdminPanelAlt)) {
+                    if (share > 0f) {
+                        Box(Modifier.fillMaxWidth(share.coerceIn(0.02f, 1f)).height(4.dp).clip(RoundedCornerShape(50)).background(AdminAccent))
+                    }
+                }
+                formatStatsUpdated(account.updatedAt)?.let {
+                    Text("Diperbarui $it", color = AdminMuted, fontSize = 9.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun formatStatsUpdated(iso: String): String? = runCatching {
+    if (iso.isBlank()) return null
+    val instant = java.time.OffsetDateTime.parse(iso.replace(" ", "T").let { if (it.matches(Regex(".*[+-]\\d{2}$"))) "$it:00" else it }).toInstant()
+    java.time.format.DateTimeFormatter.ofPattern("dd MMM HH:mm", java.util.Locale("id", "ID"))
+        .withZone(java.time.ZoneId.systemDefault())
+        .format(instant)
+}.getOrNull()
+
 @Composable
 private fun StatBlock(label: String, value: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = AdminPanel),
-        shape = RoundedCornerShape(16.dp),
+    Surface(
+        color = AdminPanelAlt,
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
-        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, contentDescription = null, tint = AdminAccent, modifier = Modifier.size(20.dp))
-            Text(value.toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-            Text(label, color = AdminMuted, fontSize = 11.sp)
+        Column(Modifier.padding(vertical = 7.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Icon(icon, contentDescription = null, tint = AdminAccent, modifier = Modifier.size(14.dp))
+            Text(value.toString(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            Text(label, color = AdminMuted, fontSize = 9.sp)
         }
     }
 }

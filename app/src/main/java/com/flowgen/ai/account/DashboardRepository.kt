@@ -26,8 +26,12 @@ data class DashboardAccountStats(
     val email: String,
     val imageCount: Int,
     val videoCount: Int,
-    val musicCount: Int
-)
+    val musicCount: Int,
+    /** ISO timestamp terakhir statistik dihitung ulang (trigger generation_history). */
+    val updatedAt: String = ""
+) {
+    val total: Int get() = imageCount + videoCount + musicCount
+}
 
 data class DashboardVideo(
     val id: String,
@@ -52,7 +56,7 @@ data class SubscriptionPlan(
 
 object DashboardRepository {
     suspend fun loadAccountStats(): List<DashboardAccountStats> = withContext(Dispatchers.IO) {
-        val rows = request("dashboard_account_stats", "select=user_id,display_name,email,image_count,video_count,music_count&order=created_at.asc", "GET")
+        val rows = request("dashboard_account_stats", "select=user_id,display_name,email,image_count,video_count,music_count,updated_at&order=created_at.asc", "GET")
         buildList {
             for (i in 0 until rows.length()) {
                 val r = rows.optJSONObject(i) ?: continue
@@ -63,7 +67,8 @@ object DashboardRepository {
                         email = r.optString("email"),
                         imageCount = r.optInt("image_count"),
                         videoCount = r.optInt("video_count"),
-                        musicCount = r.optInt("music_count")
+                        musicCount = r.optInt("music_count"),
+                        updatedAt = r.optString("updated_at")
                     )
                 )
             }
@@ -307,6 +312,43 @@ object DashboardRepository {
                 .put("video_count", videoCount)
                 .put("music_count", musicCount)
             patchRow("dashboard_account_stats", body, "user_id=eq.${encode(userId)}")
+        }
+    }
+
+    /**
+     * Owner/Admin: hitung ulang statistik semua akun dari generation_history
+     * (RPC `sync_dashboard_account_stats`). Normalnya tidak perlu karena trigger
+     * database sudah memperbarui statistik setiap ada hasil generate baru.
+     * Mengembalikan jumlah akun yang disinkronkan.
+     */
+    suspend fun syncAccountStats(): Int = withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+        require(baseUrl.startsWith("https://")) { "URL Supabase tidak valid." }
+        val token = AuthRepository.currentAccessToken()
+            ?: error("Sesi login telah berakhir. Silakan login kembali.")
+        val connection = (URL("$baseUrl/rest/v1/rpc/sync_dashboard_account_stats").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
+                throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
+                    ?: "Gagal sinkron statistik ($code).")
+            }
+            response.trim().toIntOrNull() ?: 0
+        } finally {
+            connection.disconnect()
         }
     }
 
