@@ -1,11 +1,11 @@
 {
-  "versionCode": 68,
-  "versionName": "0.4.55",
+  "versionCode": 69,
+  "versionName": "0.4.56",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Generate Google Flow kini berjalan di balik layar untuk role user, dengan kartu progres dan tombol BATAL di layar Generate. Notifikasi hasil muncul di bawah layar setiap generate berhasil (juga saat gagal/dibatalkan). Admin Center punya halaman Inspek: tombol Flow membuka saklar ON/OFF mode layar Google Flow untuk inspeksi masalah generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.55/flowgen-0.4.55.apk",
-  "sha256": "a6a073201ceae7db716bf7c3e5d84108e504f7d940d62a41c9067cbc3c66fada",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.55",
-  "updatedAt": "2026-12-04T03:25:10Z"
+  "releaseNotes": "Bulk Flow kini benar-benar paralel: setiap akun yang dipilih berjalan bersamaan di browser masing-masing, dan akun yang selesai langsung lanjut ke batch berikutnya tanpa menunggu akun lain. Bulk tidak lagi menggantung bila browser salah satu akun tertutup.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.56/flowgen-0.4.56.apk",
+  "sha256": "e9e1a7845de3ec110a747664d557f5e6fa1ed44e9a50a6d21e5b44f8810dbd80",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.56",
+  "updatedAt": "2026-12-04T03:56:26Z"
 }
