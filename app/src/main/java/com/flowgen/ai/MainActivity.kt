@@ -1093,7 +1093,7 @@ private fun FlowGenApp(
                         PlaceholderScreen(padding, "Chat AI", "Asisten chat AI untuk membantu membuat prompt dan perencanaan. Fitur ini sedang dalam tahap pengembangan.")
                     }
                     Tab.History -> if (remoteConfig.history) {
-                        GenerationHistoryScreen(padding)
+                        GenerationHistoryScreen(padding, onReuse = { selectedTab = Tab.Generate })
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }

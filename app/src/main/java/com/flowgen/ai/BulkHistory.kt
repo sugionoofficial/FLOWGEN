@@ -29,6 +29,12 @@ object BulkHistory {
             .put("bulk_batches", batches)
             .put("account_slots", JSONArray(slots))
             .put("reference_count", item.references.size)
+            // Untuk tombol USE di History: parameter lengkap + URI referensi lokal.
+            .put("reference_names", JSONArray(item.referenceNames))
+            .put("references", JSONArray(item.references.map { it.toString() }))
+            .put("video_mode", if (item.type == BulkFlowType.VIDEO) item.videoMode.code else "")
+            .put("resolution", if (item.type == BulkFlowType.VIDEO) item.videoResolution() else "")
+            .put("duration", if (item.type == BulkFlowType.VIDEO) item.videoDuration().toString() else "")
             .put("created_at", now.toString())
             .put("expires_at", now.plusSeconds(86400).toString())
         val body = JSONObject()

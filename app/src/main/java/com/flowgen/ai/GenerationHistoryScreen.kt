@@ -93,7 +93,49 @@ private data class HistoryEntry(
     val bulkBatches: Int = 0,
     val bulkBatchesDone: Int = 0,
     val bulkBatchesFailed: Int = 0,
-    val bulkAccounts: Int = 0
+    val bulkAccounts: Int = 0,
+    /** Parameter generate (dipakai ulang lewat tombol USE). */
+    val model: String = "",
+    val ratio: String = "",
+    val output: Int = 1,
+    val duration: Int = 0,
+    val resolution: String = "",
+    val videoMode: String = "",
+    val references: List<String> = emptyList(),
+    val referenceNames: List<String> = emptyList()
+)
+
+/** Ambil parameter generate dari metadata riwayat. */
+private fun HistoryEntry.withParams(meta: org.json.JSONObject?): HistoryEntry {
+    if (meta == null) return this
+    fun strings(key: String) = meta.optJSONArray(key)?.let { a ->
+        (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { it.isNotBlank() && it != "null" } }
+    }.orEmpty()
+    return copy(
+        model = meta.optString("model"),
+        ratio = meta.optString("ratio"),
+        output = meta.optInt("output_count", 1).coerceAtLeast(1),
+        duration = meta.optString("duration").filter(Char::isDigit).take(3).toIntOrNull() ?: 0,
+        resolution = meta.optString("resolution"),
+        videoMode = meta.optString("video_mode"),
+        references = strings("references"),
+        referenceNames = strings("reference_names")
+    )
+}
+
+/** Permintaan USE untuk halaman Generate dari satu entri riwayat. */
+private fun HistoryEntry.toReuseRequest(): FlowReuseRequest = FlowReuseRequest(
+    type = type.lowercase(),
+    prompt = prompt,
+    model = model,
+    ratio = ratio,
+    output = output.coerceIn(1, 4),
+    duration = duration,
+    resolution = resolution,
+    videoMode = videoMode,
+    references = if (expired) emptyList() else references.map(Uri::parse),
+    referenceNames = if (expired) emptyList() else referenceNames,
+    expired = expired
 )
 
 private data class HistoryPage(
@@ -224,7 +266,7 @@ private object GenerationHistoryRepository {
                     bulkBatchesDone = kids.count { it.status == "success" },
                     bulkBatchesFailed = kids.count { it.status == "failed" || it.status == "cancelled" },
                     bulkAccounts = metadata.optJSONArray("account_slots")?.length() ?: 0
-                )
+                ).withParams(metadata)
             } else {
                 HistoryEntry(
                     id = item.optString("id"),
@@ -236,7 +278,7 @@ private object GenerationHistoryRepository {
                     media = media,
                     expired = raw.expired,
                     displayStatus = singleDisplayStatus(status, raw.expired, item, now)
-                )
+                ).withParams(metadata)
             }
         }
         HistoryPage(entries, total)
@@ -359,7 +401,11 @@ private object GenerationHistoryRepository {
 }
 
 @Composable
-fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingValues) {
+fun GenerationHistoryScreen(
+    padding: androidx.compose.foundation.layout.PaddingValues,
+    /** Dipanggil setelah USE: buka halaman Generate. */
+    onReuse: () -> Unit = {}
+) {
     var category by remember { mutableStateOf("image") }
     var pageSize by remember { mutableIntStateOf(50) }
     var page by remember { mutableIntStateOf(1) }
@@ -373,6 +419,16 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
     val historyPrefs = remember { context.getSharedPreferences("flowgen_history", android.content.Context.MODE_PRIVATE) }
     // Auto refresh tiap 10 detik (ON/OFF, diingat). Default ON.
     var autoRefresh by remember { mutableStateOf(historyPrefs.getBoolean("auto_refresh", true)) }
+
+    val copyPrompt: (HistoryEntry) -> Unit = { entry ->
+        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("prompt", entry.prompt))
+        android.widget.Toast.makeText(context, if (entry.prompt.isBlank()) "Prompt kosong." else "Prompt disalin.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val reuse: (HistoryEntry) -> Unit = { entry ->
+        FlowReuse.request(entry.toReuseRequest())
+        onReuse()
+    }
 
     preview?.let { (entry, start) ->
         HistoryPreviewDialog(
@@ -513,7 +569,10 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
             ) {
                 itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
                     if (item.isBulk) {
-                        BulkHistoryCard(item, offsetLabel(page, pageSize, index)) { start -> preview = item to start }
+                        BulkHistoryCard(
+                            item, offsetLabel(page, pageSize, index),
+                            onCopy = { copyPrompt(item) }, onUse = { reuse(item) }
+                        ) { start -> preview = item to start }
                     } else {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = HistoryPanel),
@@ -527,7 +586,11 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                                     HistoryStatusPill(item.displayStatus)
                                 }
                                 Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
-                                Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
+                                HistoryParamsLine(item)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                                    HistoryActionButtons(onCopy = { copyPrompt(item) }, onUse = { reuse(item) })
+                                }
                                 if (item.media.isNotEmpty()) {
                                     HistoryMediaGrid(item.media, pending = 0) { start -> preview = item to start }
                                     if (item.expired) {
@@ -708,7 +771,13 @@ private fun HistoryPendingTile(modifier: Modifier, index: Int) {
 
 /** Satu blok untuk seluruh tugas Bulk Flow: semua hasil batch tampil bertahap. */
 @Composable
-private fun BulkHistoryCard(item: HistoryEntry, number: Int, onOpen: (Int) -> Unit) {
+private fun BulkHistoryCard(
+    item: HistoryEntry,
+    number: Int,
+    onCopy: () -> Unit = {},
+    onUse: () -> Unit = {},
+    onOpen: (Int) -> Unit
+) {
     val status = item.displayStatus
     val accent = when (status) {
         "SUCCESS" -> HistoryNeonGreen
@@ -767,7 +836,11 @@ private fun BulkHistoryCard(item: HistoryEntry, number: Int, onOpen: (Int) -> Un
                     )
                 }
             }
-            Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
+            HistoryParamsLine(item)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                HistoryActionButtons(onCopy = onCopy, onUse = onUse)
+            }
             if (item.media.isNotEmpty() || pending > 0) {
                 HistoryMediaGrid(item.media, pending, onOpen)
             } else if (processing) {
@@ -776,6 +849,42 @@ private fun BulkHistoryCard(item: HistoryEntry, number: Int, onOpen: (Int) -> Un
             if (item.expired) {
                 Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
             }
+        }
+    }
+}
+
+/** Ringkasan parameter generate: model • rasio • resolusi • durasi • output. */
+@Composable
+private fun HistoryParamsLine(item: HistoryEntry) {
+    val parts = listOfNotNull(
+        item.model.takeIf { it.isNotBlank() },
+        when (item.videoMode) { "frames" -> "Frame Awal–Akhir"; "ingredients" -> "Material"; else -> null },
+        item.ratio.takeIf { it.isNotBlank() },
+        item.resolution.takeIf { it.isNotBlank() },
+        item.duration.takeIf { it > 0 }?.let { "${it}s" },
+        "x${item.output}".takeIf { item.model.isNotBlank() },
+        item.referenceNames.size.takeIf { it > 0 }?.let { "$it referensi" }
+    )
+    if (parts.isNotEmpty()) {
+        Text(parts.joinToString(" • "), color = HistoryMuted, fontSize = 9.sp, maxLines = 2)
+    }
+}
+
+/** Tombol COPY (salin prompt) dan USE (pakai ulang di halaman Generate). */
+@Composable
+private fun HistoryActionButtons(onCopy: () -> Unit, onUse: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = onCopy, color = Color(0xFF26262E), shape = RoundedCornerShape(7.dp)) {
+            Text(
+                "COPY", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+        }
+        Surface(onClick = onUse, color = HistoryAccent, shape = RoundedCornerShape(7.dp)) {
+            Text(
+                "USE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+            )
         }
     }
 }

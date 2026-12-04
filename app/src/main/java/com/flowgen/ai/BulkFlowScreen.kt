@@ -653,6 +653,10 @@ fun BulkFlowScreen(
         if (uris.isNotEmpty()) {
             val cur = item.value
             val newOnes = uris.filterNot { cur.references.contains(it) }
+            // Izin baca permanen agar referensi bisa dipakai ulang dari History (USE).
+            newOnes.forEach { uri ->
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
             if (newOnes.isNotEmpty()) {
                 val mergedRefs = (cur.references + newOnes).toList()
                 val mergedNames = (cur.referenceNames + newOnes.map { resolveReferenceDisplayName(context, it) })
