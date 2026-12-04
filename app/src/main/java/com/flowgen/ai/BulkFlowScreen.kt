@@ -67,10 +67,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -474,7 +479,9 @@ fun BulkFlowScreen(
     val item = remember { mutableStateOf(BulkFlowItem()) }
     val selectedSlots = remember { mutableStateListOf<Int>() }
     // Runtime yang berjalan selama proses (detik).
-    var elapsedSec by remember { mutableStateOf(0) }
+    // Dibaca hanya di composable kecil (badge/teks) agar layar tidak
+    // di-recompose penuh tiap detik — penyebab animasi tersendat.
+    val elapsedState = remember { mutableIntStateOf(0) }
     // Bagian akun Google dibuat kolaps: klik header untuk lihat daftar email.
     var accountsExpanded by remember { mutableStateOf(false) }
 
@@ -525,23 +532,27 @@ fun BulkFlowScreen(
     // Runtime yang berjalan selama proses generate (detik), berhenti saat selesai.
     LaunchedEffect(running) {
         if (running) {
-            elapsedSec = 0
+            elapsedState.intValue = 0
             while (BulkFlowController.isRunning) {
                 delay(1_000)
-                elapsedSec += 1
+                elapsedState.intValue += 1
             }
         }
     }
-    val runtimeLabel = String.format("%02d:%02d", elapsedSec / 60, elapsedSec % 60)
 
     // Info proses per akun (ditulis proses browser tiap slot) untuk blok loading.
     val slotStatuses by produceState(emptyMap<Int, FlowGenerateStatusStore.BulkSlotStatus>(), running) {
         value = emptyMap()
         while (BulkFlowController.isRunning) {
             val id = BulkFlowController.bulkId
-            value = BulkFlowController.inFlightSlots.value.mapNotNull { slot ->
-                FlowGenerateStatusStore.readBulk(context, slot)?.takeIf { it.bulkId == id }?.let { slot to it }
-            }.toMap()
+            val slotsNow = BulkFlowController.inFlightSlots.value
+            // Baca file status di thread IO — jangan bebani main thread (animasi).
+            val next = withContext(Dispatchers.IO) {
+                slotsNow.mapNotNull { slot ->
+                    FlowGenerateStatusStore.readBulk(context, slot)?.takeIf { it.bulkId == id }?.let { slot to it }
+                }.toMap()
+            }
+            if (next != value) value = next
             delay(1_000)
         }
     }
@@ -653,7 +664,7 @@ fun BulkFlowScreen(
         if (target != requested) notify("Output disesuaikan ke maksimal $target sesuai paket & akun.")
         val runItem = item.value.copy(output = target, customOutput = target.toString())
         BulkFlowController.start(listOf(runItem), chosen.map { it.slot }, BulkFlowConfig.parallelLimit(context))
-        elapsedSec = 0
+        elapsedState.intValue = 0
     }
 
     Column(
@@ -713,9 +724,9 @@ fun BulkFlowScreen(
                             )
                             if (running) {
                                 Spacer(Modifier.height(3.dp))
-                                BulkRuntimeBadge(runtimeLabel, running = true)
+                                BulkRuntimeBadge(runtime = { formatRuntime(elapsedState.intValue) }, running = true)
                             } else {
-                                Text("Runtime $runtimeLabel • dikerjakan oleh sistem", color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text("Runtime ${formatRuntime(elapsedState.intValue)} • dikerjakan oleh sistem", color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         Text("$succ ✓ • $fail ✗", color = BulkMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -723,7 +734,6 @@ fun BulkFlowScreen(
 
                     // Animasi premium blok kecil selama proses berjalan
                     if (running) {
-                        val nowMs = System.currentTimeMillis() // dihitung ulang tiap detik (runtime)
                         val finishedIndexes = BulkFlowController.results.map { it.index }.toSet()
                         val processes = BulkFlowController.inFlightSlots.value.sorted().map { slot ->
                             val account = accounts.firstOrNull { it.slot == slot }
@@ -735,12 +745,13 @@ fun BulkFlowScreen(
                                 batch = st?.batchIndex ?: -1,
                                 title = st?.title?.ifBlank { null } ?: "Menyiapkan browser",
                                 detail = st?.detail.orEmpty().ifBlank { "Membuka Google Flow di balik layar…" },
-                                elapsedSec = st?.let { ((nowMs - it.startedAt).coerceAtLeast(0L) / 1000L).toInt() } ?: 0
+                                startedAt = st?.startedAt ?: 0L
                             )
                         }
                         BulkProcessBlocks(
                             activeSlots = BulkFlowController.inFlightSlots.value.size,
-                            runtime = runtimeLabel,
+                            runtime = { formatRuntime(elapsedState.intValue) },
+                            tick = { elapsedState.intValue },
                             processes = processes
                         )
                     }
@@ -806,7 +817,7 @@ fun BulkFlowScreen(
                         Button(
                             onClick = {
                                 BulkFlowController.reset()
-                                elapsedSec = 0
+                                elapsedState.intValue = 0
                             },
                             modifier = Modifier.fillMaxWidth().height(38.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = BulkPanelAlt),
@@ -961,115 +972,175 @@ private data class BulkProcessInfo(
     val batch: Int,
     val title: String,
     val detail: String,
-    val elapsedSec: Int
+    /** Waktu mulai batch (ms); 0 = belum ada status. */
+    val startedAt: Long
 )
+
+private fun formatRuntime(sec: Int) = String.format("%02d:%02d", sec / 60, sec % 60)
+
+private const val TWO_PI = (2 * Math.PI).toFloat()
+
+/*
+ * Catatan performa animasi: semua nilai animasi dibaca HANYA di fase gambar
+ * (Canvas / drawBehind / graphicsLayer), bukan saat komposisi. Dengan begitu
+ * tiap frame cukup menggambar ulang, tanpa recompose teks & layout — animasi
+ * mulus 60 fps meski banyak browser akun berjalan di latar.
+ */
 
 /** Cincin gradien berputar (loading premium) dengan inti berdenyut. */
 @Composable
 private fun BulkProcessAnimation(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "bulk-ring")
-    val rotation by transition.animateFloat(
+    val rotation = transition.animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
         label = "rotation"
     )
-    val pulse by transition.animateFloat(
+    val pulse = transition.animateFloat(
         initialValue = 0.55f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse"
     )
+    val ringBrush = remember { Brush.sweepGradient(listOf(Color.Transparent, BulkNeonDeep, BulkNeonGreen, Color.White)) }
     Canvas(modifier) {
         val stroke = size.minDimension * 0.14f
         val inset = stroke / 2f
         val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
         drawCircle(color = Color.White.copy(alpha = 0.08f), radius = size.minDimension / 2f - inset, style = Stroke(stroke))
-        rotate(rotation) {
+        rotate(rotation.value) {
             drawArc(
-                brush = Brush.sweepGradient(listOf(Color.Transparent, BulkNeonDeep, BulkNeonGreen, Color.White)),
+                brush = ringBrush,
                 startAngle = 0f, sweepAngle = 300f, useCenter = false,
                 topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
                 style = Stroke(stroke, cap = StrokeCap.Round)
             )
         }
-        drawCircle(color = BulkNeonGreen.copy(alpha = 0.35f + 0.5f * pulse), radius = size.minDimension * 0.16f * (0.8f + 0.4f * pulse))
+        val p = pulse.value
+        drawCircle(color = BulkNeonGreen.copy(alpha = 0.35f + 0.5f * p), radius = size.minDimension * 0.16f * (0.8f + 0.4f * p))
     }
 }
 
 /** Runtime hijau terang dengan titik berdenyut & teks berpendar. */
 @Composable
-private fun BulkRuntimeBadge(runtime: String, running: Boolean) {
+private fun BulkRuntimeBadge(runtime: () -> String, running: Boolean) {
     val transition = rememberInfiniteTransition(label = "runtime")
-    val glow by transition.animateFloat(
+    val glow = transition.animateFloat(
         initialValue = 0.35f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "glow"
     )
-    val level = if (running) glow else 1f
+    fun level() = if (running) glow.value else 1f
     Row(
         Modifier
-            .background(BulkNeonGreen.copy(alpha = 0.10f + 0.08f * level), RoundedCornerShape(50))
-            .border(1.dp, BulkNeonGreen.copy(alpha = 0.35f + 0.5f * level), RoundedCornerShape(50))
+            .drawBehind {
+                val l = level()
+                val radius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = BulkNeonGreen.copy(alpha = 0.10f + 0.08f * l), cornerRadius = radius)
+                val sw = 1.dp.toPx()
+                drawRoundRect(
+                    color = BulkNeonGreen.copy(alpha = 0.35f + 0.5f * l),
+                    topLeft = androidx.compose.ui.geometry.Offset(sw / 2f, sw / 2f),
+                    size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                    cornerRadius = radius, style = Stroke(sw)
+                )
+            }
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(6.dp + 2.dp * level)
-                .background(BulkNeonGreen.copy(alpha = 0.5f + 0.5f * level), RoundedCornerShape(50))
-        )
+        Canvas(Modifier.size(8.dp)) {
+            val l = level()
+            drawCircle(
+                color = BulkNeonGreen.copy(alpha = 0.5f + 0.5f * l),
+                radius = size.minDimension / 2f * (0.75f + 0.25f * l)
+            )
+        }
         Spacer(Modifier.size(5.dp))
         Text(
-            "RUNTIME $runtime",
-            color = BulkNeonGreen.copy(alpha = 0.75f + 0.25f * level),
-            fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp
+            "RUNTIME " + runtime(),
+            color = BulkNeonGreen,
+            fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp,
+            modifier = Modifier.graphicsLayer { alpha = 0.75f + 0.25f * level() }
         )
     }
 }
 
+/** Lama batch berjalan; hanya teks kecil ini yang diperbarui tiap detik. */
+@Composable
+private fun BulkElapsedText(startedAt: Long, tick: () -> Int) {
+    tick() // berlangganan detak per detik
+    val sec = if (startedAt <= 0L) 0 else ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L).toInt()
+    Text(
+        String.format("%d:%02d", sec / 60, sec % 60),
+        color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Black
+    )
+}
+
 /**
  * Panel proses premium: equalizer gelombang bergradien, garis kilau yang
- * menyapu, dan penanda akun aktif yang berdenyut bergantian.
+ * menyapu, penanda akun aktif yang berdenyut bergantian, dan info proses
+ * tiap akun.
  */
 @Composable
-private fun BulkProcessBlocks(activeSlots: Int, runtime: String, processes: List<BulkProcessInfo> = emptyList()) {
+private fun BulkProcessBlocks(
+    activeSlots: Int,
+    runtime: () -> String,
+    tick: () -> Int,
+    processes: List<BulkProcessInfo> = emptyList()
+) {
     val transition = rememberInfiniteTransition(label = "bulk-wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
+    // Satu putaran fase = 2π; semua turunan memakai kelipatan bulat agar
+    // tidak ada lompatan saat animasi mengulang.
+    val phase = transition.animateFloat(
+        initialValue = 0f, targetValue = TWO_PI,
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing)),
         label = "phase"
     )
-    val sweep by transition.animateFloat(
+    val sweep = transition.animateFloat(
         initialValue = -0.3f, targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing)),
+        animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing)),
         label = "sweep"
     )
+    val barBrush = remember {
+        Brush.verticalGradient(listOf(Color(0xFFB8FFD6), BulkNeonGreen, BulkNeonDeep.copy(alpha = 0.35f)))
+    }
+    val panelBrush = remember { Brush.verticalGradient(listOf(Color(0xFF1D1D25), Color(0xFF131318))) }
     Column(
         Modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1D1D25), Color(0xFF131318))), RoundedCornerShape(12.dp))
-            .border(1.dp, BulkNeonGreen.copy(alpha = 0.25f + 0.15f * ((kotlin.math.sin(phase) + 1f) / 2f)), RoundedCornerShape(12.dp))
+            .drawBehind {
+                val radius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                drawRoundRect(brush = panelBrush, cornerRadius = radius)
+                val sw = 1.dp.toPx()
+                val glow = (kotlin.math.sin(phase.value) + 1f) / 2f
+                drawRoundRect(
+                    color = BulkNeonGreen.copy(alpha = 0.25f + 0.15f * glow),
+                    topLeft = androidx.compose.ui.geometry.Offset(sw / 2f, sw / 2f),
+                    size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                    cornerRadius = radius, style = Stroke(sw)
+                )
+            }
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+            val ph = phase.value
             val bars = 28
             val gap = size.width / bars
             val barWidth = gap * 0.55f
+            val corner = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
             for (i in 0 until bars) {
-                val wave = (kotlin.math.sin(phase + i * 0.45f) + 1f) / 2f
-                val wave2 = (kotlin.math.sin(phase * 2f - i * 0.3f) + 1f) / 2f
+                val wave = (kotlin.math.sin(ph + i * 0.45f) + 1f) / 2f
+                val wave2 = (kotlin.math.sin(ph * 2f - i * 0.3f) + 1f) / 2f
                 val h = size.height * (0.18f + 0.82f * (0.65f * wave + 0.35f * wave2))
                 val x = i * gap + (gap - barWidth) / 2f
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xFFB8FFD6), BulkNeonGreen, BulkNeonDeep.copy(alpha = 0.35f)),
-                        startY = size.height - h, endY = size.height
-                    ),
+                    brush = barBrush,
                     topLeft = androidx.compose.ui.geometry.Offset(x, size.height - h),
                     size = androidx.compose.ui.geometry.Size(barWidth, h),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
+                    cornerRadius = corner
                 )
             }
-            // Kilau putih yang menyapu dari kiri ke kanan.
-            val cx = size.width * sweep
+            // Kilau putih yang menyapu dari kiri ke kanan (mulai & berakhir di luar panel).
+            val cx = size.width * sweep.value
             drawRect(
                 brush = Brush.horizontalGradient(
                     listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
@@ -1079,12 +1150,22 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String, processes: List
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val shown = activeSlots.coerceIn(0, 10)
-            repeat(shown) { i ->
-                val a = (kotlin.math.sin(phase * 1.5f - i * 0.8f) + 1f) / 2f
-                Box(
-                    Modifier.padding(end = 4.dp).size(width = 14.dp, height = 6.dp)
-                        .background(BulkNeonGreen.copy(alpha = 0.3f + 0.7f * a), RoundedCornerShape(3.dp))
-                )
+            if (shown > 0) {
+                Canvas(Modifier.size(width = (18 * shown).dp, height = 6.dp)) {
+                    val ph = phase.value
+                    val w = 14.dp.toPx()
+                    val step = 18.dp.toPx()
+                    val corner = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    for (i in 0 until shown) {
+                        val a = (kotlin.math.sin(ph * 2f - i * 0.8f) + 1f) / 2f
+                        drawRoundRect(
+                            color = BulkNeonGreen.copy(alpha = 0.3f + 0.7f * a),
+                            topLeft = androidx.compose.ui.geometry.Offset(i * step, 0f),
+                            size = androidx.compose.ui.geometry.Size(w, size.height),
+                            cornerRadius = corner
+                        )
+                    }
+                }
             }
             Text(
                 "$activeSlots akun bekerja",
@@ -1098,15 +1179,24 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String, processes: List
         if (processes.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 processes.take(MAX_PROCESS_ROWS).forEachIndexed { i, p ->
-                    val a = (kotlin.math.sin(phase * 2f - i * 0.9f) + 1f) / 2f
+                    fun rowGlow() = (kotlin.math.sin(phase.value * 2f - i * 0.9f) + 1f) / 2f
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(Color(0xFF0F1A14), RoundedCornerShape(8.dp))
-                            .border(1.dp, BulkNeonGreen.copy(alpha = 0.12f + 0.18f * a), RoundedCornerShape(8.dp))
+                            .drawBehind {
+                                val radius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                                drawRoundRect(color = Color(0xFF0F1A14), cornerRadius = radius)
+                                val sw = 1.dp.toPx()
+                                drawRoundRect(
+                                    color = BulkNeonGreen.copy(alpha = 0.12f + 0.18f * rowGlow()),
+                                    topLeft = androidx.compose.ui.geometry.Offset(sw / 2f, sw / 2f),
+                                    size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                                    cornerRadius = radius, style = Stroke(sw)
+                                )
+                            }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BulkMiniSpinner(Modifier.size(12.dp), phase + i * 0.7f)
+                        BulkMiniSpinner(Modifier.size(12.dp)) { phase.value + i * 0.7f }
                         Spacer(Modifier.size(7.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1115,15 +1205,13 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String, processes: List
                                     color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    String.format("%d:%02d", p.elapsedSec / 60, p.elapsedSec % 60),
-                                    color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Black
-                                )
+                                BulkElapsedText(p.startedAt, tick)
                             }
                             Text(
-                                p.title, color = BulkNeonGreen.copy(alpha = 0.75f + 0.25f * a),
+                                p.title, color = BulkNeonGreen,
                                 fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.graphicsLayer { alpha = 0.75f + 0.25f * rowGlow() }
                             )
                             Text(
                                 p.detail, color = BulkMuted, fontSize = 8.sp,
@@ -1147,14 +1235,14 @@ private const val MAX_PROCESS_ROWS = 8
 
 /** Busur hijau kecil berputar untuk tiap baris proses akun. */
 @Composable
-private fun BulkMiniSpinner(modifier: Modifier, phase: Float) {
+private fun BulkMiniSpinner(modifier: Modifier, phase: () -> Float) {
     Canvas(modifier) {
         val stroke = size.minDimension * 0.18f
         val inset = stroke / 2f
         drawCircle(color = BulkNeonGreen.copy(alpha = 0.15f), radius = size.minDimension / 2f - inset, style = Stroke(stroke))
         drawArc(
             color = BulkNeonGreen,
-            startAngle = Math.toDegrees(phase.toDouble() * 2.0).toFloat(), sweepAngle = 110f, useCenter = false,
+            startAngle = Math.toDegrees(phase().toDouble() * 2.0).toFloat(), sweepAngle = 110f, useCenter = false,
             topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
             size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
             style = Stroke(stroke, cap = StrokeCap.Round)
