@@ -118,8 +118,23 @@ data class BulkFlowItem(
     val customOutput: String = "",
     val prompt: String = "",
     val references: List<Uri> = emptyList(),
-    val referenceNames: List<String> = emptyList()
+    val referenceNames: List<String> = emptyList(),
+    /** Video: Material (Ingredients) atau Frame awal–akhir (Frames). */
+    val videoMode: FlowVideoMode = FlowVideoMode.INGREDIENTS,
+    /** Video: resolusi (khusus Omni; Veo kosong). */
+    val resolution: String = FlowVideoParams.DEFAULT_RESOLUTION,
+    /** Video: durasi detik (Omni 6/10, Veo 8). */
+    val duration: Int = FlowVideoParams.defaultDuration(FlowVideoParams.DEFAULT_MODEL)
 )
+
+/** Resolusi video valid untuk model item (kosong untuk Veo). */
+fun BulkFlowItem.videoResolution(): String = FlowVideoParams.normalizeResolution(model, resolution)
+
+/** Durasi video valid untuk model item. */
+fun BulkFlowItem.videoDuration(): Int = FlowVideoParams.normalizeDuration(model, duration)
+
+/** Credit per 1 video untuk parameter item. */
+fun BulkFlowItem.videoCreditEach(): Int = FlowVideoParams.creditPerOutput(model, videoResolution(), videoDuration())
 
 /** Resolved output count per item: custom input if valid, else chip value. */
 fun BulkFlowItem.resolvedOutput(): Int {
@@ -144,7 +159,7 @@ data class BulkBatch(val index: Int, val item: BulkFlowItem, val output: Int, va
 
 /** Model / ratio option sets — mirrors the single-generate Google Flow screen. */
 private val BULK_IMAGE_MODELS = listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
-private val BULK_VIDEO_MODELS = listOf("Omni 1.1 flash", "Omni 1.2 flash", "Veo 3.1 lite", "Veo 3.1 fast")
+private val BULK_VIDEO_MODELS = FlowVideoParams.MODELS
 private val BULK_IMAGE_RATIOS = listOf("16:9", "4:3", "1:1", "3:4", "9:16")
 private val BULK_VIDEO_RATIOS = listOf("16:9", "9:16")
 
@@ -170,12 +185,16 @@ object BulkFlowConfig {
      * - Video: akun terpilih (credit ≥ 50) × video per akun menurut model
      *   (Omni 1.1 flash ×3, Omni 1.2 flash ×2, Veo ×5).
      */
-    fun maxOutput(tier: FlowPlanTier, planMaxAccounts: Int, type: BulkFlowType, model: String, selectedEligible: Int): Int? =
+    fun maxOutput(
+        tier: FlowPlanTier, planMaxAccounts: Int, type: BulkFlowType, model: String,
+        selectedCredits: List<Int>, creditPerVideo: Int
+    ): Int? =
         when {
             tier == FlowPlanTier.NONE -> 0
             type == BulkFlowType.IMAGE ->
                 if (FlowPlanLimits.isUnlimited(tier)) null else planMaxAccounts * FlowPlanLimits.IMAGES_PER_ACCOUNT
-            else -> selectedEligible * FlowPlanLimits.videosPerAccount(model)
+            // Video: per akun = min(jatah paket per model, credit akun ÷ credit per video).
+            else -> selectedCredits.sumOf { FlowPlanLimits.videosPerAccount(model, it, creditPerVideo) }
         }
 
     /** Maks browser akun paralel menurut RAM perangkat (≈1,25 browser per GB). */
@@ -292,21 +311,37 @@ object BulkFlowController {
      *   [FlowPlanLimits.videosPerAccount] video (sesuai syarat credit 50),
      *   lalu jatah tiap akun dipecah jadi batch maks x4.
      */
-    private fun buildBatches(items: List<BulkFlowItem>, slotList: List<Int>): List<BulkBatch> {
+    private fun buildBatches(items: List<BulkFlowItem>, slotList: List<Int>, slotCredits: Map<Int, Int> = emptyMap()): List<BulkBatch> {
         val list = ArrayList<BulkBatch>()
         if (slotList.isEmpty()) return list
         var idx = 0
         for (item in items) {
             val target = item.resolvedOutput()
             if (item.type == BulkFlowType.VIDEO) {
-                val perAccount = FlowPlanLimits.videosPerAccount(item.model)
-                val total = target.coerceAtMost(perAccount * slotList.size)
-                val base = total / slotList.size
-                val extra = total % slotList.size
+                // Jatah tiap akun = min(jatah paket per model, credit akun ÷ credit per video).
+                val cost = item.videoCreditEach()
+                val caps = slotList.associateWith { slot ->
+                    FlowPlanLimits.videosPerAccount(item.model, slotCredits[slot] ?: -1, cost)
+                }
+                // Bagi rata (round-robin) tanpa melebihi jatah tiap akun.
+                val alloc = slotList.associateWith { 0 }.toMutableMap()
+                var toAssign = target.coerceAtMost(caps.values.sum())
+                while (toAssign > 0) {
+                    var progressed = false
+                    for (slot in slotList) {
+                        if (toAssign <= 0) break
+                        if ((alloc[slot] ?: 0) < (caps[slot] ?: 0)) {
+                            alloc[slot] = (alloc[slot] ?: 0) + 1
+                            toAssign -= 1
+                            progressed = true
+                        }
+                    }
+                    if (!progressed) break
+                }
                 // Alokasi per slot, lalu susun batch berselang-seling antar akun
                 // agar semua akun mulai bersamaan.
-                val remaining = slotList.mapIndexed { i, slot -> slot to (base + if (i < extra) 1 else 0) }
-                    .filter { it.second > 0 }.map { it.first to it.second }.toMutableList()
+                val remaining = slotList.map { slot -> slot to (alloc[slot] ?: 0) }
+                    .filter { it.second > 0 }.toMutableList()
                 while (remaining.isNotEmpty()) {
                     val iterator = remaining.listIterator()
                     while (iterator.hasNext()) {
@@ -347,13 +382,13 @@ object BulkFlowController {
     var maxParallel: Int = Int.MAX_VALUE
         private set
 
-    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>, parallelLimit: Int = Int.MAX_VALUE) {
+    fun start(newItems: List<BulkFlowItem>, newSlots: List<Int>, parallelLimit: Int = Int.MAX_VALUE, slotCredits: Map<Int, Int> = emptyMap()) {
         if (status.value == BulkFlowStatus.RUNNING) return
         val prepared = newItems.filter { it.prompt.isNotBlank() }
         if (prepared.isEmpty() || newSlots.isEmpty()) return
         maxParallel = parallelLimit.coerceAtLeast(1)
         bulkId = UUID.randomUUID().toString()
-        val all = buildBatches(prepared, newSlots)
+        val all = buildBatches(prepared, newSlots, slotCredits)
         batches.value = all
         slots.value = newSlots.toList()
         totalTarget.value = all.sumOf { it.output }
@@ -524,7 +559,15 @@ fun BulkFlowScreen(
     val eligibleSelected = selectedSlots.count { slot ->
         accounts.firstOrNull { it.slot == slot }?.let { FlowPlanLimits.bulkEligible(it) } == true
     }
-    val maxOutput = BulkFlowConfig.maxOutput(planTier, maxAccounts, item.value.type, item.value.model, eligibleSelected)
+    val selectedCredits = selectedSlots.mapNotNull { slot ->
+        accounts.firstOrNull { it.slot == slot }?.takeIf { FlowPlanLimits.bulkEligible(it) }?.creditNumber
+    }
+    val maxOutput = BulkFlowConfig.maxOutput(
+        planTier, maxAccounts, item.value.type, item.value.model, selectedCredits, item.value.videoCreditEach()
+    )
+    // Credit terbesar di antara akun terpilih — dipakai untuk menentukan pilihan
+    // model/resolusi/durasi video yang masih bisa dipilih (-1 = belum ada akun).
+    val creditCap = selectedCredits.maxOrNull() ?: -1
 
     val running = BulkFlowController.isRunning
     val done = BulkFlowController.status.value == BulkFlowStatus.DONE
@@ -664,8 +707,24 @@ fun BulkFlowScreen(
         }
         val target = if (limit == null) requested else requested.coerceAtMost(limit)
         if (target != requested) notify("Output disesuaikan ke maksimal $target sesuai paket & akun.")
-        val runItem = item.value.copy(output = target, customOutput = target.toString())
-        BulkFlowController.start(listOf(runItem), chosen.map { it.slot }, BulkFlowConfig.parallelLimit(context))
+        val cur = item.value
+        if (cur.type == BulkFlowType.VIDEO && cur.videoMode == FlowVideoMode.FRAMES && cur.references.isEmpty()) {
+            notify("Mode Frame Awal–Akhir: upload minimal 1 foto (referensi 1 = frame awal, 2 = frame akhir).", true)
+            return
+        }
+        if (cur.type == BulkFlowType.VIDEO) {
+            val cost = cur.videoCreditEach()
+            val poor = chosen.filter { it.creditNumber in 0 until cost }
+            if (poor.size == chosen.size) {
+                notify("Credit akun tidak cukup untuk ${cur.model} (${cost} credit per video).", true)
+                return
+            }
+        }
+        val runItem = cur.copy(output = target, customOutput = target.toString())
+        BulkFlowController.start(
+            listOf(runItem), chosen.map { it.slot }, BulkFlowConfig.parallelLimit(context),
+            chosen.associate { it.slot to it.creditNumber }
+        )
         elapsedState.intValue = 0
     }
 
@@ -928,6 +987,7 @@ fun BulkFlowScreen(
                 planMaxAccounts = maxAccounts,
                 eligibleSelected = eligibleSelected,
                 maxOutput = maxOutput,
+                creditCap = creditCap,
                 onChange = ::updateItem,
                 onAddReference = {
                     refPicker.launch(arrayOf("image/*", "video/*"))
@@ -1297,6 +1357,7 @@ private fun BulkGenerateCard(
     planMaxAccounts: Int,
     eligibleSelected: Int,
     maxOutput: Int?,
+    creditCap: Int = -1,
     onChange: (BulkFlowItem) -> Unit,
     onAddReference: () -> Unit
 ) {
@@ -1320,7 +1381,13 @@ private fun BulkGenerateCard(
                             if (!editable) return@FilterChip
                             val model = if (option == BulkFlowType.IMAGE) BULK_IMAGE_MODELS.first() else BULK_VIDEO_MODELS.first()
                             val ratio = if (option == BulkFlowType.IMAGE) "9:16" else "9:16"
-                            onChange(item.copy(type = option, model = model, ratio = ratio))
+                            onChange(
+                                item.copy(
+                                    type = option, model = model, ratio = ratio,
+                                    resolution = FlowVideoParams.DEFAULT_RESOLUTION,
+                                    duration = FlowVideoParams.defaultDuration(model)
+                                )
+                            )
                         },
                         label = {
                             Text(
@@ -1337,12 +1404,46 @@ private fun BulkGenerateCard(
                 }
             }
 
+            val isVideo = item.type == BulkFlowType.VIDEO
+            fun canAfford(model: String, res: String, dur: Int) =
+                creditCap < 0 || FlowVideoParams.creditPerOutput(model, res, dur) <= creditCap
+            // Mode video (Material / Frame awal–akhir)
+            if (isVideo) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowVideoMode.values().forEach { mode ->
+                        FilterChip(
+                            selected = item.videoMode == mode,
+                            onClick = { if (editable) onChange(item.copy(videoMode = mode)) },
+                            label = { Text(mode.label, fontSize = 9.sp) },
+                            enabled = editable,
+                            modifier = Modifier.height(24.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                            )
+                        )
+                    }
+                }
+            }
+
             // Model
             BulkModelDropdown(
                 selectedModel = item.model,
                 models = if (item.type == BulkFlowType.IMAGE) BULK_IMAGE_MODELS else BULK_VIDEO_MODELS,
                 enabled = editable,
-                onModelSelected = { onChange(item.copy(model = it)) }
+                onModelSelected = { model ->
+                    if (isVideo && creditCap >= 0 && FlowVideoParams.minCredit(model) > creditCap) return@BulkModelDropdown
+                    if (isVideo) {
+                        var res = FlowVideoParams.normalizeResolution(model, item.resolution)
+                        var dur = FlowVideoParams.normalizeDuration(model, item.duration)
+                        if (!canAfford(model, res, dur)) {
+                            FlowVideoParams.fitToCredit(FlowVideoParams.Selection(model, res, dur, 1), creditCap, 1)?.let {
+                                if (it.model == model) { res = it.resolution.ifBlank { res }; dur = it.duration }
+                            }
+                        }
+                        onChange(item.copy(model = model, resolution = res.ifBlank { item.resolution }, duration = dur))
+                    } else onChange(item.copy(model = model))
+                }
             )
 
             // Rasio
@@ -1358,6 +1459,47 @@ private fun BulkGenerateCard(
                             selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
                             selectedLabelColor = Color.White, labelColor = BulkMuted
                         )
+                    )
+                }
+            }
+
+            // Resolusi (khusus Omni) • Durasi — pilihan yang creditnya kurang tidak bisa dipilih.
+            if (isVideo) {
+                val res = item.videoResolution()
+                val dur = item.videoDuration()
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowVideoParams.resolutionsFor(item.model).forEach { r ->
+                        val ok = canAfford(item.model, r, dur)
+                        FilterChip(
+                            selected = res == r,
+                            onClick = { if (editable && ok) onChange(item.copy(resolution = r)) },
+                            label = { Text(r, fontSize = 9.sp) },
+                            enabled = editable && ok,
+                            modifier = Modifier.height(24.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                            )
+                        )
+                    }
+                    FlowVideoParams.durationsFor(item.model).forEach { d ->
+                        val ok = canAfford(item.model, res, d)
+                        FilterChip(
+                            selected = dur == d,
+                            onClick = { if (editable && ok) onChange(item.copy(duration = d)) },
+                            label = { Text("${d}s", fontSize = 9.sp) },
+                            enabled = editable && ok,
+                            modifier = Modifier.height(24.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = Color.White, labelColor = BulkMuted
+                            )
+                        )
+                    }
+                    Text(
+                        "${item.videoCreditEach()} credit/video" + if (FlowVideoParams.isVeo(item.model)) " • Veo tanpa resolusi" else "",
+                        color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1487,8 +1629,8 @@ private fun BulkOutputCard(
         Text(
             if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE)
                 "Pilih akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} untuk menentukan jumlah video."
-            else "$eligibleSelected akun × ${FlowPlanLimits.videosPerAccount(item.model)} video " +
-                "(Omni 1.1 ×3 • Omni 1.2 ×2 • Veo ×5, credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT})",
+            else "$eligibleSelected akun • maks ${FlowPlanLimits.videosPerAccount(item.model)} video/akun " +
+                "(Omni 1.1 ×3 • Omni 1.2 ×2 • Veo ×5) dan ≤ credit akun ÷ ${item.videoCreditEach()} credit/video",
             color = if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE) BulkBad else BulkMuted,
             fontSize = 8.sp
         )
@@ -1516,6 +1658,7 @@ private fun BulkReferenceSection(
     onChange: (BulkFlowItem) -> Unit,
     onAdd: () -> Unit
 ) {
+    val framesMode = item.type == BulkFlowType.VIDEO && item.videoMode == FlowVideoMode.FRAMES
     if (item.references.isEmpty()) {
         Button(
             onClick = onAdd,
@@ -1527,9 +1670,12 @@ private fun BulkReferenceSection(
         ) {
             Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp), tint = BulkAccent)
             Spacer(Modifier.size(5.dp))
-            Text("UPLOAD REFERENSI (dari mana saja)", fontSize = 9.sp)
+            Text(if (framesMode) "UPLOAD FRAME AWAL (lalu frame akhir, opsional)" else "UPLOAD REFERENSI (dari mana saja)", fontSize = 9.sp)
         }
         return
+    }
+    if (framesMode) {
+        Text("Mode Frame: foto 1 = frame awal, foto 2 = frame akhir (foto lain diabaikan).", color = BulkMuted, fontSize = 8.sp)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1537,7 +1683,8 @@ private fun BulkReferenceSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Image, null, tint = BulkAccent, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.size(5.dp))
-                Text(name, color = BulkMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val prefix = if (framesMode) when (i) { 0 -> "FRAME AWAL • "; 1 -> "FRAME AKHIR • "; else -> "(diabaikan) " } else ""
+                Text(prefix + name, color = BulkMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TextButton(
                     onClick = {
                         if (editable) onChange(
@@ -1645,9 +1792,12 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, chunk: List<BulkBat
     }
     val account = GoogleFlowAccountStore.load(context).firstOrNull { it.slot == slot }
     val accountLabel = account?.email?.ifBlank { "Akun #${slot + 1}" } ?: "Akun #${slot + 1}"
-    val duration = if (item.type == BulkFlowType.VIDEO) {
-        if (item.model.startsWith("Veo")) "8" else "10"
-    } else ""
+    val isVideo = item.type == BulkFlowType.VIDEO
+    val duration = if (isVideo) item.videoDuration().toString() else ""
+    val framesMode = isVideo && item.videoMode == FlowVideoMode.FRAMES
+    // Mode Frames: foto 1 = frame awal, foto 2 = frame akhir.
+    val refs = if (framesMode) item.references.take(2) else item.references
+    val refNames = if (framesMode) item.referenceNames.take(2) else item.referenceNames
     val taskJson = JSONObject()
         .put("taskId", UUID.randomUUID().toString())
         .put("bulkId", BulkFlowController.bulkId)
@@ -1657,13 +1807,14 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, chunk: List<BulkBat
         .put("output", batch.output)
         .put("duration", duration)
         // Video: mode Material (Ingredients) + resolusi 720p seperti halaman Generate.
-        .put("videoMode", if (item.type == BulkFlowType.VIDEO) FlowVideoMode.INGREDIENTS.code else "")
-        .put("resolution", if (item.type == BulkFlowType.VIDEO) FlowVideoParams.RESOLUTION else "")
+        .put("videoMode", if (isVideo) item.videoMode.code else "")
+        .put("resolution", if (isVideo) item.videoResolution() else "")
+        .put("credits", if (isVideo) item.videoCreditEach() * batch.output else 0)
         .put("prompt", item.prompt.trim())
         .put("account", accountLabel)
         .put("accountSlot", slot)
-        .put("references", JSONArray(item.references.map { it.toString() }))
-        .put("referenceNames", JSONArray(item.referenceNames))
+        .put("references", JSONArray(refs.map { it.toString() }))
+        .put("referenceNames", JSONArray(refNames))
         .put("queue", queue)
         .toString()
     return Intent(context, BulkFlowConfig.browserActivityClass(slot))
