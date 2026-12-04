@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
@@ -89,6 +90,7 @@ enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphic
     Dashboard("Dashboard", Icons.Default.Build),
     User("User", Icons.Default.Person),
     Langganan("Langganan", Icons.Default.VideoLibrary),
+    Provider("Provider", Icons.Default.Cloud),
     Inspek("Inspek", Icons.Default.BugReport)
 }
 
@@ -119,7 +121,7 @@ fun AdminCenterScreen(
             Text("ADMIN CENTER", color = AdminAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             TextButton(onClick = onBack) { Text("Kembali", color = Color.White) }
         }
-        Text("Kelola Dashboard, User, Langganan & Inspek", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Kelola Dashboard, User, Langganan, Provider & Inspek", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
         // Child navigation
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,6 +151,7 @@ fun AdminCenterScreen(
             )
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
             AdminSection.Langganan -> AdminLanggananSection()
+            AdminSection.Provider -> AdminProviderSection()
             AdminSection.Inspek -> AdminInspekSection()
         }
     }
