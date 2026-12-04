@@ -369,6 +369,10 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Pair<HistoryEntry, Int>?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val historyPrefs = remember { context.getSharedPreferences("flowgen_history", android.content.Context.MODE_PRIVATE) }
+    // Auto refresh tiap 10 detik (ON/OFF, diingat). Default ON.
+    var autoRefresh by remember { mutableStateOf(historyPrefs.getBoolean("auto_refresh", true)) }
 
     preview?.let { (entry, start) ->
         HistoryPreviewDialog(
@@ -395,16 +399,23 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
         loading = false
     }
 
-    // Selama ada tugas PROCESSING, muat ulang diam-diam tiap 8 detik agar hasil
-    // yang sudah berhasil muncul bertahap tanpa menekan "Muat ulang".
-    LaunchedEffect(entries, loading) {
-        if (loading || entries.none { it.displayStatus == "PROCESSING" }) return@LaunchedEffect
-        kotlinx.coroutines.delay(8_000L)
-        runCatching { GenerationHistoryRepository.load(category, page, pageSize) }
-            .onSuccess {
-                entries = it.items
-                total = it.total
-            }
+    // Auto refresh ON: muat ulang diam-diam tiap 10 detik (tanpa layar loading)
+    // agar hasil baru & progres Bulk Flow muncul sendiri. Dijeda saat aplikasi
+    // tidak sedang tampil di layar.
+    LaunchedEffect(autoRefresh, category, pageSize, page, reloadKey) {
+        if (!autoRefresh) return@LaunchedEffect
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        while (true) {
+            kotlinx.coroutines.delay(AUTO_REFRESH_MS)
+            if (loading) continue
+            if (lifecycle != null && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) continue
+            runCatching { GenerationHistoryRepository.load(category, page, pageSize) }
+                .onSuccess {
+                    entries = it.items
+                    total = it.total
+                    error = null
+                }
+        }
     }
 
     val totalPages = maxOf(1, (total + pageSize - 1) / pageSize)
@@ -418,6 +429,11 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                 Text("Riwayat hasil generate", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("$total item tersimpan", color = HistoryMuted, fontSize = 11.sp)
             }
+            HistoryAutoRefreshToggle(autoRefresh) {
+                autoRefresh = !autoRefresh
+                historyPrefs.edit().putBoolean("auto_refresh", autoRefresh).apply()
+            }
+            Spacer(Modifier.size(6.dp))
             OutlinedButton(
                 onClick = { reloadKey++ },
                 enabled = !loading,
@@ -760,6 +776,46 @@ private fun BulkHistoryCard(item: HistoryEntry, number: Int, onOpen: (Int) -> Un
             if (item.expired) {
                 Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
             }
+        }
+    }
+}
+
+private const val AUTO_REFRESH_MS = 10_000L
+
+/** Saklar auto refresh 10 detik: hijau berdenyut saat ON, abu-abu saat OFF. */
+@Composable
+private fun HistoryAutoRefreshToggle(on: Boolean, onToggle: () -> Unit) {
+    val green = Color(0xFF39FF88)
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "auto-refresh")
+    val pulse = transition.animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(900),
+            androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    Surface(
+        onClick = onToggle,
+        color = if (on) green.copy(alpha = 0.12f) else HistoryPanel,
+        shape = RoundedCornerShape(999.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (on) green.copy(alpha = 0.6f) else Color(0xFF34343C))
+    ) {
+        Row(
+            Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.size(7.dp)) {
+                drawCircle(
+                    color = if (on) green.copy(alpha = 0.4f + 0.6f * pulse.value) else Color(0xFF5A5A63)
+                )
+            }
+            Spacer(Modifier.size(5.dp))
+            Text(
+                "AUTO 10s " + if (on) "ON" else "OFF",
+                color = if (on) green else HistoryMuted,
+                fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp
+            )
         }
     }
 }
