@@ -15,6 +15,7 @@ object FlowGenerateStatusStore {
     private const val FILE_NAME = "flow_generate_status.json"
     const val ACTION_CANCEL = "com.flowgen.ai.CANCEL_FLOW_GENERATE"
     const val EXTRA_TASK_ID = "taskId"
+    const val EXTRA_BULK_ID = "bulkId"
 
     data class Status(
         val taskId: String,
@@ -64,6 +65,13 @@ object FlowGenerateStatusStore {
             startedAt = o.optLong("startedAt")
         )
     }.getOrNull()
+
+    /** Batalkan semua batch Bulk Flow [bulkId] yang sedang berjalan. */
+    fun requestBulkCancel(context: Context, bulkId: String) {
+        context.sendBroadcast(
+            Intent(ACTION_CANCEL).setPackage(context.packageName).putExtra(EXTRA_BULK_ID, bulkId)
+        )
+    }
 
     /** Batalkan generate yang berjalan (di proses browser slot). */
     fun requestCancel(context: Context, taskId: String) {
