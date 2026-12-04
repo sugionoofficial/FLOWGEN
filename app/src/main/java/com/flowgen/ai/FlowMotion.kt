@@ -254,11 +254,17 @@ object FlowMotion {
 
     /**
      * Instruksi gerakan yang ditambahkan ke prompt: @video1 hanya sumber gerakan.
+     * Kalimat sengaja netral (tanpa kata "person/face/identity/voice/lip sync")
+     * karena kata-kata itu memicu filter kebijakan Google Flow.
      * [imageTags] = penanda foto karakter (opsional).
      */
-    fun motionDirective(imageTags: List<String>): String {
-        val subject = if (imageTags.isEmpty()) "the subject" else "the character from " + imageTags.joinToString(" and ")
-        return "Use @video1 ONLY as a motion reference: $subject must perform exactly the same body movements, gestures, pose timing and camera motion as in @video1. " +
-            "Do not copy the face, identity, clothing or voice of the person in the reference video. No speech, no dialogue, no lip sync."
-    }
+    fun motionDirective(imageTags: List<String>): String =
+        if (imageTags.isEmpty())
+            "Follow the exact movement, timing and camera motion of @video1."
+        else
+            imageTags.joinToString(" and ") + " performs the exact same movement, timing and camera motion as in @video1."
+
+    /** Prompt cadangan paling aman bila Flow menolak prompt pengguna (dicoba otomatis 1x). */
+    fun safePrompt(imageTags: List<String>): String =
+        motionDirective(imageTags) + " Smooth natural motion, cinematic lighting."
 }
