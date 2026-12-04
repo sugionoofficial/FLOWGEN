@@ -1654,7 +1654,7 @@ private fun BulkStepButton(label: String, enabled: Boolean, onClick: () -> Unit)
     }
 }
 
-/** Referensi per item: tambah, daftar, dan penanda @imageN yang menyisip ke prompt. */
+/** Referensi per item: tambah, daftar, dan penanda @imageN / @videoN yang menyisip ke prompt. */
 @Composable
 private fun BulkReferenceSection(
     item: BulkFlowItem,
@@ -1707,8 +1707,9 @@ private fun BulkReferenceSection(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val refTags = FlowReferenceTags.tags(LocalContext.current, item.references, item.referenceNames)
             item.referenceNames.forEachIndexed { i, name ->
-                val tag = "@image${i + 1}"
+                val tag = refTags.getOrNull(i) ?: "@image${i + 1}"
                 FilterChip(
                     selected = item.prompt.contains(tag, ignoreCase = true),
                     onClick = {
