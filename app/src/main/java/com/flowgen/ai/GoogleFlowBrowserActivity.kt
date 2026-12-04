@@ -403,6 +403,33 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             window.__flowgenConsentAccepted = (window.__flowgenConsentAccepted || 0) + 1;
             return 'CLICKED';
           };
+          // ---- Halaman detail aset (/project/<id>/edit/<asset>) ----------------
+          // Bukan tujuan step mana pun sebelum Generate: tekan back (diinspeksi).
+          // Mengembalikan 'ASSET_PAGE_BACK' (diklik), 'INSPECT_WAIT|ASSET_PAGE|…'
+          // (tombol back belum lolos inspeksi) atau null (bukan halaman aset).
+          window.__fgAssetPageBack = function() {
+            if (!/\/edit\//.test(location.pathname)) return null;
+            const btn = Array.from(document.querySelectorAll('button,[role="button"],a'))
+              .filter(cVisible)
+              .find(b => {
+                const icon = cNorm(Array.from(b.querySelectorAll('mat-icon,.mat-icon,.google-symbols')).map(i => i.textContent).join(' '));
+                const aria = cNorm(b.getAttribute('aria-label') || '');
+                return icon === 'arrow_back' || /^(back|kembali|go back|navigate back)$/.test(aria);
+              });
+            if (!btn) {
+              window.__flowgenAssetPageMisses = (window.__flowgenAssetPageMisses || 0) + 1;
+              if (window.__flowgenAssetPageMisses > 6) {
+                window.__flowgenAssetPageMisses = 0;
+                try { history.back(); return 'ASSET_PAGE_BACK'; } catch (e) {}
+              }
+              return 'INSPECT_WAIT|ASSET_PAGE|tombol kembali|belum terlihat';
+            }
+            window.__flowgenAssetPageMisses = 0;
+            const r = window.__fgInspect(btn, 'tombol kembali ke project');
+            if (!r.ok && !r.forceable) return 'INSPECT_WAIT|ASSET_PAGE|tombol kembali ke project|' + r.reason;
+            try { btn.click(); } catch (e) { return 'INSPECT_WAIT|ASSET_PAGE|tombol kembali ke project|klik gagal'; }
+            return 'ASSET_PAGE_BACK';
+          };
           // Mark the inspected element for a native Android touch; Kotlin
           // re-inspects it right before touching, using fresh coordinates.
           window.__fgMark = function(el, label) {
@@ -1091,6 +1118,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         awaitingManualAction = false
         consentManualWaits = 0
         consentPolls = 0
+        assetPageBacks = 0
         rendererRecoveryAttempted = false
         bulkReported = false
         terminalHandled = false
@@ -2284,6 +2312,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var consentManualWaits = 0
     /** Poll inspeksi kartu persetujuan upload (terpisah dari batas attempt upload). */
     private var consentPolls = 0
+    /** Berapa kali FLOWGEN keluar dari halaman detail aset (/edit/) di tugas ini. */
+    private var assetPageBacks = 0
 
     /** Poll from Android because Flow navigation may replace the JavaScript context. */
     /**
@@ -2664,7 +2694,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         val script = """
             (function() {
-              const expected = $namesJson;
+              // Nama ganda ekstensi ("x.mp4.mp4") ditampilkan Flow sebagai "x.mp4".
+              const expected = $namesJson.map(n => String(n || '').replace(/(\.[A-Za-z0-9]{2,5})\1$/, '$1'));
               // Mode Frame awal–akhir: foto pertama = frame awal, kedua = frame akhir.
               const framesMode = $framesModeJs;
               const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -2707,6 +2738,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 || document.querySelector('[contenteditable="true"]');
               const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="option"],mat-option'))
                 .filter(visible);
+              // Halaman detail aset (/edit/…) terbuka — mis. ketukan jatuh ke tile
+              // project. Kembali ke project (tombol back diinspeksi) lalu lanjut.
+              if (!editor || /\/edit\//.test(location.pathname)) {
+                const back = window.__fgAssetPageBack();
+                if (back) return back;
+              }
               if (!editor) return 'PROMPT_EDITOR_WAIT';
               const expectedPrompt = $promptJson;
               const editorText = norm(editor.innerText || editor.textContent || '');
@@ -3102,6 +3139,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   } else {
                     window.__flowgenNoNamePolls = 0;
                   }
+                  // Aset masih "Uploading"/diproses: belum bisa dipasang ke prompt.
+                  // Tunggu (inspeksi ulang) sampai siap — maks. 4 menit sejak upload.
+                  const stillUploading = /(^| )(uploading|mengunggah|processing|memproses)( |$)/.test(labelOf(target))
+                    || !!target.querySelector(spinSel);
+                  if (stillUploading && elapsed < 240000) {
+                    window.__flowgenLastInspect = {t: now, label: 'foto ' + currentName, ok: false,
+                      reason: 'aset masih diunggah Google Flow — menunggu siap', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
+                    window.__flowgenInsertLastTap = now - 1200;
+                    return inspectWait('INSERT');
+                  }
                   const tr = target.getBoundingClientRect();
                   if (tr.top < 0 || tr.bottom > window.innerHeight) {
                     try { target.scrollIntoView({block: 'center'}); } catch (err) {}
@@ -3143,7 +3190,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     tapSequence(target);
                     return 'INSERT_ASSET_JS_TAPPED';
                   }
-                  if (nextTaps >= 5) tapSequence(target);
+                  // Satu jenis ketukan per percobaan (bukan JS + native sekaligus):
+                  // ketukan ganda bisa jatuh ke tile project setelah dialog tertutup
+                  // dan membuka halaman detail aset.
+                  if (nextTaps >= 5 && nextTaps % 2 === 1) {
+                    tapSequence(target);
+                    return 'INSERT_ASSET_JS_TAPPED';
+                  }
                   window.__fgMark(el, chk.label);
                   return 'NATIVE_TAP|' + chk.x + '|' + chk.y + '|INSERT_ASSET';
                 }
@@ -3392,6 +3445,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         )
                     }
                 }
+                "ASSET_PAGE_BACK" -> {
+                    // Halaman detail aset terbuka (ketukan jatuh ke tile project):
+                    // sudah kembali ke project — inspeksi ulang kotak prompt.
+                    assetPageBacks += 1
+                    setTaskStatus(
+                        "Kembali ke project",
+                        "Halaman detail aset terbuka tanpa sengaja — FLOWGEN menekan tombol kembali lalu memeriksa ulang kotak prompt…"
+                    )
+                    if (assetPageBacks < 20) handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 1200L)
+                    else setTaskStatus("Tidak bisa kembali ke project", "Halaman detail aset terus terbuka. Tekan kembali di Flow lalu jalankan generate ulang.", false)
+                }
                 "PROMPT_EDITOR_WAIT", "PROMPT_COMPOSER_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Blok prompt belum terverifikasi", "FLOWGEN tidak dapat memastikan teks prompt tetap terisi setelah memilih foto.", false)
@@ -3571,7 +3635,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             // wrong control. Also maps CSS px → view px via the real viewport.
             val viewportScript = "(function(){var w=window.innerWidth,h=window.innerHeight;" +
                 "var el=document.querySelector('[data-flowgen-tap]');" +
-                "if(!el||!window.__fgInspect)return 'LEGACY,'+w+','+h;" +
+                "if(!el||!el.isConnected)return 'BLOCK,'+w+','+h+',target sudah hilang dari layar';" +
+                "if(!window.__fgInspect)return 'LEGACY,'+w+','+h;" +
                 "var r=window.__fgInspect(el,el.getAttribute('data-flowgen-tap'),{stableMs:0});" +
                 "if(!r.ok)return 'BLOCK,'+w+','+h+','+(r.label+': '+r.reason).split(',').join(' ');" +
                 "return 'OK,'+w+','+h+','+r.x+','+r.y;})()"
@@ -4285,6 +4350,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const prompt = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                 || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                 || document.querySelector('[role="textbox"][contenteditable="true"]');
+              // Halaman detail aset terbuka → kembali ke project dulu (diinspeksi).
+              if ((!prompt || /\/edit\//.test(location.pathname)) && window.__fgAssetPageBack) {
+                if (window.__fgAssetPageBack()) return 'PROMPT_VERIFY_WAIT';
+              }
               const promptNow = prompt ? norm(prompt.innerText||prompt.textContent) : '';
               // Contained, not equal: an inserted photo chip may live inline in the editor.
               if (!prompt || !(promptNow === norm(expectedPrompt) || (norm(expectedPrompt) && promptNow.includes(norm(expectedPrompt))))) return 'PROMPT_VERIFY_WAIT';
