@@ -62,6 +62,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -667,27 +669,26 @@ fun BulkFlowScreen(
         elapsedState.intValue = 0
     }
 
+    // Ringkas: matikan ruang sentuh minimum 48dp bawaan chip/tombol agar rapat.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
     Column(
         Modifier.fillMaxSize().background(BulkBg).padding(padding).verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
-                onClick = onBack, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                onClick = onBack, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                modifier = Modifier.height(28.dp)
             ) {
-                Icon(Icons.Default.ArrowBack, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.ArrowBack, null, tint = BulkAccent, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.size(4.dp))
                 Text("KEMBALI", color = BulkAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.weight(1f))
-            Text("GOOGLE FLOW", color = BulkAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("GOOGLE FLOW", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
-        Text("BULK FLOW STUDIO", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "Satu sistem generate untuk semua akun terpilih. Centang akun, upload referensi, set parameter — sistem mengerjakan generate dan menampilkan hasil yang sukses di-download.",
-            color = BulkMuted, fontSize = 10.sp
-        )
+        Text("BULK FLOW STUDIO", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
 
         // ── PROSES GENERATE (saat berjalan / selesai) ────────────────────────────
         // Satu sistem generate: tampilkan proses yang sedang dikerjakan sistem
@@ -703,12 +704,12 @@ fun BulkFlowScreen(
             // Hasil yang sudah sukses di-download, diurutkan sesuai urutan batch.
             val successResults = BulkFlowController.results.filter { it.success }.sortedBy { it.index }
 
-            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Status + runtime
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (running) {
-                            BulkProcessAnimation(modifier = Modifier.size(26.dp))
+                            BulkProcessAnimation(modifier = Modifier.size(22.dp))
                         } else {
                             Icon(
                                 Icons.Default.Tune, null, tint = if (done) BulkOk else BulkBad,
@@ -720,7 +721,7 @@ fun BulkFlowScreen(
                             Text(
                                 if (running) "MENJALANKAN GENERATE" else if (done) "SELESAI" else "DIBATALKAN",
                                 color = if (running) BulkNeonGreen else if (done) BulkOk else BulkBad,
-                                fontWeight = FontWeight.Bold, fontSize = 12.sp
+                                fontWeight = FontWeight.Bold, fontSize = 11.sp
                             )
                             if (running) {
                                 Spacer(Modifier.height(3.dp))
@@ -729,7 +730,7 @@ fun BulkFlowScreen(
                                 Text("Runtime ${formatRuntime(elapsedState.intValue)} • dikerjakan oleh sistem", color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        Text("$succ ✓ • $fail ✗", color = BulkMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("$succ ✓ • $fail ✗", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
 
                     // Animasi premium blok kecil selama proses berjalan
@@ -760,7 +761,7 @@ fun BulkFlowScreen(
                     if (totalTarget > 0) {
                         LinearProgressIndicator(
                             progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(5.dp),
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
                             color = if (running) BulkNeonGreen else if (done) BulkOk else BulkBad,
                             trackColor = Color(0xFF24242B),
                             strokeCap = StrokeCap.Round
@@ -775,16 +776,16 @@ fun BulkFlowScreen(
                     // ── LIST HASIL YANG SUKSES DI-DOWNLOAD ───────────────────────
                     if (successResults.isNotEmpty()) {
                         Text("HASIL YANG SUKSES DI-DOWNLOAD (${successResults.size})",
-                            color = BulkAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Surface(color = Color(0xFF1B1B22), shape = RoundedCornerShape(10.dp)) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Surface(color = Color(0xFF1B1B22), shape = RoundedCornerShape(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                                 successResults.forEach { r ->
                                     Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.CheckCircle, null, tint = BulkOk, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.size(8.dp))
+                                        Icon(Icons.Default.CheckCircle, null, tint = BulkOk, modifier = Modifier.size(12.dp))
+                                        Spacer(Modifier.size(6.dp))
                                         Text(
                                             "Batch #${r.index + 1} • Akun #${r.slot + 1} • ${r.urls.size} hasil",
                                             color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f)
@@ -807,11 +808,12 @@ fun BulkFlowScreen(
                     if (running) {
                         TextButton(
                             onClick = { BulkFlowController.cancel(context) },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp)
                         ) {
-                            Icon(Icons.Default.Stop, null, tint = BulkBad, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Stop, null, tint = BulkBad, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.size(5.dp))
-                            Text("BATALKAN GENERATE", color = BulkBad, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("BATALKAN GENERATE", color = BulkBad, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Button(
@@ -819,11 +821,12 @@ fun BulkFlowScreen(
                                 BulkFlowController.reset()
                                 elapsedState.intValue = 0
                             },
-                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            modifier = Modifier.fillMaxWidth().height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = BulkPanelAlt),
-                            shape = RoundedCornerShape(9.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("SIAPKAN LAGI", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("SIAPKAN LAGI", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -832,20 +835,20 @@ fun BulkFlowScreen(
 
         // ── AKUN GOOGLE FLOW (kolaps: klik header untuk lihat daftar email) ──────
         if (!busy) {
-            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = BulkPanel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clickable { accountsExpanded = !accountsExpanded },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.AccountCircle, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.AccountCircle, null, tint = BulkAccent, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("AKUN GOOGLE FLOW", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${selectedSlots.size}/${if (FlowPlanLimits.isUnlimited(planTier)) "∞" else maxAccounts.toString()} dipilih", color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         Icon(
                             Icons.Default.ExpandMore, null, tint = BulkMuted,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                     if (accounts.isEmpty()) {
@@ -854,7 +857,7 @@ fun BulkFlowScreen(
                             color = BulkMuted, fontSize = 10.sp
                         )
                     } else if (accountsExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             accounts.forEach { account ->
                                 val checked = selectedSlots.contains(account.slot)
                                 val eligible = FlowPlanLimits.bulkEligible(account)
@@ -863,7 +866,7 @@ fun BulkFlowScreen(
                                     Modifier.fillMaxWidth()
                                         .background(Color(0xFF1A1A20), RoundedCornerShape(8.dp))
                                         .clickable(enabled = !busy && !disabled) { toggleSlot(account.slot) }
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     // Checkbox
@@ -900,8 +903,7 @@ fun BulkFlowScreen(
                         }
                         Text(
                             "Centang akun mana saja yang akan digunakan (maks ${if (FlowPlanLimits.isUnlimited(planTier)) "tanpa batas" else maxAccounts.toString()} sesuai paket). " +
-                                "Hanya akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} yang bisa dipilih. " +
-                                "Satu sistem generate dijalankan ke semua akun terpilih secara paralel.",
+                                "Hanya akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} yang bisa dipilih.",
                             color = BulkMuted, fontSize = 8.sp
                         )
                     } else {
@@ -940,16 +942,16 @@ fun BulkFlowScreen(
             Button(
                 onClick = ::runBulk,
                 enabled = canGenerate,
-                modifier = Modifier.fillMaxWidth().height(43.dp),
-                contentPadding = PaddingValues(8.dp),
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BulkAccent, disabledContainerColor = Color(0xFF633035)
                 ),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(9.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("HASILKAN GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("HASILKAN GENERATE", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             if (!hasActiveSubscription) {
                 Text(
@@ -958,6 +960,7 @@ fun BulkFlowScreen(
                 )
             }
         }
+    }
     }
 }
 
@@ -1118,10 +1121,10 @@ private fun BulkProcessBlocks(
                     cornerRadius = radius, style = Stroke(sw)
                 )
             }
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
             val ph = phase.value
             val bars = 28
             val gap = size.width / bars
@@ -1177,7 +1180,7 @@ private fun BulkProcessBlocks(
         // Informasi proses yang sedang berlangsung di tiap akun (seperti di
         // halaman Generate Google Flow): tahap, detail, dan lama batch.
         if (processes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 processes.take(MAX_PROCESS_ROWS).forEachIndexed { i, p ->
                     fun rowGlow() = (kotlin.math.sin(phase.value * 2f - i * 0.9f) + 1f) / 2f
                     Row(
@@ -1193,7 +1196,7 @@ private fun BulkProcessBlocks(
                                     cornerRadius = radius, style = Stroke(sw)
                                 )
                             }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BulkMiniSpinner(Modifier.size(12.dp)) { phase.value + i * 0.7f }
@@ -1264,17 +1267,17 @@ private fun BulkGenerateCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = BulkPanel),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(10.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Tune, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(7.dp))
-                Text("PARAMETER GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Icon(Icons.Default.Tune, null, tint = BulkAccent, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("PARAMETER GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
 
             // Tipe
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf(BulkFlowType.IMAGE, BulkFlowType.VIDEO).forEach { option ->
                     FilterChip(
                         selected = item.type == option,
@@ -1286,10 +1289,11 @@ private fun BulkGenerateCard(
                         },
                         label = {
                             Text(
-                                if (option == BulkFlowType.IMAGE) "Image" else "Video", fontSize = 10.sp
+                                if (option == BulkFlowType.IMAGE) "Image" else "Video", fontSize = 9.sp
                             )
                         },
                         enabled = editable,
+                        modifier = Modifier.height(26.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
                             selectedLabelColor = Color.White, labelColor = BulkMuted
@@ -1314,6 +1318,7 @@ private fun BulkGenerateCard(
                         onClick = { if (editable) onChange(item.copy(ratio = ratio)) },
                         label = { Text(ratio, fontSize = 9.sp) },
                         enabled = editable,
+                        modifier = Modifier.height(24.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
                             selectedLabelColor = Color.White, labelColor = BulkMuted
@@ -1346,14 +1351,15 @@ private fun BulkGenerateCard(
                 value = item.prompt,
                 onValueChange = { if (editable) onChange(item.copy(prompt = it)) },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Prompt", fontSize = 11.sp) },
+                label = { Text("Prompt", fontSize = 10.sp) },
                 placeholder = { Text("Instruksi gambar/video untuk item ini...", fontSize = 10.sp) },
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
                 minLines = 2,
                 maxLines = 4,
                 enabled = editable,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(8.dp)
             )
-            Text("${item.prompt.length} karakter", color = BulkMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+            Text("${item.prompt.length} karakter", color = BulkMuted, fontSize = 8.sp, modifier = Modifier.align(Alignment.End))
         }
     }
 }
@@ -1394,20 +1400,20 @@ private fun BulkOutputCard(
     }
     Surface(
         color = Color(0xFF1B1B22),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth()
-            .border(1.dp, BulkAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .border(1.dp, BulkAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("OUTPUT", color = BulkMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("OUTPUT", color = BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.size(6.dp))
                 Text(
                     if (planTier == FlowPlanTier.NONE) "TANPA PAKET" else "${planTier.label} BULK",
-                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.weight(1f))
-                Icon(Icons.Default.CheckCircle, null, tint = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkOk, modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.CheckCircle, null, tint = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkOk, modifier = Modifier.size(12.dp))
             }
             val enabledInput = editable && (maxOutput == null || maxOutput > 0)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1417,10 +1423,10 @@ private fun BulkOutputCard(
                         onChange(item.copy(output = v, customOutput = v.toString()))
                     },
                     enabled = enabledInput && current > 1,
-                    modifier = Modifier.size(width = 40.dp, height = 36.dp),
+                    modifier = Modifier.size(width = 34.dp, height = 30.dp),
                     contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) { Text("−", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    shape = RoundedCornerShape(7.dp)
+                ) { Text("−", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                 OutlinedTextField(
                     value = item.customOutput.ifBlank { if (item.output > 0) item.output.toString() else "" },
                     onValueChange = { raw ->
@@ -1433,6 +1439,7 @@ private fun BulkOutputCard(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     enabled = enabledInput,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
                     label = { Text("Jumlah $unit (1–${maxOutput ?: "∞"})", fontSize = 9.sp) },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
@@ -1453,12 +1460,12 @@ private fun BulkOutputCard(
                         onChange(item.copy(output = v, customOutput = v.toString()))
                     },
                     enabled = enabledInput && (maxOutput == null || current < maxOutput),
-                    modifier = Modifier.size(width = 40.dp, height = 36.dp),
+                    modifier = Modifier.size(width = 34.dp, height = 30.dp),
                     contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) { Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    shape = RoundedCornerShape(7.dp)
+                ) { Text("+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
-            Text(formula, color = BulkAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(formula, color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
             if (isVideo) {
                 Text(
                     "Omni 1.1 flash ×3 • Omni 1.2 flash ×2 • Veo ×5 per akun (credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}).",
@@ -1484,19 +1491,19 @@ private fun BulkReferenceSection(
         Button(
             onClick = onAdd,
             enabled = editable,
-            modifier = Modifier.fillMaxWidth().height(34.dp),
-            contentPadding = PaddingValues(6.dp),
+            modifier = Modifier.fillMaxWidth().height(30.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
-            shape = RoundedCornerShape(9.dp)
+            shape = RoundedCornerShape(8.dp)
         ) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp), tint = BulkAccent)
+            Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp), tint = BulkAccent)
             Spacer(Modifier.size(5.dp))
             Text("UPLOAD REFERENSI (dari mana saja)", fontSize = 9.sp)
         }
         return
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         item.referenceNames.forEachIndexed { i, name ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Image, null, tint = BulkAccent, modifier = Modifier.size(13.dp))
@@ -1531,6 +1538,7 @@ private fun BulkReferenceSection(
                         }
                     },
                     label = { Text("$tag • ${name.take(14)}", fontSize = 8.sp) },
+                    modifier = Modifier.height(24.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = BulkAccent.copy(alpha = 0.2f),
                         selectedLabelColor = Color.White, labelColor = BulkMuted
@@ -1541,10 +1549,10 @@ private fun BulkReferenceSection(
         Button(
             onClick = onAdd,
             enabled = editable,
-            modifier = Modifier.fillMaxWidth().height(32.dp),
-            contentPadding = PaddingValues(5.dp),
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
-            shape = RoundedCornerShape(9.dp)
+            shape = RoundedCornerShape(8.dp)
         ) {
             Text("TAMBAH REFERENSI LAIN", fontSize = 9.sp)
         }
@@ -1563,15 +1571,15 @@ private fun BulkModelDropdown(
         Surface(
             modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { expanded = true },
             color = Color(0xFF222229),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(8.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF44444D))
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(selectedModel, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                Icon(Icons.Default.ExpandMore, null, tint = BulkAccent, modifier = Modifier.size(16.dp))
+                Text(selectedModel, color = Color.White, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.ExpandMore, null, tint = BulkAccent, modifier = Modifier.size(14.dp))
             }
         }
         DropdownMenu(
