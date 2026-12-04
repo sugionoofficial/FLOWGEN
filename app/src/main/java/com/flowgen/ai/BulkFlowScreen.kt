@@ -259,6 +259,7 @@ object BulkFlowController {
         }
     }
 
+    /** Receiver hasil batch didaftarkan sekali per proses (applicationContext). */
     private var resultReceiverRegistered = false
 
     /**
