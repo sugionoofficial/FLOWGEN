@@ -1,11 +1,11 @@
 {
-  "versionCode": 82,
-  "versionName": "0.4.69",
+  "versionCode": 83,
+  "versionName": "0.4.70",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center → Dashboard: tambah/edit contoh video kini mendukung upload video dari perangkat (maksimal 1 menit, 100 MB) dengan progres unggah. Perbaikan tambah/edit/hapus contoh video, kategori lebih mudah dipilih, dan pemutar contoh video lebih stabil.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.69/flowgen-0.4.69.apk",
-  "sha256": "5d8d730b67cd885893a0e96fb871b9cf99ed775b5a41497eb15462125936115c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.69",
-  "updatedAt": "2026-12-04T11:07:21Z"
+  "releaseNotes": "Admin Center → Dashboard: kartu progres akun kini bisa digeser ke samping (carousel) sehingga tidak memanjang ke bawah. Statistik Gambar/Video/Music kini sinkron otomatis dengan hasil generate sebenarnya dari riwayat, plus tombol Sinkron untuk owner/admin.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.70/flowgen-0.4.70.apk",
+  "sha256": "b808de4a591fa0f6ae4454b98b9087f5bc4bf7a8b85e8b360ca256b4cc3926bb",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.70",
+  "updatedAt": "2026-12-04T11:23:07Z"
 }
