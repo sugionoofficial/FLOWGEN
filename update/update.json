@@ -1,11 +1,11 @@
 {
-  "versionCode": 88,
-  "versionName": "0.4.75",
+  "versionCode": 89,
+  "versionName": "0.4.76",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "History kini punya tombol COPY untuk menyalin prompt dan USE untuk memakai ulang parameter + prompt di halaman Generate (gambar, video, musik, termasuk Bulk). Foto referensi yang sudah expired otomatis dikosongkan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.75/flowgen-0.4.75.apk",
-  "sha256": "53a65fa4f7ca74e0a408f6f4463b253e9ed406c55b292b6adbedf82301291fa1",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.75",
-  "updatedAt": "2026-12-04T14:26:45Z"
+  "releaseNotes": "Tools baru: Potong Video & Ambil Gambar. Potong bagian video tanpa menurunkan kualitas (lossless) dan simpan gambar JPG/PNG resolusi asli dari detik manapun.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.76/flowgen-0.4.76.apk",
+  "sha256": "c188103767885ede05100d6ae7b60b86e4f95b90dfde266c6ce9d79f3887fb32",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.76",
+  "updatedAt": "2026-12-04T14:42:54Z"
 }
