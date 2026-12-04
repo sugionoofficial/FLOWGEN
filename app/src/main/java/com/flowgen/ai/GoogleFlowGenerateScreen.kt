@@ -67,6 +67,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -77,7 +82,7 @@ private val GenerateMuted = Color(0xFF96969F)
 /** Hijau terang untuk proses yang sedang berjalan. */
 private val GenerateProcessGreen = Color(0xFF39FF88)
 
-private enum class FlowGenerateType { IMAGE, VIDEO }
+private enum class FlowGenerateType { IMAGE, VIDEO, MOTION }
 
 @Composable
 fun GoogleFlowGenerateScreen(
@@ -314,6 +319,30 @@ private fun GoogleFlowGenerateContent(
     var prompt by remember { mutableStateOf("") }
     val references = remember { mutableStateListOf<Uri>() }
     val referenceNames = remember { mutableStateListOf<String>() }
+    // ===== MOTION: video referensi hanya untuk gerakan =====
+    var motionUri by remember { mutableStateOf<Uri?>(null) }
+    var motionName by remember { mutableStateOf("") }
+    var motionKeepAudio by remember { mutableStateOf(true) }
+    var motionPreparing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            motionUri = uri
+            motionName = resolveReferenceDisplayName(context, uri)
+        }
+    }
+    val imageReferencePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri ->
+            if (!references.contains(uri)) {
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                references.add(uri)
+                referenceNames.add(resolveReferenceDisplayName(context, uri))
+            }
+        }
+    }
 
     val referencePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -411,7 +440,7 @@ private fun GoogleFlowGenerateContent(
     val videoCreditEach = FlowVideoParams.creditPerOutput(videoModel, videoRes, videoDuration)
     val videoCreditTotal = videoCreditEach * videoOutput
     // Credit minimal untuk generate: video = credit kombinasi × output.
-    val requiredCredit = if (type == FlowGenerateType.VIDEO) videoCreditTotal else 0
+    val requiredCredit = if (type != FlowGenerateType.IMAGE) videoCreditTotal else 0
     // Credit akun yang dipilih saat ini (-1 = belum terbaca → tidak dibatasi).
     val activeCredit = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }?.creditNumber ?: -1
     fun affordable(model: String, res: String, dur: Int, out: Int): Boolean =
@@ -488,7 +517,7 @@ private fun GoogleFlowGenerateContent(
                                             selectedAccounts.clear()
                                             selectedAccounts.add(account.slot)
                                             // Syarat generate video: credit ≥ total credit model × output.
-                                            if (type == FlowGenerateType.VIDEO &&
+                                            if (type != FlowGenerateType.IMAGE &&
                                                 account.creditNumber in 0 until requiredCredit) {
                                                 android.widget.Toast.makeText(
                                                     context,
@@ -533,12 +562,12 @@ private fun GoogleFlowGenerateContent(
                         Text("JENIS GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf(FlowGenerateType.IMAGE, FlowGenerateType.VIDEO).forEach { option ->
+                        listOf(FlowGenerateType.IMAGE, FlowGenerateType.VIDEO, FlowGenerateType.MOTION).forEach { option ->
                             val selected = type == option
                             FilterChip(
                                 selected = selected,
                                 onClick = { type = option },
-                                label = { Text(if (option == FlowGenerateType.IMAGE) "Generate Image" else "Generate Video", fontSize = 9.sp) },
+                                label = { Text(when (option) { FlowGenerateType.IMAGE -> "Generate Image"; FlowGenerateType.VIDEO -> "Generate Video"; FlowGenerateType.MOTION -> "Motion" }, fontSize = 9.sp) },
                                 modifier = Modifier.height(26.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
@@ -566,6 +595,12 @@ private fun GoogleFlowGenerateContent(
                             }
                         }
                         Text(videoMode.hint, color = GenerateMuted, fontSize = 8.sp)
+                    }
+                    if (type == FlowGenerateType.MOTION) {
+                        Text(
+                            "Motion: video referensi diedit dulu (audio dihapus, durasi dipotong) — Flow hanya meniru GERAKANNYA. Suara asli ditempel ke video hasil.",
+                            color = GenerateMuted, fontSize = 8.sp
+                        )
                     }
                     CompactSectionLabel("MODEL")
                     ModelDropdown(
@@ -607,7 +642,7 @@ private fun GoogleFlowGenerateContent(
                             )
                         }
                     }
-                    if (type == FlowGenerateType.VIDEO) {
+                    if (type != FlowGenerateType.IMAGE) {
                         val resList = FlowVideoParams.resolutionsFor(videoModel)
                         CompactSectionLabel(if (resList.isEmpty()) "DURASI" else "RESOLUSI • DURASI")
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -672,7 +707,7 @@ private fun GoogleFlowGenerateContent(
                             )
                         }
                     }
-                    if (type == FlowGenerateType.VIDEO) {
+                    if (type != FlowGenerateType.IMAGE) {
                         Surface(color = Color(0xFF241A1B), shape = RoundedCornerShape(8.dp)) {
                             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
@@ -701,7 +736,52 @@ private fun GoogleFlowGenerateContent(
             Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    if (framesMode) {
+                    if (type == FlowGenerateType.MOTION) {
+                        MotionSlotRow(
+                            name = motionName,
+                            onPick = { motionPicker.launch(arrayOf("video/*")) },
+                            onClear = { motionUri = null; motionName = "" }
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("TEMPEL SUARA ASLI KE HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text(if (motionKeepAudio) "Audio video referensi menggantikan audio hasil Flow" else "Audio hasil Flow dipertahankan", color = GenerateMuted, fontSize = 8.sp)
+                            }
+                            Switch(
+                                checked = motionKeepAudio,
+                                onCheckedChange = { motionKeepAudio = it },
+                                modifier = Modifier.height(22.dp),
+                                colors = SwitchDefaults.colors(checkedTrackColor = GenerateAccent)
+                            )
+                        }
+                        Button(
+                            onClick = { imageReferencePicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth().height(30.dp),
+                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.size(5.dp))
+                            Text("FOTO KARAKTER (OPSIONAL)", fontSize = 9.sp)
+                        }
+                        val motionImages = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                        motionImages.forEachIndexed { n, index ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Image, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.size(5.dp))
+                                Text("@image${n + 1} • " + referenceNames[index], color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(onClick = {
+                                    references.removeAt(index)
+                                    referenceNames.removeAt(index)
+                                }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
+                            }
+                        }
+                        Text(
+                            "Prompt otomatis ditambah: " + FlowMotion.motionDirective(motionImages.indices.map { "@image${it + 1}" }),
+                            color = GenerateMuted, fontSize = 7.sp, maxLines = 3, overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (framesMode) {
                         FrameSlotRow(
                             label = "FRAME AWAL",
                             required = true,
@@ -790,7 +870,7 @@ private fun GoogleFlowGenerateContent(
                     }
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
                     // Syarat generate video: credit ≥ credit model × output. Image tetap bisa.
-                    if (type == FlowGenerateType.VIDEO &&
+                    if (type != FlowGenerateType.IMAGE &&
                         selectedAccount?.creditNumber?.let { it in 0 until requiredCredit } == true) {
                         android.widget.Toast.makeText(
                             context,
@@ -803,39 +883,84 @@ private fun GoogleFlowGenerateContent(
                         android.widget.Toast.makeText(context, "Pilih FRAME AWAL dulu untuk mode Frame Awal–Akhir.", android.widget.Toast.LENGTH_LONG).show()
                         return@Button
                     }
-                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else references.toList()
-                    val taskRefNames: List<String> = if (framesMode) {
-                        listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
-                    } else referenceNames.toList()
                     val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
-                    val taskJson = JSONObject()
-                        .put("taskId", java.util.UUID.randomUUID().toString())
-                        .put("type", type.name)
+                    val newTaskId = java.util.UUID.randomUUID().toString()
+                    fun buildTask(taskRefs: List<Uri>, taskRefNames: List<String>, taskPrompt: String, motionAudio: String): String = JSONObject()
+                        .put("taskId", newTaskId)
+                        .put("type", if (type == FlowGenerateType.MOTION) FlowGenerateType.VIDEO.name else type.name)
+                        .put("motion", type == FlowGenerateType.MOTION)
+                        .put("motionAudio", motionAudio)
                         .put("model", selectedModel)
                         .put("ratio", selectedRatio)
                         .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
-                        .put("duration", if (type == FlowGenerateType.VIDEO) videoDuration.toString() else "")
-                        .put("videoMode", if (type == FlowGenerateType.VIDEO) videoMode.code else "")
-                        .put("resolution", if (type == FlowGenerateType.VIDEO) videoRes else "")
-                        .put("credits", if (type == FlowGenerateType.VIDEO) videoCreditTotal else 0)
+                        .put("duration", if (type != FlowGenerateType.IMAGE) videoDuration.toString() else "")
+                        .put("videoMode", when (type) { FlowGenerateType.VIDEO -> videoMode.code; FlowGenerateType.MOTION -> FlowVideoMode.INGREDIENTS.code; else -> "" })
+                        .put("resolution", if (type != FlowGenerateType.IMAGE) videoRes else "")
+                        .put("credits", if (type != FlowGenerateType.IMAGE) videoCreditTotal else 0)
                         .put("frameRoles", JSONArray(if (framesMode) listOfNotNull(frameStartUri?.let { "start" }, frameEndUri?.let { "end" }) else emptyList<String>()))
-                        .put("prompt", prompt.trim())
+                        .put("prompt", taskPrompt)
                         .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
                         .put("accountSlot", selectedAccount?.slot ?: -1)
                         .put("references", JSONArray(taskRefs.map { it.toString() }))
                         .put("referenceNames", JSONArray(taskRefNames))
                         .toString()
-                    onStartGoogleFlowGeneration(accountRef, taskJson)
+                    if (type == FlowGenerateType.MOTION) {
+                        val source = motionUri
+                        if (source == null) {
+                            android.widget.Toast.makeText(context, "Pilih VIDEO GERAKAN dulu untuk Motion.", android.widget.Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val imgIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                        val imgUris = imgIdx.map { references[it] }
+                        val imgNames = imgIdx.map { referenceNames[it] }
+                        val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" })
+                        val finalPrompt = (prompt.trim() + " " + directive).trim()
+                        val keepAudio = motionKeepAudio
+                        motionPreparing = true
+                        scope.launch {
+                            val prepared = runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    FlowMotion.prepare(context, source, videoDuration, newTaskId)
+                                }
+                            }
+                            motionPreparing = false
+                            prepared.onSuccess { p ->
+                                if (keepAudio && p.audioPath.isBlank()) {
+                                    android.widget.Toast.makeText(context, "Video gerakan tidak punya audio yang bisa disalin — hasil memakai audio Flow.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                                // Video gerakan (tanpa audio) = @video1; foto karakter = @image1…
+                                onStartGoogleFlowGeneration(
+                                    accountRef,
+                                    buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "")
+                                )
+                            }.onFailure { e ->
+                                android.widget.Toast.makeText(context, "Gagal menyiapkan video gerakan: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        return@Button
+                    }
+                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else references.toList()
+                    val taskRefNames: List<String> = if (framesMode) {
+                        listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
+                    } else referenceNames.toList()
+                    onStartGoogleFlowGeneration(accountRef, buildTask(taskRefs, taskRefNames, prompt.trim(), ""))
                 },
-                enabled = selectedAccounts.isNotEmpty() && prompt.isNotBlank(),
+                enabled = selectedAccounts.isNotEmpty() && !motionPreparing &&
+                    (if (type == FlowGenerateType.MOTION) motionUri != null else prompt.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().height(38.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent, disabledContainerColor = Color(0xFF633035)),
                 shape = RoundedCornerShape(9.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (motionPreparing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.size(6.dp))
+                    Text("MENGEDIT VIDEO GERAKAN…", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
             // Ruang untuk notifikasi/progres di bagian bawah layar.
             Spacer(Modifier.height(64.dp))
@@ -925,6 +1050,29 @@ private fun FrameSlotRow(label: String, required: Boolean, name: String, onPick:
         Column(Modifier.weight(1f)) {
             Text(label + if (required) " • wajib" else " • opsional", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             Text(name.ifBlank { "Belum dipilih" }, color = GenerateMuted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (name.isNotBlank()) {
+            TextButton(onClick = onClear, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
+                Text("HAPUS", color = GenerateMuted, fontSize = 8.sp)
+            }
+        }
+        TextButton(onClick = onPick, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
+            Text(if (name.isBlank()) "PILIH" else "GANTI", color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun MotionSlotRow(name: String, onPick: () -> Unit, onClear: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF1F1F25), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Movie, null, tint = if (name.isNotBlank()) GenerateAccent else GenerateMuted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.size(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text("VIDEO GERAKAN • wajib (@video1)", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(name.ifBlank { "Belum dipilih — hanya gerakannya yang dipakai" }, color = GenerateMuted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (name.isNotBlank()) {
             TextButton(onClick = onClear, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
