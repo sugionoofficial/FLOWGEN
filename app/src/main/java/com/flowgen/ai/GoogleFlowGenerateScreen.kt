@@ -49,6 +49,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -227,15 +229,15 @@ private fun GoogleFlowGenerateContent(
     if (!showFlowWorkspace) {
         Column(
             Modifier.fillMaxSize().background(GenerateBg).padding(padding)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("GENERATE", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("GENERATE", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 if (updateAvailable) {
                     Text(
                         text = "Pembaruan tersedia",
@@ -255,13 +257,13 @@ private fun GoogleFlowGenerateContent(
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
-                shape = RoundedCornerShape(13.dp)
+                shape = RoundedCornerShape(10.dp)
             ) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, tint = GenerateAccent, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.size(10.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PlayArrow, null, tint = GenerateAccent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("GOOGLE FLOW", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("GOOGLE FLOW", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(if (enabled) "Generate Image & Generate Video" else "Google Flow sedang dinonaktifkan", color = GenerateMuted, fontSize = 10.sp)
                     }
                     Text("BUKA  ›", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -321,12 +323,14 @@ private fun GoogleFlowGenerateContent(
 
     Column(
         Modifier.fillMaxSize().background(GenerateBg).padding(padding)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+      // Ringkas: matikan ruang sentuh minimum 48dp bawaan chip agar jarak rapat.
+      CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { showFlowWorkspace = false }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                Icon(Icons.Default.ArrowBack, null, tint = GenerateAccent, modifier = Modifier.size(16.dp))
+            TextButton(onClick = { showFlowWorkspace = false }, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)) {
+                Icon(Icons.Default.ArrowBack, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.size(4.dp))
                 Text("KEMBALI", color = GenerateAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
@@ -337,26 +341,26 @@ private fun GoogleFlowGenerateContent(
         if (!enabled) {
             GenerateInfoCard("Google Flow dinonaktifkan", "Aktifkan fitur Google Flow melalui konfigurasi aplikasi.")
         } else {
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clickable { accountsExpanded = !accountsExpanded },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.AccountCircle, null, tint = GenerateAccent, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.AccountCircle, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("AKUN GOOGLE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("AKUN GOOGLE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${selectedAccounts.size} dipilih", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         Icon(
                             Icons.Default.ExpandMore, null, tint = GenerateMuted,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                     if (savedAccounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan melalui menu AKUN → Google Flow.", color = GenerateMuted, fontSize = 10.sp)
                     } else if (accountsExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             savedAccounts.forEach { account ->
                                 val accountLabel = account.email.ifBlank { "Akun #${account.slot + 1} • belum login" }
                                 Row(
@@ -374,7 +378,7 @@ private fun GoogleFlowGenerateContent(
                                                     android.widget.Toast.LENGTH_LONG
                                                 ).show()
                                             }
-                                        }.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        }.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
@@ -403,21 +407,21 @@ private fun GoogleFlowGenerateContent(
                 }
             }
 
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, null, tint = GenerateAccent, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Tune, null, tint = GenerateAccent, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("JENIS GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("JENIS GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf(FlowGenerateType.IMAGE, FlowGenerateType.VIDEO).forEach { option ->
                             val selected = type == option
                             FilterChip(
                                 selected = selected,
                                 onClick = { type = option },
-                                label = { Text(if (option == FlowGenerateType.IMAGE) "Generate Image" else "Generate Video", fontSize = 10.sp) },
-                                modifier = Modifier.height(34.dp),
+                                label = { Text(if (option == FlowGenerateType.IMAGE) "Generate Image" else "Generate Video", fontSize = 9.sp) },
+                                modifier = Modifier.height(26.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
                                     selectedLabelColor = Color.White,
@@ -441,7 +445,7 @@ private fun GoogleFlowGenerateContent(
                                 selected = selectedRatio == ratio,
                                 onClick = { if (type == FlowGenerateType.IMAGE) imageRatio = ratio else videoRatio = ratio },
                                 label = { Text(ratio, fontSize = 9.sp) },
-                                modifier = Modifier.height(29.dp),
+                                modifier = Modifier.height(24.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
                                     selectedLabelColor = Color.White,
@@ -452,15 +456,15 @@ private fun GoogleFlowGenerateContent(
                     }
                     CompactSectionLabel("OUTPUT")
                     val selectedOutput = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         (1..4).forEach { output ->
                             FilterChip(
                                 selected = selectedOutput == output,
                                 onClick = {
                                     if (type == FlowGenerateType.IMAGE) imageOutput = output else videoOutput = output
                                 },
-                                label = { Text(output.toString(), fontSize = 10.sp) },
-                                modifier = Modifier.height(30.dp),
+                                label = { Text(output.toString(), fontSize = 9.sp) },
+                                modifier = Modifier.height(24.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
                                     selectedLabelColor = Color.White,
@@ -471,7 +475,7 @@ private fun GoogleFlowGenerateContent(
                     }
                     if (type == FlowGenerateType.VIDEO) {
                         Surface(color = Color(0xFF241A1B), shape = RoundedCornerShape(8.dp)) {
-                            Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 10.sp, modifier = Modifier.padding(9.dp))
+                            Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                     } else {
                         Text(durationInfo, color = GenerateMuted, fontSize = 9.sp)
@@ -479,19 +483,19 @@ private fun GoogleFlowGenerateContent(
                 }
             }
 
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     Button(
                         onClick = { referencePicker.launch(arrayOf("image/*", "video/*")) },
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                        contentPadding = PaddingValues(7.dp),
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
-                        shape = RoundedCornerShape(9.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.size(5.dp))
-                        Text("UPLOAD IMAGE / VIDEO REFERENSI", fontSize = 10.sp)
+                        Text("UPLOAD IMAGE / VIDEO REFERENSI", fontSize = 9.sp)
                     }
                     if (referenceNames.isNotEmpty()) {
                         referenceNames.forEachIndexed { index, name ->
@@ -518,7 +522,7 @@ private fun GoogleFlowGenerateContent(
                                         prompt = if (prompt.isBlank()) tag else prompt.trimEnd() + " " + tag
                                     },
                                     label = { Text("$tag • ${name.take(14)}", fontSize = 9.sp) },
-                                    modifier = Modifier.height(30.dp),
+                                    modifier = Modifier.height(24.dp),
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
                                         selectedLabelColor = Color.White,
@@ -532,13 +536,14 @@ private fun GoogleFlowGenerateContent(
                         value = prompt,
                         onValueChange = { prompt = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Prompt", fontSize = 11.sp) },
+                        label = { Text("Prompt", fontSize = 10.sp) },
                         placeholder = { Text("Tulis instruksi gambar atau video...", fontSize = 10.sp) },
-                        minLines = 3,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                        minLines = 2,
                         maxLines = 5,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(8.dp)
                     )
-                    Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End))
+                    Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 8.sp, modifier = Modifier.align(Alignment.End))
                 }
             }
 
@@ -578,18 +583,19 @@ private fun GoogleFlowGenerateContent(
                     onStartGoogleFlowGeneration(accountRef, taskJson)
                 },
                 enabled = selectedAccounts.isNotEmpty() && prompt.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(43.dp),
-                contentPadding = PaddingValues(8.dp),
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent, disabledContainerColor = Color(0xFF633035)),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(9.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
             // Ruang untuk notifikasi/progres di bagian bawah layar.
-            Spacer(Modifier.height(72.dp))
+            Spacer(Modifier.height(64.dp))
         }
+      }
     }
 }
 
@@ -624,15 +630,15 @@ private fun ModelDropdown(
         Surface(
             modifier = Modifier.fillMaxWidth().clickable { expanded = true },
             color = Color(0xFF222229),
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(8.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF44444D))
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(selectedModel, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                Text("⌄", color = GenerateAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(selectedModel, color = Color.White, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                Text("⌄", color = GenerateAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
         DropdownMenu(
@@ -655,7 +661,7 @@ private fun ModelDropdown(
 
 @Composable
 private fun CompactSectionLabel(label: String) {
-    Text(label, color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+    Text(label, color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
 }
 
 @Composable
