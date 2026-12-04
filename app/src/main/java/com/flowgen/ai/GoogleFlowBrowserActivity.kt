@@ -149,6 +149,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     // Poll budget for the post-upload insert phase (prompt + → tap photo). Kept
     // separate from `attempt` so the ≥60 s upload wait can't exhaust it.
     private var insertPolls = 0
+    /** Berapa kali fase sisip diulang karena chip video tidak ada saat validasi Generate. */
+    private var referenceReinserts = 0
     private var taskInspectView: TextView? = null
     private var inspectTickerRunning = false
     /** Teks target inspect-before-act terakhir (juga untuk panel inspeksi Bulk). */
@@ -191,8 +193,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      */
     private val inspectorJs = """
         (function(){
-          if (window.__fgInspectV === 6) return;
-          window.__fgInspectV = 6;
+          if (window.__fgInspectV === 7) return;
+          window.__fgInspectV = 7;
           window.__fgRects = new WeakMap();
           window.__fgFails = {};
           window.__fgFailSince = {};
@@ -487,6 +489,46 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             '.prompt-box-body,.base-prompt-box,flow-base-prompt-box,[role="textbox"],.cdk-overlay-container,[role="dialog"]'
           );
           const gKey = el => el.currentSrc || el.src || el.getAttribute('src') || el.poster || '';
+          // Semua identitas media: video Flow awalnya hanya punya poster, lalu
+          // currentSrc/src terisi saat dimuat — tile referensi lama TIDAK boleh
+          // terbaca sebagai hasil baru hanya karena kuncinya berubah.
+          const gNormKey = k => String(k || '').split('#')[0].replace(/=[swh][0-9]+[^/]*$/, '').split('?')[0];
+          const gKeys = el => {
+            const raw = [el.currentSrc, el.src, el.getAttribute('src'), el.poster, el.getAttribute('poster')]
+              .concat(Array.from(el.querySelectorAll ? el.querySelectorAll('source') : []).map(x => x.src || x.getAttribute('src')))
+              .filter(k => k && !String(k).startsWith('data:'));
+            const out = [];
+            raw.forEach(k => { out.push(String(k)); const n = gNormKey(k); if (n && n !== k) out.push(n); });
+            return out;
+          };
+          // Tile aset unggahan (referensi) menampilkan NAMA FILE (mis. "motion-ab12.mp4",
+          // "images (3).jpeg"); tile hasil generate menampilkan prompt. Media di tile
+          // bernama file tidak pernah dihitung sebagai hasil.
+          const gFileRe = /\.(mp4|m4v|mov|3gp|3g2|avi|webm|mkv|mpe?g|png|jpe?g|webp|gif|heic|heif)$/i;
+          const gIsUploadTile = el => {
+            if (!window.__flowgenRefNames) {
+              try { window.__flowgenRefNames = JSON.parse(localStorage.getItem('flowgen:refNames') || '[]'); } catch (e) { window.__flowgenRefNames = []; }
+            }
+            const names = (window.__flowgenRefNames || []).map(gNorm).filter(Boolean);
+            let n = el.parentElement;
+            for (let d = 0; n && d < 7; d++, n = n.parentElement) {
+              if (n === document.body) break;
+              const big = Array.from(n.querySelectorAll('img,video')).filter(m => {
+                const r = m.getBoundingClientRect(); return r.width >= 64 && r.height >= 64;
+              });
+              if (big.length > 1 && !big.every(m => m === el || el.contains(m) || m.contains(el))) break;
+              const isFile = t => !!t && t.length <= 120 && (names.includes(t) || (gFileRe.test(t) && t.split(' ').length <= 6));
+              const leaves = Array.from(n.querySelectorAll('*')).filter(x => x.children.length === 0)
+                .map(x => gNorm(x.textContent)).filter(Boolean);
+              const lbl = gNorm((n.getAttribute && (n.getAttribute('aria-label') || n.getAttribute('title'))) || '');
+              const hasFile = leaves.some(isFile) || isFile(lbl);
+              // Tile hasil memuat teks prompt panjang — bukan tile unggahan walau
+              // mungkin menyebut nama file referensi.
+              const hasPromptText = leaves.some(t => t.length > 40 && !isFile(t));
+              if (hasFile) return !hasPromptText;
+            }
+            return false;
+          };
           const gMedia = () => Array.from(document.querySelectorAll('img,video')).filter(el => {
             if (!gVisible(el) || gInComposer(el)) return false;
             const r = el.getBoundingClientRect();
@@ -548,13 +590,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
           };
           window.__fgGenSnapshot = function() {
             window.__flowgenPolicyBaseline = window.__fgPolicyCount();
-            const keys = Array.from(document.querySelectorAll('img,video')).map(gKey).filter(Boolean);
+            const keys = [];
+            Array.from(document.querySelectorAll('img,video')).forEach(el => {
+              const ks = gKeys(el);
+              ks.forEach(k => keys.push(k));
+              // Media tanpa sumber saat Generate (video lazy) ditandai: sumbernya nanti
+              // terisi tapi tetap media LAMA (mis. tile video referensi).
+              if (!ks.length) { try { el.setAttribute('data-fg-base', 'empty'); } catch (e) {} }
+            });
             window.__flowgenBaselineMedia = keys;
             window.__flowgenBaselineProgress = gProgCount();
             window.__flowgenRetryBaselineAtSubmit = gRetryCount();
             window.__flowgenGenerateAt = Date.now();
             try {
-              localStorage.setItem('flowgen:baselineMedia', JSON.stringify(keys.slice(-500)));
+              localStorage.setItem('flowgen:baselineMedia', JSON.stringify(keys.slice(-1500)));
               localStorage.setItem('flowgen:baselineMeta', JSON.stringify({
                 p: window.__flowgenBaselineProgress, r: window.__flowgenRetryBaselineAtSubmit, t: window.__flowgenGenerateAt,
                 pc: window.__flowgenPolicyBaseline
@@ -574,7 +623,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               } catch (e) { window.__flowgenBaselineMedia = []; }
             }
             const base = new Set(window.__flowgenBaselineMedia || []);
-            const fresh = gMedia().filter(el => !base.has(gKey(el)));
+            const fresh = gMedia().filter(el =>
+              el.getAttribute('data-fg-base') !== 'empty' && !gKeys(el).some(k => base.has(k)) && !gIsUploadTile(el));
             const ready = fresh.filter(el => el.tagName === 'VIDEO'
               ? (el.readyState >= 2 || !!el.poster)
               : (el.complete && (el.naturalWidth > 0 || el.naturalWidth === undefined)));
@@ -1163,6 +1213,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         lastReferenceFeedAt = 0L
         allowReferenceRefeed = false
         settingsRecheckCount = 0
+        referenceReinserts = 0
         settingsNote = ""
         insertPolls = 0
         promptReloadAttempted = false
@@ -2940,9 +2991,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 ? {start: !!startSlot, end: !!endSlot, startFilled: slotFilled(startSlot), endFilled: slotFilled(endSlot)} : null;
               const chipsNow = framesMode ? framesFilled() : chipCount();
               window.__flowgenChipsNow = chipsNow;
+              // Referensi VIDEO wajib terlihat sebagai chip video (flow-video-ingredient-chip)
+              // — chip foto / gambar lain di kotak prompt tidak boleh dihitung sebagai video.
+              const expVideo = expected.filter(n => /\.(mp4|m4v|mov|3gp|3g2|avi|webm|mkv|mpe?g)$/i.test(n)).length;
+              const kindsNow = window.__flowgenChipKinds || {image: 0, video: 0, total: 0};
+              const videoChipsOk = framesMode || expVideo === 0 || kindsNow.video >= expVideo;
               const attached = framesMode
                 ? (slotFilled(startSlot) && (expected.length < 2 || slotFilled(endSlot)))
-                : (attachedByName || chipsNow >= expected.length);
+                : ((attachedByName || chipsNow >= expected.length) && videoChipsOk);
               // Tombol yang membuka dialog aset pada fase sisip: mode Frames memakai
               // slot frame yang belum terisi (awal dulu, lalu akhir).
               const frameTarget = framesMode ? (!slotFilled(startSlot) ? startSlot : (expected.length > 1 && !slotFilled(endSlot) ? endSlot : null)) : null;
@@ -4385,6 +4441,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val namesJson = JSONArray(taskReferenceNames).toString()
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
         val outputJson = taskOutputCount.coerceIn(1, 10).toString()
+        val framesJs = if (isFramesTask) "true" else "false"
         val script = """
             (function() {
               const expectedPrompt = $promptJson;
@@ -4422,6 +4479,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const attachedMedia = Array.from(composer.querySelectorAll('img,video,[data-testid*="asset"],[data-testid*="media"]'))
                 .filter(visible).length;
               if (!window.__flowgenReferencesVerified && !attachedByName && attachedMedia < expectedNames.length) return 'REFERENCES_VERIFY_WAIT';
+              // Tugas dengan referensi VIDEO: chip video harus benar-benar ada di kotak
+              // prompt sebelum Generate. Hilang/tidak masuk → kembali ke fase sisip
+              // (pilih aset dari daftar, TANPA unggah ulang).
+              const expVideos = expectedNames.filter(n => /\.(mp4|m4v|mov|3gp|3g2|avi|webm|mkv|mpe?g)$/i.test(n)).length;
+              if (expVideos > 0 && expectedType === 'video' && !$framesJs) {
+                const vChips = Array.from(document.querySelectorAll('flow-video-ingredient-chip')).filter(c =>
+                  !c.closest('[role="dialog"],.cdk-overlay-container') &&
+                  (visible(c) || Array.from(c.querySelectorAll('button,img,video')).some(visible))).length;
+                if (vChips < expVideos) {
+                  window.__flowgenReferencesVerified = false;
+                  return 'REFERENCES_REINSERT|chip video ' + vChips + '/' + expVideos;
+                }
+              }
               const settings = document.querySelector('button[aria-label="Pemicu setelan"]')
                 || document.querySelector('button[aria-label="Settings trigger"]')
                 || Array.from(document.querySelectorAll('button')).find(b => {
@@ -4488,6 +4558,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               });
               // Snapshot everything that exists BEFORE Generate (incl. the uploaded
               // reference tile) so the result inspection only counts NEW media.
+              window.__flowgenRefNames = expectedNames.slice();
+              try { localStorage.setItem('flowgen:refNames', JSON.stringify(expectedNames)); } catch (e) {}
               window.__fgGenSnapshot();
               try { sessionStorage.removeItem('flowgen:openedKeys'); } catch (e) {}
               window.__flowgenOpenIndex = 0;
@@ -4531,6 +4603,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Inspeksi: tombol Generate #" + (attempt + 1), "Memastikan tombol Generate terlihat, aktif, tidak tertutup, dan posisinya stabil sebelum ditekan…")
                     if (canRetry) handler.postDelayed({ clickFlowGenerate(attempt + 1) }, 200L)
                     else setTaskStatus("Tombol Generate tidak lolos inspeksi", "Tombol Generate tertutup atau tidak aktif. Generate tidak dikirim.", false)
+                }
+                "REFERENCES_REINSERT" -> {
+                    referenceReinserts++
+                    if (referenceReinserts > 4) {
+                        setTaskStatus("Referensi video tidak masuk", "Chip video referensi tidak muncul di kotak prompt setelah beberapa percobaan ($why). Generate tidak dikirim agar hasil tidak salah.", false)
+                    } else {
+                        setTaskStatus("Video referensi belum di kotak prompt", "Terdeteksi $why — memilih ulang video dari daftar aset (tanpa unggah ulang)… percobaan $referenceReinserts/4")
+                        webView.evaluateJavascript(
+                            "window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=true;window.__flowgenInsertedNames=[];" +
+                                "window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenAssetClickDone={};" +
+                                "window.__flowgenDlgCloseDone=false;window.__flowgenDlgCloseTries=0;window.__flowgenRestoreCount=0;", null
+                        )
+                        insertPolls = 0
+                        handler.postDelayed({ uploadFlowReferences(0) }, 400L)
+                    }
                 }
                 "SETTINGS_VERIFY_WAIT" -> {
                     setTaskStatus("Validasi setelan sebelum Generate #" + (attempt + 1), why.ifBlank { "Menunggu setelan Flow sesuai…" })
@@ -5713,6 +5800,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         completionMonitorRunning = false
         generationSubmitted = false
         settingsRecheckCount = 0
+        referenceReinserts = 0
         taskReferencesDelivered = false
         lastReferenceFeedAt = 0L
         allowReferenceRefeed = false
