@@ -1,11 +1,11 @@
 {
-  "versionCode": 85,
-  "versionName": "0.4.72",
+  "versionCode": 86,
+  "versionName": "0.4.73",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Generate Video kini berjalan step demi step seperti Generate Gambar: setiap step diinspeksi dulu dan baru dijalankan setelah target step berikutnya terlihat (tidak ada lagi menu buka-tutup). Video diunduh dalam kualitas asli lalu otomatis kembali ke halaman Generate FLOWGEN.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.72/flowgen-0.4.72.apk",
-  "sha256": "b87312d2b2c719b94ca18f732df6fee64ce8f76a0e1e084af019492c541d5e28",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.72",
-  "updatedAt": "2026-12-04T11:55:13Z"
+  "releaseNotes": "Generate video kini punya parameter sendiri: mode Material atau Frame Awal–Akhir (slot frame awal & akhir), model Omni 1.1/1.2 flash & Veo 3.1 lite/fast/quality, rasio 16:9/9:16, resolusi 720p, durasi otomatis (Omni 10 detik, Veo 8 detik), output 1–4, dan estimasi credit per model.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.73/flowgen-0.4.73.apk",
+  "sha256": "7d33709f70c8fc8f3587e2a02ec26863c78f65c42827994335070c3ab711d5c5",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.73",
+  "updatedAt": "2026-12-04T13:24:40Z"
 }
