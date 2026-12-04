@@ -186,6 +186,10 @@ jobs:
               gh release upload "$TAG" "$ASSET"
               gh release edit "$TAG" --notes "FLOWGEN v${VERSION} — SHA-256: ${SHA256}"
             fi
+            # A failed upload during `gh release create` leaves the release as a
+            # DRAFT (asset URL returns 404 → in-app update cannot download).
+            # Always make sure an existing release is published.
+            gh release edit "$TAG" --draft=false
           else
             gh release create "$TAG" "$ASSET" \
               --title "FLOWGEN v${VERSION}" \
