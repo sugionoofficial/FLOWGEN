@@ -1,11 +1,11 @@
 {
-  "versionCode": 91,
-  "versionName": "0.4.78",
+  "versionCode": 92,
+  "versionName": "0.4.79",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan generate dengan referensi foto + video: chip video kini ikut terdeteksi di kotak prompt, jadi setelah foto, video, dan prompt masuk FLOWGEN langsung lanjut ke Generate (tidak lagi membuka daftar aset berulang-ulang).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.78/flowgen-0.4.78.apk",
-  "sha256": "f310e284f2a58b3994ad01149fbf35ad24037a1811c12460cc8b266087093cbe",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.78",
-  "updatedAt": "2026-12-04T15:35:50Z"
+  "releaseNotes": "Perbaikan referensi foto + video: FLOWGEN menunggu aset selesai diunggah sebelum dipasang, tidak lagi mengetuk ganda, dan otomatis kembali ke project bila halaman detail aset terbuka — generate tidak macet lagi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.79/flowgen-0.4.79.apk",
+  "sha256": "6f47a7d2eabf92ffc8b920e7cdae5842367300c22a75c045bbce9385a92a99b3",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.79",
+  "updatedAt": "2026-12-04T15:54:14Z"
 }
