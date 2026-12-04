@@ -1,11 +1,11 @@
 {
-  "versionCode": 76,
-  "versionName": "0.4.63",
+  "versionCode": 77,
+  "versionName": "0.4.64",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Halaman History kini punya saklar AUTO 10s ON/OFF: saat ON, riwayat diperbarui otomatis setiap 10 detik tanpa perlu menekan Muat ulang.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.63/flowgen-0.4.63.apk",
-  "sha256": "4f9ce5b5acdb89f5222fd27f97c5f5c1082db80228b8f0b5cc41cdb043bb644a",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.63",
-  "updatedAt": "2026-12-04T07:56:30Z"
+  "releaseNotes": "Halaman Bulk Flow kini lebih ringkas: blok, tombol, dan font lebih kecil dengan jarak yang lebih rapat, serta teks deskripsi panjang di atas dihapus.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.64/flowgen-0.4.64.apk",
+  "sha256": "84cdd54761fb4cbc30f45e0548ec76363ab1d3ff4c0ef5cb3a983f18741f1a7e",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.64",
+  "updatedAt": "2026-12-04T08:15:08Z"
 }
