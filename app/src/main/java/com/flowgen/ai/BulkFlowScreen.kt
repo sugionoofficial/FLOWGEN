@@ -221,15 +221,21 @@ object BulkFlowController {
     private val slotQueues = mutableMapOf<Int, MutableList<Int>>()
     /** Slot -> posisi berikutnya di slotQueues. */
     private val slotCursor = mutableMapOf<Int, Int>()
+    /**
+     * Slot -> indeks batch yang sudah dikirim ke browser slot tersebut tetapi
+     * belum dilaporkan. Satu browser per akun mengerjakan SEMUA jatah batch-nya
+     * berurutan tanpa ditutup-buka ulang; slot baru bebas saat semuanya selesai.
+     */
+    private val slotPending = mutableMapOf<Int, MutableSet<Int>>()
 
-    private var launcher: ((BulkBatch, Int) -> Unit)? = null
+    private var launcher: ((List<BulkBatch>, Int) -> Unit)? = null
 
     /** ID tugas bulk berjalan = id baris induk di History. */
     var bulkId: String = ""
         private set
 
     /** Studio mengikat launcher (membuat Intent + startActivityForResult) ke controller. */
-    fun bindLauncher(l: ((BulkBatch, Int) -> Unit)?) {
+    fun bindLauncher(l: ((List<BulkBatch>, Int) -> Unit)?) {
         launcher = l
         // Batch yang tertunda saat layar Bulk Flow sempat ditinggalkan
         // diluncurkan lagi begitu launcher tersedia.
@@ -349,6 +355,7 @@ object BulkFlowController {
         inFlightSlots.value = emptySet()
         slotQueues.clear()
         slotCursor.clear()
+        slotPending.clear()
         // Antrian per slot sesuai slot eksplisit tiap batch.
         for ((i, batch) in all.withIndex()) {
             val slot = if (batch.slot >= 0) batch.slot else newSlots[i % newSlots.size]
@@ -370,12 +377,16 @@ object BulkFlowController {
         val queue = slotQueues[slot] ?: return
         val pos = slotCursor[slot] ?: 0
         if (pos >= queue.size) return
-        val batchIndex = queue[pos]
-        val batch = batches.value.getOrNull(batchIndex) ?: return
         val l = launcher ?: return
-        slotCursor[slot] = pos + 1
+        // Kirim seluruh sisa jatah batch akun ini ke SATU browser: browser tetap
+        // terbuka dan langsung lanjut ke batch berikutnya (tanpa membuka proses,
+        // activity, dan WebView baru untuk tiap 4 gambar).
+        val chunk = queue.subList(pos, queue.size).mapNotNull { batches.value.getOrNull(it) }
+        if (chunk.isEmpty()) return
+        slotCursor[slot] = queue.size
+        slotPending[slot] = chunk.map { it.index }.toMutableSet()
         inFlightSlots.value = inFlightSlots.value + slot
-        l.invoke(batch, slot)
+        l.invoke(chunk, slot)
     }
 
     /** Dipanggil saat browser activity kembali (OK = sukses, selain itu = gagal/dibatalkan). */
@@ -385,7 +396,12 @@ object BulkFlowController {
         // Hasil yang sama bisa datang dua kali (broadcast + activity result).
         if (results.any { it.index == batchIndex }) return
         val slot = slotFor(batchIndex)
-        inFlightSlots.value = inFlightSlots.value - slot
+        val pending = slotPending[slot]
+        pending?.remove(batchIndex)
+        if (pending.isNullOrEmpty()) {
+            slotPending.remove(slot)
+            inFlightSlots.value = inFlightSlots.value - slot
+        }
         results.add(BulkBatchResult(batchIndex, success, slot, urls))
         if (success) doneImages.value += urls.size
         // Ganti hasil yang sudah ada dengan indeks sama (jika re-run) agar tetap berurutan.
@@ -425,6 +441,7 @@ object BulkFlowController {
         inFlightSlots.value = emptySet()
         slotQueues.clear()
         slotCursor.clear()
+        slotPending.clear()
         batches.value = emptyList()
         slots.value = emptyList()
     }
@@ -477,8 +494,8 @@ fun BulkFlowScreen(
 
     DisposableEffect(Unit) {
         BulkFlowController.ensureResultReceiver(context)
-        BulkFlowController.bindLauncher { batch, slot ->
-            val intent = buildBulkTaskIntent(context, slot, batch)
+        BulkFlowController.bindLauncher { chunk, slot ->
+            val intent = buildBulkTaskIntent(context, slot, chunk)
             taskLauncher.launch(intent)
         }
         onDispose { BulkFlowController.bindLauncher(null) }
@@ -1494,8 +1511,13 @@ private fun BulkModelDropdown(
 }
 
 /** Membangun Intent browser activity untuk satu batch dengan akun slot tertentu. */
-private fun buildBulkTaskIntent(context: Context, slot: Int, batch: BulkBatch): Intent {
+private fun buildBulkTaskIntent(context: Context, slot: Int, chunk: List<BulkBatch>): Intent {
+    val batch = chunk.first()
     val item = batch.item
+    // Batch berikutnya untuk akun ini — dikerjakan di browser yang sama.
+    val queue = JSONArray().apply {
+        chunk.drop(1).forEach { put(JSONObject().put("index", it.index).put("output", it.output)) }
+    }
     val account = GoogleFlowAccountStore.load(context).firstOrNull { it.slot == slot }
     val accountLabel = account?.email?.ifBlank { "Akun #${slot + 1}" } ?: "Akun #${slot + 1}"
     val duration = if (item.type == BulkFlowType.VIDEO) {
@@ -1514,6 +1536,7 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, batch: BulkBatch): 
         .put("accountSlot", slot)
         .put("references", JSONArray(item.references.map { it.toString() }))
         .put("referenceNames", JSONArray(item.referenceNames))
+        .put("queue", queue)
         .toString()
     return Intent(context, BulkFlowConfig.browserActivityClass(slot))
         .putExtra(GoogleFlowBrowserActivity.EXTRA_EMAIL, account?.email.orEmpty())
