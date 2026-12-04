@@ -3460,6 +3460,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+    /** ±75 dtk inspeksi setelan (poll 200–600 ms) — cukup untuk menunggu tiap target step terlihat. */
+    private val SETTINGS_MAX_POLLS = 300
+
     private fun configureFlowSettings(attempt: Int) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
@@ -3513,13 +3516,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   ? label.includes('video')
                   : (label.includes('gambar') || label.includes('image'));
               });
-              // The mobile composer has NO image/video radio — the model decides
-              // the type. Only require the radio when the desktop drawer is used.
-              if (!typeRadio && !inlineControls) return 'TYPE_CONTROL_WAIT';
-              if (typeRadio && !selected(typeRadio)) {
-                if (!window.__fgClickEl(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
-                return 'TYPE_SET';
-              }
 
               // New mobile Flow composer exposes model, aspect ratio and output
               // count directly in .bottom-controls instead of the settings drawer.
@@ -3544,6 +3540,65 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 .filter(Boolean).slice(0, 14).join(' | ');
               const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
               const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
+
+              // ===== Step demi step — sama seperti generate gambar =====
+              // Setiap klik mencatat TARGET step berikutnya (S.expect). Selama target
+              // itu belum terlihat, sistem hanya menginspeksi (tanpa klik apa pun);
+              // begitu terlihat, step berikutnya baru dijalankan. Ini mencegah klik
+              // beruntun yang membuat panel/menu model hanya buka-tutup.
+              const mkey = t => norm(t).replace(/\b(leaving|segera|new|baru)\b.*$/, '').replace(/[^a-z0-9.]+/g, '');
+              const wantedKey = mkey(wantedModel);
+              // Video: ringkasan tombol setelan TIDAK memuat nama model
+              // ("Video · 360p · 8s crop_9_16 x2"). Model dibaca dari tombol
+              // "Select model family" di panel; hasilnya diingat (S.modelConfirmed).
+              const familyBtn = Array.from(document.querySelectorAll('button')).filter(visible).find(b => {
+                const l = norm(b.getAttribute('aria-label') || '');
+                return l.includes('select model family') || l.includes('pilih rangkaian model')
+                  || l.includes('choose model') || l.includes('select model') || l.includes('pilih model');
+              }) || null;
+              const familyKey = familyBtn ? mkey(plain(familyBtn)) : '';
+              const modelMenuEl = Array.from(document.querySelectorAll('.flow-model-picker-panel,.mat-mdc-menu-panel,[role="menu"]'))
+                .filter(visible)
+                .filter(m => !familyBtn || !m.contains(familyBtn))
+                .filter(m => /omni|veo|banana|imagen/.test(norm(m.textContent)))
+                .pop() || null;
+              const isChecked = e => {
+                try {
+                  const r = e.matches('[role="radio"]') ? e : e.querySelector('[role="radio"],button');
+                  return (!!r && (r.getAttribute('aria-checked') === 'true' || r.getAttribute('aria-pressed') === 'true'))
+                    || e.classList.contains('mat-button-toggle-checked') || !!e.closest('.mat-button-toggle-checked')
+                    || e.getAttribute('aria-selected') === 'true';
+                } catch (err) { return false; }
+              };
+              const panelUp = !!familyBtn || radios.length > 0;
+              const expectStep = (k, label, ms, el) => {
+                document.querySelectorAll('[data-flowgen-expect]').forEach(x => x.removeAttribute('data-flowgen-expect'));
+                if (el) { try { el.setAttribute('data-flowgen-expect', '1'); } catch (err) {} }
+                S.expect = {k: k, label: label, ms: ms || 3000, at: Date.now()};
+              };
+              if (S.expect) {
+                const ex = S.expect;
+                const mark = document.querySelector('[data-flowgen-expect]');
+                const met = ex.k === 'panel' ? panelUp
+                  : ex.k === 'menu' ? !!modelMenuEl
+                  : ex.k === 'model' ? (!modelMenuEl && !!familyKey)
+                  : ex.k === 'opt' ? (!mark || isChecked(mark))
+                  : ex.k === 'type' ? (!!typeRadio && selected(typeRadio))
+                  : ex.k === 'closed' ? (!panelUp && !backdrop)
+                  : true;
+                if (!met && Date.now() - ex.at < ex.ms) return 'STEP_WAIT|' + ex.label;
+                S.expect = null;
+                if (!met) S.expectMiss = (S.expectMiss || 0) + 1;
+              }
+
+              // The mobile composer has NO image/video radio — the model decides
+              // the type. Only require the radio when the desktop drawer is used.
+              if (!typeRadio && !inlineControls) return 'TYPE_CONTROL_WAIT';
+              if (typeRadio && !selected(typeRadio)) {
+                if (!window.__fgClickEl(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
+                expectStep('type', 'jenis ' + wantedType + ' aktif', 3000);
+                return 'TYPE_SET';
+              }
               // ===== Mobile/desktop Flow: one visible "Pemicu setelan" button whose
               // label summarises the settings ("🍌 Nano Banana 2.1 crop_9_16 x4").
               // Read the summary first; open the panel ONLY when something differs.
@@ -3551,18 +3606,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const sumText = norm(settings.innerText || settings.textContent);
                 const sumIcons = Array.from(settings.querySelectorAll('mat-icon,.mat-icon')).map(i => norm(i.textContent)).join(' ');
                 const sumPlain = plain(settings);
-                // Video: ringkasan tombol setelan TIDAK memuat nama model
-                // ("Video · 360p · 8s crop_9_16 x2"). Model dibaca dari tombol
-                // "Select model family" di panel; hasilnya diingat (S.modelConfirmed)
-                // karena tombol itu hilang saat panel ditutup.
-                const mkey = t => norm(t).replace(/\b(leaving|segera|new|baru)\b.*$/, '').replace(/[^a-z0-9.]+/g, '');
-                const wantedKey = mkey(wantedModel);
-                const familyBtn = Array.from(document.querySelectorAll('button')).filter(visible).find(b => {
-                  const l = norm(b.getAttribute('aria-label') || '');
-                  return l.includes('select model family') || l.includes('pilih rangkaian model')
-                    || l.includes('choose model') || l.includes('select model') || l.includes('pilih model');
-                });
-                const familyKey = familyBtn ? mkey(plain(familyBtn)) : '';
                 if (familyKey) S.modelConfirmed = familyKey === wantedKey;
                 const sumModelOk = sumText.includes(norm(wantedModel)) || !!S.modelConfirmed;
                 const durM = sumPlain.match(/(?:^|\s)(\d{1,2})\s*s(?:\s|$)/);
@@ -3581,6 +3624,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (S.closeTries <= 2 && !backdrop) {
                       if (!window.__fgClickEl(settings, 'tutup setelan')) return 'INSPECTING';
                     } else closeMenus();
+                    expectStep('closed', 'panel setelan tertutup', 2500);
                     return 'SETTINGS_PANEL_CLOSING';
                   }
                   if (curOut && curOut !== wantedOutputN && !S.outputReported) {
@@ -3611,6 +3655,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (!window.__fgClickEl(settings, 'Pemicu setelan')) return 'INSPECTING';
                   S.openClicked = true;
                   S.openTries = (S.openTries || 0) + 1;
+                  expectStep('panel', 'panel setelan terbuka', 3500);
                   return 'SETTINGS_OPENED';
                 }
                 const panelOpts = (popupOptions.length ? popupOptions : allOptions).filter(e => e !== settings && !settings.contains(e));
@@ -3633,11 +3678,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   // nama model). Pilih HANYA dari item menu itu — jangan pernah tombol
                   // "Select model family" sendiri (teksnya juga nama model → dulu ditekan
                   // berulang sehingga menu hanya buka-tutup).
-                  const modelMenu = Array.from(document.querySelectorAll('.flow-model-picker-panel,.mat-mdc-menu-panel,[role="menu"]'))
-                    .filter(visible)
-                    .filter(m => !familyBtn || !m.contains(familyBtn))
-                    .filter(m => /omni|veo|banana|imagen/.test(norm(m.textContent)))
-                    .pop();
+                  const modelMenu = modelMenuEl;
                   const itemKey = e => { const lab = e.querySelector('.label'); return mkey(lab ? lab.textContent : plain(e)); };
                   if (modelMenu) {
                     const items = Array.from(modelMenu.querySelectorAll('[role^="menuitem"],button,mat-option')).filter(visible)
@@ -3647,6 +3688,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     if (option) {
                       if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING';
                       S.modelMenuOpened = false;
+                      expectStep('model', 'menu model tertutup & model ' + wantedModel + ' terpasang', 3500);
                       return 'MODEL_SET';
                     }
                     if (S.modelTries > 14) {
@@ -3662,13 +3704,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (trigger && (!S.modelMenuOpened || S.modelTries % 5 === 0)) {
                     if (!window.__fgClickEl(trigger, 'pilih rangkaian model')) return 'INSPECTING';
                     S.modelMenuOpened = true;
+                    expectStep('menu', 'menu model terbuka', 3000);
                     return 'MODEL_MENU_OPENED';
                   }
                   // Model lama (desktop) tanpa tombol rangkaian: opsi langsung di panel.
                   if (!trigger) {
                     const optText = e => plain(e).replace(/^[^a-z0-9]+/, '');
                     const option = panelOpts.find(e => mkey(optText(e)) === wantedKey);
-                    if (option) { if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'MODEL_SET'; }
+                    if (option) {
+                      if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING';
+                      expectStep('opt', 'model ' + wantedModel + ' terpilih', 3000, option);
+                      return 'MODEL_SET';
+                    }
                   }
                   return 'MODEL_CONTROL_WAIT';
                 }
@@ -3687,6 +3734,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (option && (S.ratioClicks || 0) < 5) {
                     if (!window.__fgClickEl(option, 'rasio ' + wantedRatio)) return 'INSPECTING';
                     S.ratioClicks = (S.ratioClicks || 0) + 1;
+                    expectStep('opt', 'rasio ' + wantedRatio + ' terpilih', 2500, option);
                     return 'RATIO_SET';
                   }
                   if (option) {
@@ -3715,6 +3763,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   if (option && (S.durationClicks || 0) < 5) {
                     if (!window.__fgClickEl(option, 'durasi ' + wantedDuration + 's')) return 'INSPECTING';
                     S.durationClicks = (S.durationClicks || 0) + 1;
+                    expectStep('opt', 'durasi ' + wantedDuration + 's terpilih', 2500, option);
                     return 'DURATION_SET';
                   }
                   if (option || S.durationTries > 14) {
@@ -3736,6 +3785,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (option && (S.outputClicks || 0) < 5) {
                   if (!window.__fgClickEl(option, 'output ' + wantedOutput)) return 'INSPECTING';
                   S.outputClicks = (S.outputClicks || 0) + 1;
+                  expectStep('opt', 'output ' + wantedOutput + ' terpilih', 2500, option);
                   return 'OUTPUT_SET';
                 }
                 if (option || S.outputTries > 14) {
@@ -3886,14 +3936,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 handler.postDelayed({ configureFlowSettings(attempt + 1) }, 300L)
                 return@evaluateJavascript
             }
+            if (code.startsWith("STEP_WAIT|")) {
+                // Klik terakhir belum menampilkan target step berikutnya: inspeksi
+                // ulang tanpa klik apa pun sampai target terlihat.
+                setTaskStatus("Inspeksi: menunggu target step berikutnya", code.substringAfter('|') + " — belum terlihat, sistem menunggu tanpa menekan apa pun…")
+                if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 250L)
+                else setTaskStatus("Parameter Google Flow belum terverifikasi", "Target step \"" + code.substringAfter('|') + "\" tidak kunjung terlihat. Generate tidak dikirim.", false)
+                return@evaluateJavascript
+            }
             when (code) {
                 "INLINE_MENU_CLOSING", "SETTINGS_PANEL_CLOSING" -> {
                     setTaskStatus("Menutup menu setelan", "Menu model/rasio/output masih terbuka — menutupnya dulu lalu inspeksi ulang…")
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 600L)
+                    if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 600L)
                 }
                 "INSPECTING" -> {
                     setTaskStatus("Inspeksi: setelan Flow", "Memastikan tombol setelan terlihat dan stabil sebelum ditekan…")
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
+                    if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Setelan tidak lolos inspeksi", "Kode: INSPECTING. Generate tidak dikirim.", false)
                 }
                 "INLINE_MODEL_NOT_FOUND" -> {
@@ -3919,11 +3977,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
                 "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT", "DURATION_SET", "DURATION_CONTROL_WAIT" -> {
                     setTaskStatus("Mengatur parameter Google Flow", "Inspeksi setelan #" + (attempt + 1) + " — $code")
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
+                    if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Parameter Google Flow belum terverifikasi", "Kode terakhir: $code. Sistem tidak menekan Generate karena pengaturan belum cocok.", false)
                 }
                 else -> {
-                    if (attempt < 120) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
+                    if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Pengaturan Google Flow gagal", "Kode terakhir: $code. Kontrol jenis, model, rasio, atau output tidak ditemukan.", false)
                 }
             }
@@ -4236,18 +4294,28 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return
             }
             val saved = capturedResultCount.get()
+            val isVideoJs = if (taskType.equals("VIDEO", true)) "true" else "false"
             val script = """
                 (function() {
                   const saved = $saved;
                   const expected = $expected;
+                  const isVideo = $isVideoJs;
                   const visible = e => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e);
                     return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
                   const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
                   const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
                   const items = menus.flatMap(m => Array.from(m.querySelectorAll('[role="menuitem"],button')).filter(visible));
-                  const oneK = items.find(e => /^1k( |$)/.test(norm(e.innerText || e.textContent)));
+                  let oneK = items.find(e => /^1k( |$)/.test(norm(e.innerText || e.textContent)));
+                  if (!oneK && isVideo) {
+                    // Video tidak punya opsi 1K: pilih kualitas video asli (720p / 1080p /
+                    // "Original size"), utamakan yang BUKAN upscale/GIF agar tidak memakai
+                    // kredit tambahan dan file langsung tersedia.
+                    const lab = e => norm(e.innerText || e.textContent);
+                    const q = items.filter(e => /([0-9]{3,4} ?p\b|original|asli|full size|ukuran penuh)/.test(lab(e)) && !/gif/.test(lab(e)));
+                    oneK = q.find(e => !/upscal|ditingkatkan|tingkatkan|\b4k\b|2k/.test(lab(e))) || q[0] || null;
+                  }
                   if (oneK && oneK.getAttribute('data-flowgen-1k-clicked') !== '1') {
-                    if (!window.__fgClickEl(oneK, 'opsi unduh 1K')) return 'INSPECTING';
+                    if (!window.__fgClickEl(oneK, isVideo ? 'opsi unduh video' : 'opsi unduh 1K')) return 'INSPECTING';
                     oneK.setAttribute('data-flowgen-1k-clicked', '1');
                     window.__flowgenDlRequested = (window.__flowgenDlRequested || 0) + 1;
                     window.__flowgenViewDownloaded = location.pathname + '#' + (window.__flowgenOpenIndex || 0);
@@ -4335,9 +4403,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Laporan status tiap fase unduhan.
                 when (state) {
                     "DOWNLOAD_1K_SELECTED" -> { stuckSince = 0L
-                        setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText") }
+                        if (taskType.equals("VIDEO", true)) setTaskStatus("Mengunduh video", "Kualitas video dipilih. Menunggu file dari Google Flow. $progressText")
+                        else setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText") }
                     "DOWNLOAD_MENU_OPENED" -> { stuckSince = 0L
-                        setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText") }
+                        setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih " + (if (taskType.equals("VIDEO", true)) "kualitas video" else "1K") + ". $progressText") }
                     "RESULT_OPENED" -> { stuckSince = 0L
                         setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText") }
                     "ALL_RESULTS_OPENED" -> setTaskStatus("Menunggu file unduhan", "Semua hasil sudah dibuka ($why). $progressText")
@@ -4375,7 +4444,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 } else if (nowMs - downloadStartedAt >= 15 * 60_000L) {
                     completionMonitorRunning = false
                     setTaskStatus("Hasil belum berhasil diunduh", "Generate selesai, tetapi file 1K tidak terkirim dalam 15 menit. $progressText", false)
-                    updateGenerationHistoryFailure("Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K.")
+                    updateGenerationHistoryFailure(
+                        if (taskType.equals("VIDEO", true)) "Video Google Flow selesai dibuat tetapi tidak dapat diunduh."
+                        else "Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K."
+                    )
                 } else if (stuckSince > 0L && nowMs - stuckSince >= 60_000L && stuckRetries >= 3 &&
                     downloadedResultCount.get() > 0 && transfersInProgress.get() == 0 && activeResultDownloads.get() == 0) {
                     // Sudah 3× dipicu ulang (±4 menit) tanpa hasil baru tersimpan: jangan
@@ -4690,7 +4762,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun markResultCaptured() {
         transfersInProgress.updateAndGet { (it - 1).coerceAtLeast(0) }
-        capturedResultCount.incrementAndGet()
+        val captured = capturedResultCount.incrementAndGet()
+        // Video kadang langsung terunduh begitu "Download" ditekan (tanpa submenu
+        // kualitas). Tandai hasil yang sedang dibuka sebagai sudah diunduh agar
+        // sistem menutup tampilan dan lanjut ke hasil berikutnya — bukan menunggu
+        // menu kualitas yang tidak pernah muncul.
+        handler.post {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@post
+            webView.evaluateJavascript(
+                "(function(){window.__flowgenDlRequested=Math.max(window.__flowgenDlRequested||0,$captured);" +
+                    "if(!window.__flowgenViewDownloaded||window.__flowgenViewDownloaded!==location.pathname+'#'+(window.__flowgenOpenIndex||0))" +
+                    "{window.__flowgenViewDownloaded=location.pathname+'#'+(window.__flowgenOpenIndex||0);window.__flowgenBackAt=Date.now();}})();",
+                null
+            )
+        }
     }
 
     private fun transferEnded() {
