@@ -1,11 +1,11 @@
 {
-  "versionCode": 71,
-  "versionName": "0.4.58",
+  "versionCode": 72,
+  "versionName": "0.4.59",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "History Bulk Flow kini satu blok per tugas yang memuat semua hasil generate dan tampil bertahap. Warna status: SUCCESS hijau terang, CANCEL merah, PROCESSING putih beranimasi. Halaman Bulk Flow punya animasi proses premium dan runtime hijau terang beranimasi. Membatalkan bulk kini juga menghentikan batch yang sedang berjalan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.58/flowgen-0.4.58.apk",
-  "sha256": "2ca32cd727854aed77f5bbe6484ff4dce90b114e2da85099bf41e911c883d75e",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.58",
-  "updatedAt": "2026-12-04T05:52:47Z"
+  "releaseNotes": "Halaman Generate Google Flow kini lebih ringkas: blok, tombol, chip, dan teks lebih kecil dengan jarak antar blok yang lebih rapat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.59/flowgen-0.4.59.apk",
+  "sha256": "4579c33536faac3611dcc0ca9df0309674bf3adf2acab1e5c7990365c06bf3b2",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.59",
+  "updatedAt": "2026-12-04T06:27:51Z"
 }
