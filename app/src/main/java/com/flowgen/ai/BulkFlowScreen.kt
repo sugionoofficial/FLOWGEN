@@ -1391,91 +1391,85 @@ private fun BulkOutputCard(
             onChange(item.copy(output = 1, customOutput = "1"))
         }
     }
-    val formula = when {
-        planTier == FlowPlanTier.NONE -> "Berlangganan untuk memakai Bulk Flow."
-        !isVideo && maxOutput == null -> "Tanpa batas akun × 4 gambar = tanpa batas"
-        !isVideo -> "$planMaxAccounts akun × ${FlowPlanLimits.IMAGES_PER_ACCOUNT} = maks $maxOutput gambar"
-        else -> "$eligibleSelected akun (credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}) × " +
-            "${FlowPlanLimits.videosPerAccount(item.model)} = maks ${maxOutput ?: 0} video"
+    val enabledInput = editable && (maxOutput == null || maxOutput > 0)
+    val planLabel = if (planTier == FlowPlanTier.NONE) "TANPA PAKET" else "${planTier.label} BULK"
+    val limitLabel = when {
+        planTier == FlowPlanTier.NONE -> "berlangganan dulu"
+        maxOutput == null -> "maks ∞"
+        else -> "maks $maxOutput $unit"
     }
-    Surface(
-        color = Color(0xFF1B1B22),
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth()
-            .border(1.dp, BulkAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+    fun set(v: Int) = onChange(item.copy(output = v, customOutput = v.toString()))
+    // Satu baris ringkas setinggi chip rasio: OUTPUT [−][ n ][+]  PAKET • maks.
+    Row(
+        Modifier.fillMaxWidth()
+            .border(1.dp, BulkAccent.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+            .background(Color(0xFF1B1B22), RoundedCornerShape(7.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("OUTPUT", color = BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.size(6.dp))
-                Text(
-                    if (planTier == FlowPlanTier.NONE) "TANPA PAKET" else "${planTier.label} BULK",
-                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.Default.CheckCircle, null, tint = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkOk, modifier = Modifier.size(12.dp))
-            }
-            val enabledInput = editable && (maxOutput == null || maxOutput > 0)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        val v = (current - 1).coerceAtLeast(1)
-                        onChange(item.copy(output = v, customOutput = v.toString()))
-                    },
-                    enabled = enabledInput && current > 1,
-                    modifier = Modifier.size(width = 34.dp, height = 30.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(7.dp)
-                ) { Text("−", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-                OutlinedTextField(
-                    value = item.customOutput.ifBlank { if (item.output > 0) item.output.toString() else "" },
-                    onValueChange = { raw ->
-                        if (!enabledInput) return@OutlinedTextField
-                        val digits = raw.filter { it.isDigit() }.take(6)
-                        val parsed = digits.toIntOrNull()
-                        val clamped = parsed?.let { v -> if (maxOutput != null) v.coerceAtMost(maxOutput) else v }
-                        onChange(item.copy(output = clamped?.coerceAtLeast(1) ?: item.output, customOutput = clamped?.toString() ?: digits))
-                    },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    enabled = enabledInput,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                    label = { Text("Jumlah $unit (1–${maxOutput ?: "∞"})", fontSize = 9.sp) },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = BulkAccent,
-                        unfocusedBorderColor = Color(0xFF44444D),
-                        focusedLabelColor = BulkAccent,
-                        unfocusedLabelColor = BulkMuted
-                    )
-                )
-                OutlinedButton(
-                    onClick = {
-                        val v = (current + 1).let { if (maxOutput != null) it.coerceAtMost(maxOutput) else it }
-                        onChange(item.copy(output = v, customOutput = v.toString()))
-                    },
-                    enabled = enabledInput && (maxOutput == null || current < maxOutput),
-                    modifier = Modifier.size(width = 34.dp, height = 30.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(7.dp)
-                ) { Text("+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            }
-            Text(formula, color = BulkAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-            if (isVideo) {
-                Text(
-                    "Omni 1.1 flash ×3 • Omni 1.2 flash ×2 • Veo ×5 per akun (credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}).",
-                    color = BulkMuted, fontSize = 8.sp
-                )
-                if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE) {
-                    Text("Pilih akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} untuk menentukan jumlah video.", color = BulkBad, fontSize = 8.sp)
-                }
-            }
+        Text("OUTPUT", color = BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.size(6.dp))
+        BulkStepButton("−", enabledInput && current > 1) { set((current - 1).coerceAtLeast(1)) }
+        androidx.compose.foundation.text.BasicTextField(
+            value = item.customOutput.ifBlank { if (item.output > 0) item.output.toString() else "" },
+            onValueChange = { raw ->
+                if (!enabledInput) return@BasicTextField
+                val digits = raw.filter { it.isDigit() }.take(6)
+                val parsed = digits.toIntOrNull()
+                val clamped = parsed?.let { v -> if (maxOutput != null) v.coerceAtMost(maxOutput) else v }
+                onChange(item.copy(output = clamped?.coerceAtLeast(1) ?: item.output, customOutput = clamped?.toString() ?: digits))
+            },
+            enabled = enabledInput,
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(BulkAccent),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+            ),
+            modifier = Modifier.padding(horizontal = 3.dp).size(width = 42.dp, height = 20.dp)
+                .background(Color(0xFF26262E), RoundedCornerShape(5.dp))
+                .padding(top = 2.dp)
+        )
+        BulkStepButton("+", enabledInput && (maxOutput == null || current < maxOutput)) {
+            set((current + 1).let { if (maxOutput != null) it.coerceAtMost(maxOutput) else it })
         }
+        Spacer(Modifier.size(6.dp))
+        Text(
+            "$planLabel • $limitLabel",
+            color = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkAccent,
+            fontSize = 8.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+        )
+        Icon(
+            Icons.Default.CheckCircle, null,
+            tint = if (planTier == FlowPlanTier.NONE) BulkMuted else BulkOk, modifier = Modifier.size(11.dp)
+        )
+    }
+    if (isVideo) {
+        Text(
+            if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE)
+                "Pilih akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} untuk menentukan jumlah video."
+            else "$eligibleSelected akun × ${FlowPlanLimits.videosPerAccount(item.model)} video " +
+                "(Omni 1.1 ×3 • Omni 1.2 ×2 • Veo ×5, credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT})",
+            color = if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE) BulkBad else BulkMuted,
+            fontSize = 8.sp
+        )
+    }
+}
+
+/** Tombol kecil − / + untuk jumlah output. */
+@Composable
+private fun BulkStepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(20.dp)
+            .background(if (enabled) Color(0xFF2E2E36) else Color(0xFF202026), RoundedCornerShape(5.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (enabled) Color.White else BulkMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
