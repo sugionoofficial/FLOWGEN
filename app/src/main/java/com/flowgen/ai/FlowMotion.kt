@@ -42,13 +42,16 @@ object FlowMotion {
     }
 
     /**
-     * Siapkan referensi gerakan: video tanpa audio (maks [maxDurationSec] detik)
-     * + audio asli terpisah. Dijalankan di thread latar (Dispatchers.IO).
+     * Siapkan referensi gerakan: potongan [startMs]..[startMs]+[lengthMs] dari video
+     * sumber, TANPA audio, + audio asli potongan yang sama (terpisah).
+     * Potong lossless: awal klip mengikuti keyframe terdekat sebelum [startMs].
+     * Dijalankan di thread latar (Dispatchers.IO).
      */
-    fun prepare(context: Context, source: Uri, maxDurationSec: Int, taskId: String): Prepared {
+    fun prepare(context: Context, source: Uri, startMs: Long, lengthMs: Long, taskId: String): Prepared {
         cleanup(context)
         val id = taskId.filter { it.isLetterOrDigit() }.take(8).ifBlank { System.currentTimeMillis().toString().takeLast(8) }
-        val endUs = maxDurationSec.coerceAtLeast(1) * 1_000_000L
+        val startUs = startMs.coerceAtLeast(0L) * 1000L
+        val lengthUs = lengthMs.coerceAtLeast(1000L) * 1000L
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, source, null)
@@ -68,17 +71,19 @@ object FlowMotion {
                     r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                 } finally { r.release() }
             }.getOrDefault(0)
-            val written = copyTrack(
+            val (written, videoFirstUs) = copyTrack(
                 extractor, videoTrack, formats[videoTrack], videoOut,
                 if (webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-                endUs, rotation
+                startUs, lengthUs, rotation
             )
-            check(written > 0) { "Video referensi gerakan tidak dapat dibaca." }
+            check(written > 0) { "Video referensi gerakan tidak dapat dibaca pada rentang yang dipilih." }
             var audioPath = ""
             if (audioTrack >= 0) {
                 val audioOut = File(dir(context), "motion-$id-audio.m4a")
                 val ok = runCatching {
-                    copyTrack(extractor, audioTrack, formats[audioTrack], audioOut, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, endUs, 0) > 0
+                    // Audio mulai di waktu keyframe video yang sama agar tetap sinkron.
+                    copyTrack(extractor, audioTrack, formats[audioTrack], audioOut, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                        videoFirstUs.coerceAtLeast(0L), lengthUs, 0).first > 0
                 }.getOrDefault(false)
                 if (ok) audioPath = audioOut.absolutePath else audioOut.delete()
             }
@@ -96,34 +101,39 @@ object FlowMotion {
         }
     }
 
-    /** Salin satu trek (tanpa kompres ulang) ke file baru, berhenti di [endUs]. */
+    /**
+     * Salin satu trek (tanpa kompres ulang) dari [startUs] (keyframe sebelumnya)
+     * sepanjang [lengthUs] (dihitung dari sampel pertama) ke file baru. Mengembalikan (jumlah sampel, waktu sampel pertama).
+     */
     private fun copyTrack(
         extractor: MediaExtractor,
         track: Int,
         format: MediaFormat,
         out: File,
         outputFormat: Int,
-        endUs: Long,
+        startUs: Long,
+        lengthUs: Long,
         rotation: Int
-    ): Int {
+    ): Pair<Int, Long> {
         out.delete()
         val muxer = MediaMuxer(out.path, outputFormat)
         var written = 0
+        var firstUs = -1L
         try {
             val dst = muxer.addTrack(format)
             if (rotation != 0) muxer.setOrientationHint(rotation)
             muxer.start()
             for (i in 0 until extractor.trackCount) runCatching { extractor.unselectTrack(i) }
             extractor.selectTrack(track)
-            extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val buffer = ByteBuffer.allocate(bufferSize(format))
             val info = MediaCodec.BufferInfo()
             var offsetUs = -1L
             while (true) {
                 if (extractor.sampleTrackIndex < 0) break
                 val t = extractor.sampleTime
-                if (offsetUs < 0) offsetUs = t
-                if (t - offsetUs > endUs) break
+                if (offsetUs < 0) { offsetUs = t; firstUs = t }
+                if (t - offsetUs >= lengthUs) break
                 buffer.clear()
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
@@ -141,7 +151,7 @@ object FlowMotion {
             runCatching { muxer.release() }
             runCatching { extractor.unselectTrack(track) }
         }
-        return written
+        return written to firstUs
     }
 
     private fun bufferSize(format: MediaFormat): Int {

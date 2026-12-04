@@ -324,12 +324,19 @@ private fun GoogleFlowGenerateContent(
     var motionName by remember { mutableStateOf("") }
     var motionKeepAudio by remember { mutableStateOf(true) }
     var motionPreparing by remember { mutableStateOf(false) }
+    // Video gerakan dari URL (TikTok/Facebook) + potongan (mulai, panjang) sebelum generate.
+    var motionUrl by remember { mutableStateOf("") }
+    var motionUrlDownloading by remember { mutableStateOf<String?>(null) }
+    var motionStartMs by remember { mutableStateOf(0L) }
+    var motionLengthMs by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
     val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             motionUri = uri
             motionName = resolveReferenceDisplayName(context, uri)
+            motionStartMs = 0L
+            motionLengthMs = 0L
         }
     }
     val imageReferencePicker = rememberLauncherForActivityResult(
@@ -740,8 +747,59 @@ private fun GoogleFlowGenerateContent(
                         MotionSlotRow(
                             name = motionName,
                             onPick = { motionPicker.launch(arrayOf("video/*")) },
-                            onClear = { motionUri = null; motionName = "" }
+                            onClear = { motionUri = null; motionName = ""; motionStartMs = 0L; motionLengthMs = 0L }
                         )
+                        val urlService = MotionUrlSource.detect(MotionUrlSource.extractUrl(motionUrl))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = motionUrl,
+                                onValueChange = { motionUrl = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                placeholder = { Text("…atau tempel link TikTok / Facebook", fontSize = 9.sp) },
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            Spacer(Modifier.size(5.dp))
+                            Button(
+                                onClick = { motionUrlDownloading = MotionUrlSource.extractUrl(motionUrl) },
+                                enabled = urlService != null && motionUrlDownloading == null,
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent),
+                                shape = RoundedCornerShape(8.dp)
+                            ) { Text("UNDUH", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        Text(
+                            when {
+                                motionUrl.isBlank() -> "Link TikTok diunduh lewat ssstik.io (tanpa watermark), Facebook lewat fvidgo.com (HD). Video diunduh dulu, lalu dipotong."
+                                urlService == null -> "Link tidak dikenali — tempel link yang diawali https://"
+                                else -> "Terdeteksi: " + urlService.label
+                            },
+                            color = if (motionUrl.isNotBlank() && urlService == null) Color(0xFFFF7779) else GenerateMuted,
+                            fontSize = 7.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                        motionUrlDownloading?.let { u ->
+                            MotionUrlDownloadDialog(
+                                url = u,
+                                onDone = { uri, name ->
+                                    motionUri = uri
+                                    motionName = name
+                                    motionStartMs = 0L
+                                    motionLengthMs = 0L
+                                    motionUrlDownloading = null
+                                    motionUrl = ""
+                                    android.widget.Toast.makeText(context, "Video terunduh. Atur potongan lalu tekan GENERATE MOTION.", android.widget.Toast.LENGTH_LONG).show()
+                                },
+                                onCancel = { motionUrlDownloading = null }
+                            )
+                        }
+                        motionUri?.let { mu ->
+                            MotionTrimPanel(uri = mu, maxLengthMs = videoDuration * 1000L) { s0, len ->
+                                motionStartMs = s0
+                                motionLengthMs = len
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("TEMPEL SUARA ASLI KE HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -921,7 +979,8 @@ private fun GoogleFlowGenerateContent(
                         scope.launch {
                             val prepared = runCatching {
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    FlowMotion.prepare(context, source, videoDuration, newTaskId)
+                                    val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                                    FlowMotion.prepare(context, source, motionStartMs, len, newTaskId)
                                 }
                             }
                             motionPreparing = false

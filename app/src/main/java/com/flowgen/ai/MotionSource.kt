@@ -1,0 +1,634 @@
+package com.flowgen.ai
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.VideoView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Sumber video MOTION dari URL (TikTok / Facebook / link .mp4 langsung).
+ *
+ * TikTok  → ssstik.io   (tanpa watermark)
+ * Facebook→ fvidgo.com  (HD bila ada)
+ * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
+ * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
+ * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
+ */
+object MotionUrlSource {
+    enum class Service(val label: String, val pageUrl: String) {
+        TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
+        FACEBOOK("Facebook • fvidgo.com", "https://www.fvidgo.com/id/facebook-video-download/"),
+        DIRECT("Link video langsung", "")
+    }
+
+    private const val AUTHORITY = "com.flowgen.ai.fileprovider"
+    private const val MAX_BYTES = 400L * 1024 * 1024
+
+    fun detect(raw: String): Service? {
+        val url = raw.trim()
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return when {
+            host.contains("tiktok.com") -> Service.TIKTOK
+            host.contains("facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") || host == "fb.com" || host.endsWith(".fb.com") -> Service.FACEBOOK
+            host.isNotBlank() -> Service.DIRECT
+            else -> null
+        }
+    }
+
+    /** Ambil URL pertama dari teks yang ditempel (share TikTok sering berisi teks lain). */
+    fun extractUrl(text: String): String =
+        Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.', ',', ')', ']') ?: text.trim()
+
+    fun outDir(context: Context): File = File(context.filesDir, "motion").apply { mkdirs() }
+
+    /** Pastikan file benar-benar video (punya trek video). */
+    fun isVideoFile(file: File): Boolean = runCatching {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") }
+        } finally { ex.release() }
+    }.getOrDefault(false)
+
+    /**
+     * Unduh [url] langsung (ikut redirect, cookie & user-agent WebView). Melempar error
+     * bila bukan video. [onProgress] 0..1 (−1 bila ukuran tidak diketahui).
+     */
+    fun downloadDirect(context: Context, url: String, referer: String, userAgent: String, onProgress: (Float) -> Unit): File {
+        var current = url
+        var conn: HttpURLConnection? = null
+        for (hop in 0 until 6) {
+            val c = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 30_000
+                readTimeout = 120_000
+                setRequestProperty("User-Agent", userAgent)
+                if (referer.isNotBlank()) setRequestProperty("Referer", referer)
+                setRequestProperty("Accept", "video/*,*/*;q=0.8")
+                CookieManager.getInstance().getCookie(current)?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie", it) }
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location") ?: error("Redirect tanpa tujuan.")
+                current = URL(URL(current), loc).toString()
+                c.disconnect()
+                continue
+            }
+            if (code !in 200..299) {
+                c.disconnect()
+                error("Server mengembalikan HTTP $code.")
+            }
+            conn = c
+            break
+        }
+        val c = conn ?: error("Terlalu banyak redirect.")
+        val type = c.contentType.orEmpty().lowercase()
+        if (type.startsWith("text/html") || type.startsWith("application/json")) {
+            c.disconnect()
+            error("Link ini bukan file video (" + type.substringBefore(';') + ").")
+        }
+        val total = c.contentLengthLong
+        if (total > MAX_BYTES) { c.disconnect(); error("Video terlalu besar (> 400 MB).") }
+        val out = File(outDir(context), "src-" + System.currentTimeMillis() + ".mp4")
+        try {
+            c.inputStream.use { input ->
+                FileOutputStream(out).use { o ->
+                    val buf = ByteArray(256 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        done += n
+                        if (done > MAX_BYTES) error("Video terlalu besar (> 400 MB).")
+                        onProgress(if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else -1f)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            out.delete(); throw e
+        } finally {
+            c.disconnect()
+        }
+        if (!isVideoFile(out)) { out.delete(); error("File yang diunduh bukan video yang bisa dibaca.") }
+        return out
+    }
+
+    fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFile(context, AUTHORITY, file)
+
+    /**
+     * Otomasi halaman layanan (dijalankan berulang). Hasil:
+     * WAIT|… • SUBMITTED • LINK|url • BLOB|url • CLICKED|label • INFO|teks
+     */
+    fun automationJs(target: String): String {
+        val q = org.json.JSONObject.quote(target)
+        return """
+        (function(target){
+          const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const vis = e => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+            return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0'; };
+          const labelOf = e => norm((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '') + ' ' + (e.getAttribute('download') != null ? 'download' : ''));
+          const W = window;
+          if (!W.__mgBase) {
+            W.__mgBase = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
+            W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]')));
+          }
+          const bad = /mp3|audio|music|musik|sound|photo|foto|image|gambar|jpg|png|app ?store|google play|telegram|\bapk\b|another|lainnya|other video|unduh lagi|download another|kembali|back/;
+          // ---- 1. Hasil: link unduhan baru setelah submit ----
+          if (W.__mgSubmitted) {
+            const fresh = Array.from(document.querySelectorAll('a[href]')).filter(a => vis(a) && !W.__mgBase.includes(a.href));
+            const scored = fresh.map(a => {
+              const href = a.href, t = labelOf(a) + ' ' + norm(a.className);
+              if (/^javascript:|#$|^mailto:/i.test(href) || href === location.href || bad.test(t)) return null;
+              let sc = 0;
+              if (/\.mp4(\?|$)/i.test(href)) sc += 4;
+              if (/without.?watermark|tanpa.?watermark|no.?watermark|hd|1080|720|mp4|video|download|unduh|save|simpan/.test(t)) sc += 2;
+              if (/without.?watermark|tanpa.?watermark|no.?watermark/.test(t)) sc += 5;
+              if (/1080|full ?hd|\bhd\b/.test(t)) sc += 3;
+              if (/720/.test(t)) sc += 2;
+              if (/watermark/.test(t) && !/without|tanpa|no.?water/.test(t)) sc -= 6;
+              if (/tikcdn|snapcdn|fbcdn|cdn|googlevideo|\/dl|download|video|\.mp4/i.test(href)) sc += 2;
+              let host = ''; try { host = new URL(href).host; } catch (e) {}
+              if (host === location.host && !/\.mp4|download|\/dl|cdn|video|token/i.test(href)) sc -= 8;
+              return sc > 1 ? {a, href, sc, t} : null;
+            }).filter(Boolean).sort((x, y) => y.sc - x.sc);
+            if (scored.length) {
+              const best = scored[0];
+              if (/^blob:/i.test(best.href)) return 'BLOB|' + best.href;
+              return 'LINK|' + best.href;
+            }
+            // Tombol unduh baru (mis. daftar kualitas) → klik yang terbaik sekali.
+            const btns = Array.from(document.querySelectorAll('button,[role="button"]'))
+              .filter(b => vis(b) && !b.disabled && !W.__mgBaseBtns.has(b) && b.getAttribute('data-mg-clicked') !== '1')
+              .map(b => ({b, t: labelOf(b)}))
+              .filter(x => /download|unduh|save|simpan|mp4|hd|720|1080/.test(x.t) && !bad.test(x.t) && !/tempel|paste|clear|hapus/.test(x.t))
+              .sort((x, y) => (/1080|\bhd\b/.test(y.t) ? 2 : /720/.test(y.t) ? 1 : 0) - (/1080|\bhd\b/.test(x.t) ? 2 : /720/.test(x.t) ? 1 : 0));
+            if (btns.length && Date.now() - (W.__mgLastClick || 0) > 4000) {
+              const x = btns[0];
+              x.b.setAttribute('data-mg-clicked', '1');
+              W.__mgLastClick = Date.now();
+              try { x.b.click(); } catch (e) {}
+              return 'CLICKED|' + x.t.slice(0, 40);
+            }
+            const err = Array.from(document.querySelectorAll('[role="alert"],.error,.alert,.notification,.toast,p,div'))
+              .filter(e => vis(e) && e.children.length < 3)
+              .map(e => norm(e.innerText || e.textContent))
+              .find(t => t.length > 6 && t.length < 160 && /(error|invalid|tidak valid|gagal|failed|not found|private|pribadi|tidak ditemukan|try again|coba lagi)/.test(t));
+            if (err) return 'INFO|' + err;
+            // Belum ada hasil 25 dtk → kirim ulang sekali (nilai bisa terhapus framework).
+            if (Date.now() - W.__mgSubmitted > 25000 && !W.__mgResubmitted) { W.__mgResubmitted = true; W.__mgSubmitted = 0; }
+            else return 'WAIT|menunggu link unduhan';
+          }
+          // ---- 2. Isi link & tekan tombol unduh ----
+          const inputs = Array.from(document.querySelectorAll('input[type="text"],input[type="url"],input[type="search"],input:not([type]),textarea'))
+            .filter(i => vis(i) && !i.disabled && !i.readOnly);
+          if (!inputs.length) return 'WAIT|kotak link belum terlihat';
+          const pick = inputs.find(i => /link|url|tempel|paste|http|tiktok|facebook|video/.test(norm((i.placeholder || '') + ' ' + (i.name || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('aria-label') || '')))) || inputs[0];
+          const proto = pick.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          if (pick.value !== target) {
+            try { pick.focus(); } catch (e) {}
+            Object.getOwnPropertyDescriptor(proto, 'value').set.call(pick, target);
+            pick.dispatchEvent(new Event('input', {bubbles: true}));
+            pick.dispatchEvent(new Event('change', {bubbles: true}));
+            return 'WAIT|link diisi, memeriksa';
+          }
+          const form = pick.closest('form');
+          const scope = form || document;
+          const cands = Array.from(scope.querySelectorAll('button,input[type="submit"],[role="button"]'))
+            .filter(b => vis(b) && !b.disabled)
+            .map(b => ({b, t: labelOf(b) + ' ' + norm(b.value || '')}))
+            .filter(x => !/tempel|paste|clear|hapus|bersihkan|menu|close|tutup|language|bahasa/.test(x.t));
+          const btn = (cands.find(x => /download|unduh|save|simpan|submit|go|start|mulai|cari|search/.test(x.t)) || cands.find(x => x.b.type === 'submit') || {}).b;
+          W.__mgBase = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
+          W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]')));
+          W.__mgSubmitted = Date.now();
+          if (btn) { try { btn.click(); } catch (e) {} return 'SUBMITTED'; }
+          if (form) { try { form.requestSubmit ? form.requestSubmit() : form.submit(); } catch (e) {} return 'SUBMITTED'; }
+          pick.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true}));
+          return 'SUBMITTED';
+        })($q);
+        """.trimIndent()
+    }
+
+    fun blobJs(href: String): String {
+        val q = org.json.JSONObject.quote(href)
+        return """
+        (async function(href){
+          try {
+            const b = await (await fetch(href)).blob();
+            FlowGenMotionBridge.begin(b.type || '', b.size);
+            const CH = 384 * 1024;
+            for (let o = 0; o < b.size; o += CH) {
+              const buf = new Uint8Array(await b.slice(o, o + CH).arrayBuffer());
+              let s = ''; for (let i = 0; i < buf.length; i += 8192) s += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+              FlowGenMotionBridge.chunk(btoa(s));
+            }
+            FlowGenMotionBridge.end();
+          } catch (e) { FlowGenMotionBridge.fail(String(e)); }
+        })($q);
+        """.trimIndent()
+    }
+}
+
+private fun fmtSec(ms: Long): String {
+    val s = ms / 1000.0
+    val m = (s / 60).toInt()
+    return "%02d:%04.1f".format(m, s - m * 60)
+}
+
+/**
+ * Dialog unduh video dari URL. [onDone] dipanggil dengan file video lokal
+ * (sudah divalidasi) — dialog tidak menutup sendiri sebelum itu kecuali dibatalkan.
+ */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val target = remember(url) { MotionUrlSource.extractUrl(url) }
+    val service = remember(target) { MotionUrlSource.detect(target) }
+    var status by remember { mutableStateOf("Menyiapkan…") }
+    var progress by remember { mutableFloatStateOf(-2f) }
+    var finished by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    val main = remember { Handler(Looper.getMainLooper()) }
+    val webRef = remember { arrayOfNulls<WebView>(1) }
+    val ua = remember { WebSettings.getDefaultUserAgent(context) }
+
+    fun finishWith(file: File) {
+        if (finished) return
+        finished = true
+        val name = "video-" + (service?.name?.lowercase() ?: "url") + "-" + System.currentTimeMillis().toString().takeLast(6) + ".mp4"
+        val dest = File(MotionUrlSource.outDir(context), name)
+        if (!file.renameTo(dest)) { file.copyTo(dest, overwrite = true); file.delete() }
+        main.post { onDone(MotionUrlSource.uriFor(context, dest), name) }
+    }
+
+    // Unduh link hasil secara native (dengan cookie halaman layanan).
+    var downloading by remember { mutableStateOf(false) }
+    val tried = remember { mutableSetOf<String>() }
+    fun startDownload(link: String, referer: String) {
+        if (downloading || finished) return
+        downloading = true
+        status = "Mengunduh video…"
+        progress = 0f
+        Thread({
+            runCatching { MotionUrlSource.downloadDirect(context, link, referer, ua) { p -> main.post { progress = p } } }
+                .onSuccess { f -> main.post { status = "Video terunduh — membuka pemotong…"; finishWith(f) } }
+                .onFailure { e ->
+                    main.post {
+                        downloading = false
+                        progress = -2f
+                        if (service == MotionUrlSource.Service.DIRECT) {
+                            failed = e.message ?: "Unduhan gagal."
+                        } else {
+                            status = "Unduhan langsung gagal (" + (e.message ?: "?") + ") — coba ketuk tombol unduh di halaman."
+                        }
+                        Unit
+                    }
+                }
+        }, "FlowGen-Motion-Download").start()
+    }
+
+    // Link video langsung: tanpa WebView.
+    LaunchedEffect(target) {
+        if (service == null) { failed = "Link tidak valid. Tempel link TikTok, Facebook, atau link video .mp4."; return@LaunchedEffect }
+        if (service == MotionUrlSource.Service.DIRECT) startDownload(target, "")
+    }
+
+    // Transfer blob: dari JS ke file.
+    val bridge = remember {
+        MotionBlobBridge(MotionUrlSource.outDir(context)) { event, file, msg ->
+            main.post {
+                when (event) {
+                    MotionBlobBridge.BEGIN -> { downloading = true; status = msg }
+                    MotionBlobBridge.DONE -> file?.let { finishWith(it) }
+                    else -> { downloading = false; status = msg }
+                }
+                Unit
+            }
+        }
+    }
+
+    // Loop otomasi halaman layanan (inspeksi tiap 1 dtk, maks ~3 menit).
+    LaunchedEffect(service, target) {
+        if (service == null || service == MotionUrlSource.Service.DIRECT) return@LaunchedEffect
+        var polls = 0
+        var loadedAt = 0L
+        while (!finished && failed == null && polls < 180) {
+            delay(1000)
+            polls++
+            val web = webRef[0] ?: continue
+            if (downloading) continue
+            if (web.progress < 100) { status = "Membuka " + service.label + "…"; continue }
+            if (loadedAt == 0L) loadedAt = System.currentTimeMillis()
+            if (System.currentTimeMillis() - loadedAt < 1200) continue
+            web.evaluateJavascript(MotionUrlSource.automationJs(target)) { raw ->
+                val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
+                val code = r.substringBefore('|')
+                val arg = r.substringAfter('|', "")
+                when (code) {
+                    "LINK" -> { if (tried.add(arg)) startDownload(arg, web.url.orEmpty()) }
+                    "BLOB" -> {
+                        if (tried.add(arg)) {
+                            downloading = true
+                            status = "Menyalin video dari halaman…"
+                            web.evaluateJavascript(MotionUrlSource.blobJs(arg), null)
+                        }
+                    }
+                    "SUBMITTED" -> { status = "Link dikirim ke " + service.label + " — menunggu link unduhan…" }
+                    "CLICKED" -> { status = "Menekan tombol unduh: $arg" }
+                    "INFO" -> { status = "Pesan layanan: $arg" }
+                    "WAIT" -> { status = arg.replaceFirstChar { it.uppercase() } + "…" }
+                    else -> {}
+                }
+                Unit
+            }
+        }
+        if (!finished && failed == null && !downloading) failed = "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { webRef[0]?.let { runCatching { it.stopLoading(); it.destroy() } }; webRef[0] = null }
+    }
+
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF0E0E12))) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("UNDUH VIDEO GERAKAN • " + (service?.label ?: "—"), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(failed ?: status, color = if (failed != null) Color(0xFFFF7779) else Color(0xFF39FF88), fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                    Text(if (failed != null) "TUTUP" else "BATAL", color = Color(0xFFFF3038), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (progress >= 0f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp), color = Color(0xFF39FF88))
+            else if (progress == -1f || (downloading && !finished)) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp), color = Color(0xFF39FF88))
+            Text(
+                target, color = Color(0xFF8A8A94), fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+            )
+            if (service != null && service != MotionUrlSource.Service.DIRECT) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            settings.setSupportMultipleWindows(false)
+                            settings.mediaPlaybackRequiresUserGesture = true
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            addJavascriptInterface(bridge, "FlowGenMotionBridge")
+                            val serviceHost = Uri.parse(service.pageUrl).host.orEmpty()
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val u = request.url.toString()
+                                    val host = request.url.host.orEmpty()
+                                    val base = serviceHost.removePrefix("www.")
+                                    if (host == serviceHost || host == base || host.endsWith(".$base")) return false
+                                    // Link file video (CDN) → unduh native; domain lain (iklan) diblokir.
+                                    if (Regex("\\.mp4|video|cdn|download|/dl|tikcdn|snapcdn|fbcdn|token", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
+                                        if (tried.add(u)) startDownload(u, view.url.orEmpty())
+                                    } else {
+                                        status = "Halaman lain/iklan diblokir: $host"
+                                    }
+                                    return true
+                                }
+                            }
+                            setDownloadListener { dl, _, _, _, _ ->
+                                if (!dl.startsWith("blob:") && tried.add(dl)) startDownload(dl, webRef[0]?.url.orEmpty())
+                            }
+                            webRef[0] = this
+                            loadUrl(service.pageUrl)
+                        }
+                    }
+                )
+            } else {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (failed != null) "Unduhan gagal." else "Mengunduh langsung dari link…",
+                        color = Color(0xFF8A8A94), fontSize = 10.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Pemotong video gerakan: pratinjau + rentang mulai–selesai. Panjang potongan
+ * dibatasi [maxLengthMs] (durasi generate). Memanggil [onChange] (startMs, lengthMs).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MotionTrimPanel(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit) {
+    val context = LocalContext.current
+    var durationMs by remember(uri) { mutableLongStateOf(0L) }
+    var thumb by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+    var start by remember(uri) { mutableFloatStateOf(0f) }
+    var end by remember(uri) { mutableFloatStateOf(0f) }
+    var videoView by remember { mutableStateOf<VideoView?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var error by remember(uri) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uri) {
+        val info = withContext(Dispatchers.IO) {
+            runCatching {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(context, uri)
+                    val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    d to r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally { r.release() }
+            }
+        }
+        info.onSuccess { (d, bmp: Bitmap?) ->
+            durationMs = d
+            thumb = bmp?.asImageBitmap()
+            start = 0f
+            end = minOf(d, maxLengthMs).toFloat()
+            onChange(0L, minOf(d, maxLengthMs).coerceAtLeast(1000L))
+        }.onFailure { error = "Video tidak dapat dibaca: " + (it.message ?: "") }
+    }
+    // Durasi generate berubah → panjang potongan disesuaikan.
+    LaunchedEffect(maxLengthMs, durationMs) {
+        if (durationMs <= 0L) return@LaunchedEffect
+        if (end - start > maxLengthMs) { end = (start + maxLengthMs).coerceAtMost(durationMs.toFloat()); onChange(start.toLong(), (end - start).toLong()) }
+    }
+    // Pratinjau berhenti di akhir potongan.
+    LaunchedEffect(playing) {
+        while (playing) {
+            val v = videoView ?: break
+            val pos = runCatching { v.currentPosition.toLong() }.getOrDefault(0L)
+            if (pos >= end.toLong() || !v.isPlaying) { runCatching { v.pause() }; playing = false; break }
+            delay(80)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF1A1A20), RoundedCornerShape(8.dp)).padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("POTONG VIDEO GERAKAN", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        val err = error
+        if (err != null) {
+            Text(err, color = Color(0xFFFF7779), fontSize = 8.sp)
+        } else if (durationMs <= 0L) {
+            Text("Membaca video…", color = Color(0xFF8A8A94), fontSize = 8.sp)
+        } else {
+        Box(Modifier.fillMaxWidth().height(170.dp).background(Color.Black, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx -> VideoView(ctx).apply { setVideoURI(uri); setOnPreparedListener { mp -> mp.setVolume(1f, 1f); seekTo(0) }; videoView = this } },
+                update = { v -> if (videoView !== v) videoView = v }
+            )
+            if (!playing) thumb?.let {
+                Image(it, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().background(Color.Black))
+            }
+        }
+        RangeSlider(
+            value = start..end,
+            onValueChange = { r ->
+                var s = r.start
+                var e = r.endInclusive
+                // Panjang potongan maks = durasi generate; geser ujung lainnya.
+                if (e - s > maxLengthMs) { if (s != start) e = s + maxLengthMs else s = e - maxLengthMs }
+                if (e - s < 1000f) { if (s != start) s = (e - 1000f).coerceAtLeast(0f) else e = (s + 1000f).coerceAtMost(durationMs.toFloat()) }
+                start = s.coerceIn(0f, durationMs.toFloat()); end = e.coerceIn(0f, durationMs.toFloat())
+                if (playing) { runCatching { videoView?.pause() }; playing = false }
+                thumb = null
+            },
+            onValueChangeFinished = {
+                onChange(start.toLong(), (end - start).toLong().coerceAtLeast(1000L))
+                runCatching { videoView?.seekTo(start.toInt()) }
+            },
+            valueRange = 0f..durationMs.toFloat(),
+            modifier = Modifier.fillMaxWidth(),
+            colors = SliderDefaults.colors(thumbColor = Color(0xFFFF3038), activeTrackColor = Color(0xFFFF3038))
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Mulai " + fmtSec(start.toLong()) + " • Selesai " + fmtSec(end.toLong()) + " • " + "%.1f".format((end - start) / 1000f) + " dtk (maks " + (maxLengthMs / 1000) + " dtk) • total " + fmtSec(durationMs),
+                color = Color(0xFF8A8A94), fontSize = 8.sp, modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = {
+                    val v = videoView ?: return@TextButton
+                    if (playing) { runCatching { v.pause() }; playing = false }
+                    else { runCatching { v.seekTo(start.toInt()); v.start() }; playing = true; thumb = null }
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)
+            ) { Text(if (playing) "JEDA" else "PUTAR POTONGAN", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
+        }
+        }
+    }
+}
+
+/** Jembatan JS → file untuk video blob: (dipakai bila layanan membuat video di halaman). */
+class MotionBlobBridge(private val dir: File, private val onEvent: (Int, File?, String) -> Unit) {
+    companion object { const val BEGIN = 0; const val DONE = 1; const val FAIL = 2 }
+    private var out: FileOutputStream? = null
+    private var file: File? = null
+
+    @JavascriptInterface
+    fun begin(type: String, size: Long) {
+        runCatching { out?.close() }
+        val f = File(dir, "src-" + System.currentTimeMillis() + ".mp4")
+        file = f
+        out = FileOutputStream(f)
+        onEvent(BEGIN, null, "Menyalin video dari halaman (" + (size / 1024 / 1024) + " MB)…")
+    }
+
+    @JavascriptInterface
+    fun chunk(b64: String) {
+        runCatching { out?.write(Base64.decode(b64, Base64.DEFAULT)) }
+    }
+
+    @JavascriptInterface
+    fun end() {
+        runCatching { out?.close() }
+        out = null
+        val f = file ?: return
+        if (MotionUrlSource.isVideoFile(f)) onEvent(DONE, f, "")
+        else { f.delete(); onEvent(FAIL, null, "Data dari halaman bukan video — ketuk tombol unduh lain.") }
+    }
+
+    @JavascriptInterface
+    fun fail(msg: String) {
+        runCatching { out?.close() }
+        out = null
+        file?.delete()
+        onEvent(FAIL, null, "Gagal menyalin video: $msg")
+    }
+}
