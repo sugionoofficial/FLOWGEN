@@ -1,6 +1,21 @@
 package com.flowgen.ai
 
 import android.net.Uri
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -69,7 +84,16 @@ private data class HistoryEntry(
     val createdAt: String,
     val resultUrls: List<String>,
     val media: List<HistoryMedia> = emptyList(),
-    val expired: Boolean = false
+    val expired: Boolean = false,
+    /** Status tampilan: SUCCESS / CANCELLED / FAILED / PROCESSING / STOPPED / EXPIRED. */
+    val displayStatus: String = "",
+    /** Tugas Bulk Flow: satu blok yang memuat semua hasil batch. */
+    val isBulk: Boolean = false,
+    val bulkTarget: Int = 0,
+    val bulkBatches: Int = 0,
+    val bulkBatchesDone: Int = 0,
+    val bulkBatchesFailed: Int = 0,
+    val bulkAccounts: Int = 0
 )
 
 private data class HistoryPage(
@@ -89,9 +113,12 @@ private object GenerationHistoryRepository {
 
         val offset = (page - 1) * pageSize
         val base = BuildConfig.SUPABASE_URL.trimEnd('/')
-        val query = "select=id,generation_type,prompt,status,result_urls,metadata,created_at" +
+        // Batch Bulk Flow (metadata.bulk_parent) disembunyikan dari daftar; hasilnya
+        // digabung ke dalam blok tugas induknya.
+        val query = "select=id,generation_type,prompt,status,result_urls,metadata,created_at,updated_at" +
             "&user_id=eq.${Uri.encode(userId)}" +
             "&generation_type=eq.${Uri.encode(category)}" +
+            "&metadata->>bulk_parent=is.null" +
             "&order=created_at.desc&limit=$pageSize&offset=$offset"
         val response = http.get("$base/rest/v1/generation_history?$query") {
             header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
@@ -127,10 +154,20 @@ private object GenerationHistoryRepository {
                 (expiresAt.isNotBlank() && runCatching { java.time.Instant.parse(expiresAt).isBefore(now) }.getOrDefault(false))
             Raw(item, resultLinks, paths, expired)
         }
+        // Anak batch untuk setiap tugas Bulk Flow di halaman ini.
+        val bulkIds = raws.filter { it.item.optJSONObject("metadata")?.optString("kind") == "bulk" }
+            .map { it.item.optString("id") }
+        val children: Map<String, List<BulkChild>> = runCatching {
+            loadBulkChildren(base, token, userId, bulkIds, now)
+        }.getOrDefault(emptyMap())
         // Stored links are 24 h signed URLs — create fresh ones from the storage
         // paths (one batch request) so thumbnails keep working.
         val signed = runCatching {
-            signPaths(base, token, raws.filterNot { it.expired }.flatMap { it.paths })
+            signPaths(
+                base, token,
+                raws.filterNot { it.expired }.flatMap { it.paths } +
+                    children.values.flatten().filterNot { it.expired }.flatMap { it.paths }
+            )
         }.getOrDefault(emptyMap())
         val entries = raws.map { raw ->
             val item = raw.item
@@ -156,18 +193,138 @@ private object GenerationHistoryRepository {
                     )
                 }
             }
-            HistoryEntry(
-                id = item.optString("id"),
-                type = type,
-                prompt = item.optString("prompt"),
-                status = item.optString("status", "queued"),
-                createdAt = item.optString("created_at"),
-                resultUrls = raw.links,
-                media = media,
-                expired = raw.expired
-            )
+            val metadata = item.optJSONObject("metadata")
+            val status = item.optString("status", "queued")
+            if (metadata?.optString("kind") == "bulk") {
+                val kids = children[item.optString("id")].orEmpty()
+                val bulkMedia = kids.flatMap { kid ->
+                    kid.paths.mapIndexed { i, path ->
+                        val name = path.substringAfterLast('/')
+                        HistoryMedia(
+                            key = path,
+                            url = if (kid.expired) null else (signed[path] ?: kid.links.getOrNull(i)),
+                            isVideo = isVideoName(name) || type.equals("video", true),
+                            fileName = "flowgen_bulk_" + item.optString("id").take(8) + "_" + name
+                        )
+                    }
+                }
+                HistoryEntry(
+                    id = item.optString("id"),
+                    type = type,
+                    prompt = item.optString("prompt"),
+                    status = status,
+                    createdAt = item.optString("created_at"),
+                    resultUrls = kids.flatMap { it.links },
+                    media = bulkMedia,
+                    expired = raw.expired && bulkMedia.all { it.url == null },
+                    displayStatus = bulkDisplayStatus(status, raw.expired, item, kids, now),
+                    isBulk = true,
+                    bulkTarget = metadata.optInt("output_count", 0),
+                    bulkBatches = metadata.optInt("bulk_batches", kids.size),
+                    bulkBatchesDone = kids.count { it.status == "success" },
+                    bulkBatchesFailed = kids.count { it.status == "failed" || it.status == "cancelled" },
+                    bulkAccounts = metadata.optJSONArray("account_slots")?.length() ?: 0
+                )
+            } else {
+                HistoryEntry(
+                    id = item.optString("id"),
+                    type = type,
+                    prompt = item.optString("prompt"),
+                    status = status,
+                    createdAt = item.optString("created_at"),
+                    resultUrls = raw.links,
+                    media = media,
+                    expired = raw.expired,
+                    displayStatus = singleDisplayStatus(status, raw.expired, item, now)
+                )
+            }
         }
         HistoryPage(entries, total)
+    }
+
+    private data class BulkChild(
+        val status: String,
+        val index: Int,
+        val links: List<String>,
+        val paths: List<String>,
+        val expired: Boolean,
+        val updatedAt: java.time.Instant?
+    )
+
+    private fun parseInstant(value: String): java.time.Instant? =
+        runCatching { java.time.OffsetDateTime.parse(value).toInstant() }.getOrNull()
+            ?: runCatching { java.time.Instant.parse(value) }.getOrNull()
+
+    /** Baris yang tidak diperbarui selama ini dianggap terhenti (aplikasi ditutup dsb.). */
+    private const val STALE_SECONDS = 30 * 60L
+
+    private fun singleDisplayStatus(status: String, expired: Boolean, item: org.json.JSONObject, now: java.time.Instant): String {
+        val s = status.lowercase()
+        return when {
+            s == "processing" || s == "queued" -> {
+                val updated = parseInstant(item.optString("updated_at")) ?: parseInstant(item.optString("created_at"))
+                if (updated != null && now.epochSecond - updated.epochSecond > STALE_SECONDS) "STOPPED" else "PROCESSING"
+            }
+            expired && s == "success" -> "EXPIRED"
+            s == "expired" -> "EXPIRED"
+            s == "success" -> "SUCCESS"
+            s == "cancelled" -> "CANCELLED"
+            else -> "FAILED"
+        }
+    }
+
+    private fun bulkDisplayStatus(
+        status: String, expired: Boolean, item: org.json.JSONObject,
+        kids: List<BulkChild>, now: java.time.Instant
+    ): String {
+        val s = status.lowercase()
+        if (s != "processing" && s != "queued") return singleDisplayStatus(s, expired, item, now)
+        val lastActivity = (kids.mapNotNull { it.updatedAt } +
+            listOfNotNull(parseInstant(item.optString("updated_at")), parseInstant(item.optString("created_at"))))
+            .maxOrNull()
+        val recent = lastActivity != null && now.epochSecond - lastActivity.epochSecond <= STALE_SECONDS
+        return if (recent) "PROCESSING" else "STOPPED"
+    }
+
+    private suspend fun loadBulkChildren(
+        base: String, token: String, userId: String, ids: List<String>, now: java.time.Instant
+    ): Map<String, List<BulkChild>> {
+        if (ids.isEmpty()) return emptyMap()
+        val query = "select=status,result_urls,metadata,updated_at" +
+            "&user_id=eq.${Uri.encode(userId)}" +
+            "&metadata->>bulk_parent=in.(${ids.joinToString(",") { Uri.encode(it) }})" +
+            "&order=created_at.asc&limit=2000"
+        val response = http.get("$base/rest/v1/generation_history?$query") {
+            header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            header("Authorization", "Bearer $token")
+            header("Accept", "application/json")
+        }
+        if (!response.status.isSuccess()) return emptyMap()
+        val array = JSONArray(response.bodyAsText())
+        val grouped = HashMap<String, MutableList<BulkChild>>()
+        for (i in 0 until array.length()) {
+            val row = array.optJSONObject(i) ?: continue
+            val meta = row.optJSONObject("metadata") ?: continue
+            val parent = meta.optString("bulk_parent").takeIf { it.isNotBlank() } ?: continue
+            val urls = row.optJSONArray("result_urls") ?: JSONArray()
+            val links = (0 until urls.length()).mapNotNull { j -> urls.optString(j).takeIf { it.startsWith("https://") } }
+            val pathArray = meta.optJSONArray("storage_paths") ?: JSONArray()
+            val paths = (0 until pathArray.length()).mapNotNull { j -> pathArray.optString(j).takeIf { it.isNotBlank() } }
+            val expiresAt = meta.optString("expires_at")
+            val expired = row.optString("status").equals("expired", true) ||
+                (expiresAt.isNotBlank() && runCatching { java.time.Instant.parse(expiresAt).isBefore(now) }.getOrDefault(false))
+            grouped.getOrPut(parent) { mutableListOf() }.add(
+                BulkChild(
+                    status = row.optString("status").lowercase(),
+                    index = meta.optInt("bulk_index", Int.MAX_VALUE),
+                    links = links,
+                    paths = paths,
+                    expired = expired,
+                    updatedAt = parseInstant(row.optString("updated_at"))
+                )
+            )
+        }
+        return grouped.mapValues { (_, list) -> list.sortedBy { it.index } }
     }
 
     /** Batch-sign storage paths of the private generation-results bucket (1 h). */
@@ -236,6 +393,18 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                 error = it.message ?: "Terjadi kesalahan saat memuat riwayat."
             }
         loading = false
+    }
+
+    // Selama ada tugas PROCESSING, muat ulang diam-diam tiap 8 detik agar hasil
+    // yang sudah berhasil muncul bertahap tanpa menekan "Muat ulang".
+    LaunchedEffect(entries, loading) {
+        if (loading || entries.none { it.displayStatus == "PROCESSING" }) return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000L)
+        runCatching { GenerationHistoryRepository.load(category, page, pageSize) }
+            .onSuccess {
+                entries = it.items
+                total = it.total
+            }
     }
 
     val totalPages = maxOf(1, (total + pageSize - 1) / pageSize)
@@ -327,33 +496,27 @@ fun GenerationHistoryScreen(padding: androidx.compose.foundation.layout.PaddingV
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = HistoryPanel),
-                        shape = RoundedCornerShape(13.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("#${offsetLabel(page, pageSize, index)}", color = HistoryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.weight(1f))
-                                val statusText = if (item.status.equals("expired", true)) "EXPIRED" else item.status.uppercase()
-                                Text(statusText, color = if (statusText == "EXPIRED") HistoryMuted else HistoryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
-                            Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
-                            if (item.media.isNotEmpty()) {
-                                item.media.chunked(4).forEachIndexed { rowIndex, row ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        row.forEachIndexed { col, media ->
-                                            HistoryThumbnail(media, Modifier.weight(1f)) {
-                                                preview = item to (rowIndex * 4 + col)
-                                            }
-                                        }
-                                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                                    }
+                    if (item.isBulk) {
+                        BulkHistoryCard(item, offsetLabel(page, pageSize, index)) { start -> preview = item to start }
+                    } else {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = HistoryPanel),
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("#${offsetLabel(page, pageSize, index)}", color = HistoryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.weight(1f))
+                                    HistoryStatusPill(item.displayStatus)
                                 }
-                                if (item.expired) {
-                                    Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
+                                Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
+                                Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
+                                if (item.media.isNotEmpty()) {
+                                    HistoryMediaGrid(item.media, pending = 0) { start -> preview = item to start }
+                                    if (item.expired) {
+                                        Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
+                                    }
                                 }
                             }
                         }
@@ -411,3 +574,192 @@ private fun PageNumber(number: Int, selected: Boolean, onClick: () -> Unit) {
 }
 
 private fun offsetLabel(page: Int, pageSize: Int, index: Int): Int = (page - 1) * pageSize + index + 1
+
+/** Warna status: sukses hijau terang, batal/gagal merah, proses putih beranimasi. */
+private val HistoryNeonGreen = Color(0xFF39FF88)
+private val HistoryRed = Color(0xFFFF3B47)
+
+@Composable
+private fun HistoryStatusPill(status: String) {
+    val (label, color) = when (status) {
+        "SUCCESS" -> "SUCCESS" to HistoryNeonGreen
+        "CANCELLED" -> "CANCEL" to HistoryRed
+        "FAILED" -> "GAGAL" to HistoryRed
+        "STOPPED" -> "TERHENTI" to HistoryRed
+        "PROCESSING" -> "PROCESSING" to Color.White
+        "EXPIRED" -> "EXPIRED" to HistoryMuted
+        else -> status to HistoryMuted
+    }
+    val processing = status == "PROCESSING"
+    val transition = rememberInfiniteTransition(label = "status")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val level = if (processing) pulse else 1f
+    Row(
+        Modifier
+            .background(color.copy(alpha = 0.10f + (if (processing) 0.10f * level else 0.04f)), RoundedCornerShape(50))
+            .border(1.dp, color.copy(alpha = if (processing) 0.3f + 0.6f * level else 0.6f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (processing) {
+            HistorySpinner(Modifier.size(11.dp))
+        } else {
+            Box(Modifier.size(6.dp).background(color, RoundedCornerShape(50)))
+        }
+        Spacer(Modifier.size(5.dp))
+        Text(
+            label, color = color.copy(alpha = if (processing) 0.6f + 0.4f * level else 1f),
+            fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp
+        )
+    }
+}
+
+/** Cincin putih berputar untuk status PROCESSING. */
+@Composable
+private fun HistorySpinner(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "spinner")
+    val rotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "rotation"
+    )
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.18f
+        rotate(rotation) {
+            drawArc(
+                brush = Brush.sweepGradient(listOf(Color.Transparent, Color.White)),
+                startAngle = 0f, sweepAngle = 290f, useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+                size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                style = Stroke(stroke, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+/** Grid 4 kolom hasil + petak kilau untuk hasil yang masih diproses. */
+@Composable
+private fun HistoryMediaGrid(media: List<HistoryMedia>, pending: Int, onOpen: (Int) -> Unit) {
+    val cells: List<HistoryMedia?> = media + List(pending.coerceIn(0, 8)) { null }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        cells.chunked(4).forEachIndexed { rowIndex, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEachIndexed { col, cell ->
+                    if (cell != null) {
+                        HistoryThumbnail(cell, Modifier.weight(1f)) { onOpen(rowIndex * 4 + col) }
+                    } else {
+                        HistoryPendingTile(Modifier.weight(1f), rowIndex * 4 + col)
+                    }
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryPendingTile(modifier: Modifier, index: Int) {
+    val transition = rememberInfiniteTransition(label = "pending")
+    val shimmer by transition.animateFloat(
+        initialValue = -1f, targetValue = 2f,
+        animationSpec = infiniteRepeatable(tween(1400, delayMillis = (index % 4) * 120, easing = LinearEasing)),
+        label = "shimmer"
+    )
+    Box(
+        modifier.aspectRatio(1f)
+            .background(Color(0xFF15151B), RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .drawWithContent {
+                drawContent()
+                val x = size.width * shimmer
+                drawRect(
+                    brush = Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.18f), Color.Transparent),
+                        start = androidx.compose.ui.geometry.Offset(x - size.width * 0.5f, 0f),
+                        end = androidx.compose.ui.geometry.Offset(x + size.width * 0.5f, size.height)
+                    )
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        HistorySpinner(Modifier.size(14.dp))
+    }
+}
+
+/** Satu blok untuk seluruh tugas Bulk Flow: semua hasil batch tampil bertahap. */
+@Composable
+private fun BulkHistoryCard(item: HistoryEntry, number: Int, onOpen: (Int) -> Unit) {
+    val status = item.displayStatus
+    val accent = when (status) {
+        "SUCCESS" -> HistoryNeonGreen
+        "CANCELLED", "FAILED", "STOPPED" -> HistoryRed
+        "PROCESSING" -> Color.White
+        else -> HistoryMuted
+    }
+    val processing = status == "PROCESSING"
+    val transition = rememberInfiniteTransition(label = "bulk-card")
+    val glow by transition.animateFloat(
+        initialValue = 0.2f, targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glow"
+    )
+    val done = item.media.size
+    val target = item.bulkTarget.coerceAtLeast(done)
+    val pending = if (processing) (target - done).coerceAtLeast(0) else 0
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HistoryPanel),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+            .border(1.dp, accent.copy(alpha = if (processing) glow else 0.45f), RoundedCornerShape(14.dp))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("#$number", color = HistoryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    "BULK FLOW", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp,
+                    modifier = Modifier.background(HistoryAccent.copy(alpha = 0.25f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                HistoryStatusPill(status)
+            }
+            Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
+            Text(
+                "$done / $target hasil • ${item.bulkBatchesDone}/${item.bulkBatches} batch" +
+                    (if (item.bulkBatchesFailed > 0) " • ${item.bulkBatchesFailed} gagal" else "") +
+                    (if (item.bulkAccounts > 0) " • ${item.bulkAccounts} akun" else ""),
+                color = accent.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold
+            )
+            if (target > 0) {
+                val fraction = (done.toFloat() / target).coerceIn(0f, 1f)
+                Box(
+                    Modifier.fillMaxWidth().height(4.dp)
+                        .background(Color(0xFF24242B), RoundedCornerShape(50))
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(fraction).height(4.dp)
+                            .background(
+                                if (processing) Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.White))
+                                else Brush.horizontalGradient(listOf(accent, accent)),
+                                RoundedCornerShape(50)
+                            )
+                    )
+                }
+            }
+            Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp)
+            if (item.media.isNotEmpty() || pending > 0) {
+                HistoryMediaGrid(item.media, pending, onOpen)
+            } else if (processing) {
+                Text("Menunggu hasil pertama dari akun Google Flow…", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+            }
+            if (item.expired) {
+                Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
+            }
+        }
+    }
+}

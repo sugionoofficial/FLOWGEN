@@ -64,6 +64,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskId = ""
     private var taskOutputCount = 1
     private var taskType = "IMAGE"
+    /** ID tugas Bulk Flow induk (kosong untuk generate tunggal). */
+    private var taskBulkId = ""
     private var taskModel = ""
     private var taskRatio = ""
     private var taskDuration = ""
@@ -432,6 +434,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val task = runCatching { JSONObject(taskJson) }.getOrNull()
         taskPrompt = task?.optString("prompt").orEmpty()
         taskType = task?.optString("type", "IMAGE") ?: "IMAGE"
+        taskBulkId = task?.optString("bulkId").orEmpty()
         taskModel = task?.optString("model").orEmpty()
         taskRatio = task?.optString("ratio").orEmpty()
         taskDuration = task?.optString("duration").orEmpty()
@@ -1045,11 +1048,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val cancelReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val wanted = intent?.getStringExtra(FlowGenerateStatusStore.EXTRA_TASK_ID).orEmpty()
-            if (wanted.isNotBlank() && wanted != taskId) return
+            val wantedBulk = intent?.getStringExtra(FlowGenerateStatusStore.EXTRA_BULK_ID).orEmpty()
+            if (wantedBulk.isNotBlank()) {
+                // Pembatalan Bulk Flow: hanya batch milik tugas bulk tersebut.
+                if (wantedBulk != taskBulkId) return
+            } else if (wanted.isNotBlank() && wanted != taskId) return
             if (taskPrompt.isBlank() || isFinishing || isDestroyed) return
             terminalHandled = true
-            FlowGenerateStatusStore.write(this@GoogleFlowBrowserActivity, taskId, accountSlot,
-                "Generate dibatalkan", "Dibatalkan dari halaman Generate.", "cancelled", headless, uploadedResultUrls.size)
+            if (batchIndex < 0) {
+                FlowGenerateStatusStore.write(this@GoogleFlowBrowserActivity, taskId, accountSlot,
+                    "Generate dibatalkan", "Dibatalkan dari halaman Generate.", "cancelled", headless, uploadedResultUrls.size)
+            }
             cancelActiveTask()
         }
     }
@@ -1456,6 +1465,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             .apply()
     }
 
+    /** Metadata dasar riwayat; batch Bulk Flow ditautkan ke tugas induknya. */
+    private fun historyMetadata(): JSONObject = JSONObject().apply {
+        if (taskBulkId.isNotBlank()) {
+            put("bulk_parent", taskBulkId)
+            put("bulk_index", batchIndex)
+        }
+    }
+
     private fun createGenerationHistory() {
         if (historyCreationStarted) return
         historyCreationStarted = true
@@ -1465,7 +1482,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 check(appUserId.isNotBlank() && appAccessToken.isNotBlank()) {
                     "Sesi FLOWGEN tidak memiliki user ID atau access token."
                 }
-                val metadata = JSONObject()
+                val metadata = historyMetadata()
                     .put("task_id", taskId)
                     .put("provider", "google_flow")
                     .put("model", taskModel)
@@ -4266,7 +4283,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun persistUploadedPathsToHistory() {
-        val metadata = JSONObject()
+        val metadata = historyMetadata()
             .put("task_id", taskId)
             .put("provider", "google_flow")
             .put("model", taskModel)
@@ -4289,7 +4306,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         failureMonitorRunning = false
         val savedAt = java.time.Instant.now()
         val expiresAt = savedAt.plusSeconds(86400)
-        val metadata = JSONObject()
+        val metadata = historyMetadata()
             .put("task_id", taskId)
             .put("provider", "google_flow")
             .put("model", taskModel)
@@ -4359,7 +4376,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun updateGenerationHistoryFailure(message: String) {
         if (historyRowId.isBlank() || historyFinalized || historyFinalizeInProgress) return
         historyFinalizeInProgress = true
-        val metadata = JSONObject()
+        val metadata = historyMetadata()
             .put("task_id", taskId)
             .put("provider", "google_flow")
             .put("model", taskModel)
