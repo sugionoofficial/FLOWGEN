@@ -252,6 +252,41 @@ object BulkFlowController {
     /** Studio mengikat launcher (membuat Intent + startActivityForResult) ke controller. */
     fun bindLauncher(l: ((BulkBatch, Int) -> Unit)?) {
         launcher = l
+        // Batch yang tertunda saat layar Bulk Flow sempat ditinggalkan
+        // diluncurkan lagi begitu launcher tersedia.
+        if (l != null && status.value == BulkFlowStatus.RUNNING) {
+            for (slot in slots.value) launchForSlot(slot)
+        }
+    }
+
+    private var resultReceiverRegistered = false
+
+    /**
+     * Terima hasil batch langsung dari proses browser tiap akun (broadcast),
+     * agar setiap akun segera lanjut ke batch berikutnya secara paralel tanpa
+     * menunggu akun lain selesai (activity result ditahan Android sampai layar
+     * FLOWGEN aktif kembali).
+     */
+    fun ensureResultReceiver(context: Context) {
+        if (resultReceiverRegistered) return
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                intent ?: return
+                onBrowserReturned(
+                    intent.getIntExtra(GoogleFlowBrowserActivity.EXTRA_BATCH_INDEX, -1),
+                    intent.getBooleanExtra(GoogleFlowBrowserActivity.EXTRA_BULK_SUCCESS, false),
+                    intent.getStringArrayListExtra(GoogleFlowBrowserActivity.EXTRA_RESULT_URLS) ?: emptyList()
+                )
+            }
+        }
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                context.applicationContext, receiver,
+                android.content.IntentFilter(GoogleFlowBrowserActivity.ACTION_BULK_RESULT),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            resultReceiverRegistered = true
+        }
     }
 
     val isRunning: Boolean get() = status.value == BulkFlowStatus.RUNNING
@@ -310,16 +345,19 @@ object BulkFlowController {
         val pos = slotCursor[slot] ?: 0
         if (pos >= queue.size) return
         val batchIndex = queue[pos]
-        slotCursor[slot] = pos + 1
         val batch = batches.value.getOrNull(batchIndex) ?: return
+        val l = launcher ?: return
+        slotCursor[slot] = pos + 1
         inFlightSlots.value = inFlightSlots.value + slot
-        launcher?.invoke(batch, slot)
+        l.invoke(batch, slot)
     }
 
     /** Dipanggil saat browser activity kembali (OK = sukses, selain itu = gagal/dibatalkan). */
     fun onBrowserReturned(batchIndex: Int, success: Boolean, urls: List<String>) {
         if (status.value != BulkFlowStatus.RUNNING) return
         if (batchIndex < 0) return
+        // Hasil yang sama bisa datang dua kali (broadcast + activity result).
+        if (results.any { it.index == batchIndex }) return
         val slot = slotFor(batchIndex)
         inFlightSlots.value = inFlightSlots.value - slot
         results.add(BulkBatchResult(batchIndex, success, slot, urls))
@@ -403,6 +441,7 @@ fun BulkFlowScreen(
     }
 
     DisposableEffect(Unit) {
+        BulkFlowController.ensureResultReceiver(context)
         BulkFlowController.bindLauncher { batch, slot ->
             val intent = buildBulkTaskIntent(context, slot, batch)
             taskLauncher.launch(intent)

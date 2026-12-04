@@ -850,8 +850,33 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         tick()
     }
 
+    private var bulkReported = false
+
+    /**
+     * Laporkan hasil batch Bulk Flow langsung ke proses utama lewat broadcast.
+     * Activity result saja tidak cukup untuk paralel: Android menahan hasil
+     * sampai layar FLOWGEN kembali "resumed", yaitu baru setelah SEMUA browser
+     * akun lain selesai — sehingga batch berikutnya di akun yang sudah selesai
+     * ikut menunggu. Broadcast diterima seketika sehingga tiap akun langsung
+     * lanjut ke batch berikutnya tanpa menunggu akun lain.
+     */
+    private fun reportBulkResult(success: Boolean) {
+        if (batchIndex < 0 || bulkReported) return
+        bulkReported = true
+        runCatching {
+            sendBroadcast(
+                Intent(ACTION_BULK_RESULT).setPackage(packageName)
+                    .putExtra(EXTRA_BATCH_INDEX, batchIndex)
+                    .putExtra(EXTRA_BULK_SLOT, accountSlot)
+                    .putExtra(EXTRA_BULK_SUCCESS, success)
+                    .putStringArrayListExtra(EXTRA_RESULT_URLS, ArrayList(uploadedResultUrls.toList()))
+            )
+        }
+    }
+
     /** Bundle hasil batch untuk dikembalikan ke controller BulkFlow. */
     private fun bulkResultIntent(success: Boolean): Intent {
+        reportBulkResult(success)
         val data = Intent()
             .putExtra(EXTRA_BATCH_INDEX, batchIndex)
             .putStringArrayListExtra(
@@ -4923,6 +4948,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // Browser batch ditutup tanpa hasil (mis. dihentikan sistem) → laporkan
+        // agar Bulk Flow tidak menunggu akun ini selamanya.
+        reportBulkResult(historyFinalized)
         if (cancelReceiverRegistered) { runCatching { unregisterReceiver(cancelReceiver) }; cancelReceiverRegistered = false }
         if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized && !terminalHandled) {
             FlowGenerateStatusStore.write(this, taskId, accountSlot, "Generate dihentikan",
@@ -4951,6 +4979,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         const val EXTRA_APP_ACCESS_TOKEN = "flowgen.app.access_token"
         /** Indeks batch bulk (urutan global) — dikembalikan saat activity selesai. */
         const val EXTRA_BATCH_INDEX = "flowgen.bulk.batch_index"
+        const val ACTION_BULK_RESULT = "com.flowgen.ai.BULK_BATCH_RESULT"
+        const val EXTRA_BULK_SLOT = "flowgen.bulk.slot"
+        const val EXTRA_BULK_SUCCESS = "flowgen.bulk.success"
         /** Tautan hasil (signed URL) yang diupload — dikembalikan saat activity selesai. */
         const val EXTRA_RESULT_URLS = "flowgen.bulk.result_urls"
         /** true → activity berjalan di balik layar: WebView disembunyikan, tidak
