@@ -1,0 +1,15 @@
+mediaMetadata.js disalin APA ADANYA (byte-per-byte, tanpa perubahan) dari:
+  repo   : https://github.com/sugionoofficial/BLEA-AI
+  file   : src/lib/mediaMetadata.js
+  commit : 217916dd3365bb4288fbf70b004623b431805239
+  sha256 : 87020cc9fcfec8953814d1111dabe64c8254c5c3b94cf06c23d0bc1a3ce731d4
+
+Alat Metadata FLOWGEN menjalankan file ini langsung di WebView tersembunyi
+(engine.html / engine.js) sehingga proses scan & pembersihan metadata
+(scanMediaMetadata, stripMediaMetadata, compactScanSummary,
+mergeAiScanFindings, buildBinaryOnlyScan) identik dengan BLEA.
+drawToJpegDataUrl / extractVisualFrames di engine.js disalin dari
+src/auth/MetadataCheckPage.jsx BLEA.
+
+Untuk memperbarui: salin ulang file BLEA terbaru ke sini lalu perbarui
+commit & sha256 di atas.

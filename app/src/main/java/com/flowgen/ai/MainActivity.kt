@@ -10,6 +10,10 @@ import java.time.OffsetDateTime
 import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
@@ -1093,7 +1097,11 @@ private fun FlowGenApp(
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
-                    Tab.Tools -> ToolsScreen(padding)
+                    Tab.Tools -> ToolsScreen(
+                        padding,
+                        canUse = hasActiveSubscription || profile?.isStaff == true,
+                        onRequireSubscription = { showSubscriptionGate = true }
+                    )
                     Tab.Skill -> SkillScreen(
                         padding = padding,
                         planCode = subscription?.planCode,
@@ -1337,18 +1345,50 @@ private fun SubscriptionGateDialog(
 }
 
 @Composable
-private fun ToolsScreen(padding: PaddingValues) {
+private fun ToolsScreen(
+    padding: PaddingValues,
+    canUse: Boolean,
+    onRequireSubscription: () -> Unit
+) {
+    var openTool by rememberSaveable { mutableStateOf<String?>(null) }
+    if (openTool == "metadata") {
+        BackHandler { openTool = null }
+        MetadataToolScreen(
+            padding = padding,
+            canUse = canUse,
+            onRequireSubscription = onRequireSubscription,
+            onBack = { openTool = null }
+        )
+        return
+    }
     Column(
-        Modifier.fillMaxSize().background(Bg).padding(padding).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().background(Bg).padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Alat", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Kumpulan alat pendukung workflow AI.", color = Muted, fontSize = 13.sp)
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("TOOLS WORKSPACE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text("Modul alat akan ditambahkan pada tahap pengembangan berikutnya.", color = Color.White, fontSize = 14.sp)
-                Text("Menu ini sudah disiapkan sebagai bagian dari navigasi utama FLOWGEN.", color = Muted, fontSize = 12.sp)
+        Text("Alat", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Kumpulan alat pendukung workflow AI.", color = Muted, fontSize = 11.sp)
+        Surface(
+            onClick = { if (canUse) openTool = "metadata" else onRequireSubscription() },
+            color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.ManageSearch, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Metadata", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Cek tag AI pada gambar / video dengan model Vision, lalu hapus metadata secara lossless.",
+                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
             }
         }
     }
