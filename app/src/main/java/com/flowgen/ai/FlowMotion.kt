@@ -259,6 +259,6 @@ object FlowMotion {
     fun motionDirective(imageTags: List<String>): String {
         val subject = if (imageTags.isEmpty()) "the subject" else "the character from " + imageTags.joinToString(" and ")
         return "Use @video1 ONLY as a motion reference: $subject must perform exactly the same body movements, gestures, pose timing and camera motion as in @video1. " +
-            "Do not copy the face, identity, clothing or voice from @video1. No speech, no dialogue, no lip sync."
+            "Do not copy the face, identity, clothing or voice of the person in the reference video. No speech, no dialogue, no lip sync."
     }
 }
