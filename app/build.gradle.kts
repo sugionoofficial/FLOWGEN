@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 85
-        versionName = "0.4.72"
+        versionCode = 86
+        versionName = "0.4.73"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKey\"")
     }

@@ -293,9 +293,15 @@ private fun GoogleFlowGenerateContent(
     var accountsExpanded by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(FlowGenerateType.IMAGE) }
     var imageModel by remember { mutableStateOf("Nano banana 2.1") }
-    var videoModel by remember { mutableStateOf("Omni 1.1 flash") }
+    var videoModel by remember { mutableStateOf(FlowVideoParams.DEFAULT_MODEL) }
+    var videoMode by remember { mutableStateOf(FlowVideoMode.INGREDIENTS) }
+    // Mode Frame Awal–Akhir: frame awal wajib, frame akhir opsional.
+    var frameStartUri by remember { mutableStateOf<Uri?>(null) }
+    var frameStartName by remember { mutableStateOf("") }
+    var frameEndUri by remember { mutableStateOf<Uri?>(null) }
+    var frameEndName by remember { mutableStateOf("") }
     var imageRatio by remember { mutableStateOf("9:16") }
-    var videoRatio by remember { mutableStateOf("9:16") }
+    var videoRatio by remember { mutableStateOf(FlowVideoParams.DEFAULT_RATIO) }
     var imageOutput by remember { mutableStateOf(1) }
     var videoOutput by remember { mutableStateOf(1) }
     var prompt by remember { mutableStateOf("") }
@@ -314,22 +320,43 @@ private fun GoogleFlowGenerateContent(
         }
     }
 
+    val frameStartPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            frameStartUri = uri
+            frameStartName = resolveReferenceDisplayName(context, uri)
+        }
+    }
+    val frameEndPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            frameEndUri = uri
+            frameEndName = resolveReferenceDisplayName(context, uri)
+        }
+    }
+
     val models = if (type == FlowGenerateType.IMAGE) {
         listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
     } else {
-        listOf("Omni 1.1 flash", "Omni 1.2 flash", "Veo 3.1 lite", "Veo 3.1 fast")
+        FlowVideoParams.MODELS
     }
     val ratios = if (type == FlowGenerateType.IMAGE) {
         listOf("16:9", "4:3", "1:1", "3:4", "9:16")
     } else {
-        listOf("16:9", "9:16")
+        FlowVideoParams.RATIOS
     }
+    val videoDuration = FlowVideoParams.durationSeconds(videoModel)
+    val videoCreditEach = FlowVideoParams.creditPerOutput(videoModel)
+    val videoCreditTotal = FlowVideoParams.totalCredit(videoModel, videoOutput)
+    // Credit minimal untuk generate: video = total credit sesuai model × output.
+    val requiredCredit = if (type == FlowGenerateType.VIDEO) videoCreditTotal else 0
+    val framesMode = type == FlowGenerateType.VIDEO && videoMode == FlowVideoMode.FRAMES
     val selectedModel = if (type == FlowGenerateType.IMAGE) imageModel else videoModel
     val selectedRatio = if (type == FlowGenerateType.IMAGE) imageRatio else videoRatio
     val durationInfo = when {
         type == FlowGenerateType.IMAGE -> "Output gambar • resolusi mengikuti model Google Flow"
-        videoModel.startsWith("Veo") -> "Durasi video: 8 detik"
-        else -> "Durasi video: 10 detik"
+        else -> "Durasi $videoDuration detik (" + (if (FlowVideoParams.isVeo(videoModel)) "keluarga Veo" else "Omni") +
+            ") • ${FlowVideoParams.RESOLUTION} • Credit: $videoCreditEach × $videoOutput = $videoCreditTotal"
     }
 
     Column(
@@ -380,12 +407,12 @@ private fun GoogleFlowGenerateContent(
                                         .clickable {
                                             selectedAccounts.clear()
                                             selectedAccounts.add(account.slot)
-                                            // Syarat generate video: credit minimal 10.
+                                            // Syarat generate video: credit ≥ total credit model × output.
                                             if (type == FlowGenerateType.VIDEO &&
-                                                account.creditNumber in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO) {
+                                                account.creditNumber in 0 until requiredCredit) {
                                                 android.widget.Toast.makeText(
                                                     context,
-                                                    "Credit tidak cukup (${account.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Akun ini tidak dapat buat video; Generate Image masih tersedia.",
+                                                    "Credit tidak cukup (${account.creditNumber} < $requiredCredit untuk $videoModel × $videoOutput). Pilih model/output lain; Generate Image masih tersedia.",
                                                     android.widget.Toast.LENGTH_LONG
                                                 ).show()
                                             }
@@ -441,6 +468,25 @@ private fun GoogleFlowGenerateContent(
                             )
                         }
                     }
+                    if (type == FlowGenerateType.VIDEO) {
+                        CompactSectionLabel("MODE VIDEO")
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            FlowVideoMode.values().forEach { mode ->
+                                FilterChip(
+                                    selected = videoMode == mode,
+                                    onClick = { videoMode = mode },
+                                    label = { Text(mode.label, fontSize = 9.sp) },
+                                    modifier = Modifier.height(24.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                        selectedLabelColor = Color.White,
+                                        labelColor = GenerateMuted
+                                    )
+                                )
+                            }
+                        }
+                        Text(videoMode.hint, color = GenerateMuted, fontSize = 8.sp)
+                    }
                     CompactSectionLabel("MODEL")
                     ModelDropdown(
                         selectedModel = selectedModel,
@@ -465,6 +511,39 @@ private fun GoogleFlowGenerateContent(
                             )
                         }
                     }
+                    if (type == FlowGenerateType.VIDEO) {
+                        CompactSectionLabel("RESOLUSI • DURASI")
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FlowVideoParams.RESOLUTIONS.forEach { res ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = {},
+                                    label = { Text(res, fontSize = 9.sp) },
+                                    modifier = Modifier.height(24.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                        selectedLabelColor = Color.White,
+                                        labelColor = GenerateMuted
+                                    )
+                                )
+                            }
+                            FilterChip(
+                                selected = true,
+                                onClick = {},
+                                label = { Text("$videoDuration detik", fontSize = 9.sp) },
+                                modifier = Modifier.height(24.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = Color.White,
+                                    labelColor = GenerateMuted
+                                )
+                            )
+                            Text(
+                                if (FlowVideoParams.isVeo(videoModel)) "khusus keluarga Veo" else "khusus Omni",
+                                color = GenerateMuted, fontSize = 8.sp
+                            )
+                        }
+                    }
                     CompactSectionLabel("OUTPUT")
                     val selectedOutput = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -486,7 +565,15 @@ private fun GoogleFlowGenerateContent(
                     }
                     if (type == FlowGenerateType.VIDEO) {
                         Surface(color = Color(0xFF241A1B), shape = RoundedCornerShape(8.dp)) {
-                            Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Credit usage: " + FlowVideoParams.MODELS.joinToString(" • ") {
+                                        it.replaceFirstChar { c -> c.uppercase() } + " " + FlowVideoParams.durationSeconds(it) + "s " + FlowVideoParams.creditPerOutput(it)
+                                    },
+                                    color = GenerateMuted, fontSize = 8.sp
+                                )
+                            }
                         }
                     } else {
                         Text(durationInfo, color = GenerateMuted, fontSize = 9.sp)
@@ -497,6 +584,22 @@ private fun GoogleFlowGenerateContent(
             Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    if (framesMode) {
+                        FrameSlotRow(
+                            label = "FRAME AWAL",
+                            required = true,
+                            name = frameStartName,
+                            onPick = { frameStartPicker.launch(arrayOf("image/*")) },
+                            onClear = { frameStartUri = null; frameStartName = "" }
+                        )
+                        FrameSlotRow(
+                            label = "FRAME AKHIR",
+                            required = false,
+                            name = frameEndName,
+                            onPick = { frameEndPicker.launch(arrayOf("image/*")) },
+                            onClear = { frameEndUri = null; frameEndName = "" }
+                        )
+                    } else {
                     Button(
                         onClick = { referencePicker.launch(arrayOf("image/*", "video/*")) },
                         modifier = Modifier.fillMaxWidth().height(32.dp),
@@ -543,6 +646,7 @@ private fun GoogleFlowGenerateContent(
                             }
                         }
                     }
+                    }
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
@@ -567,16 +671,24 @@ private fun GoogleFlowGenerateContent(
                         return@Button
                     }
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
-                    // Syarat generate video: credit minimal 10. Image tetap bisa.
+                    // Syarat generate video: credit ≥ credit model × output. Image tetap bisa.
                     if (type == FlowGenerateType.VIDEO &&
-                        selectedAccount?.creditNumber?.let { it in 0 until GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO } == true) {
+                        selectedAccount?.creditNumber?.let { it in 0 until requiredCredit } == true) {
                         android.widget.Toast.makeText(
                             context,
-                            "Credit tidak cukup (${selectedAccount?.creditNumber} < ${GoogleFlowAccountStore.MIN_CREDIT_FOR_VIDEO}). Generate video dihentikan; Generate Image masih tersedia.",
+                            "Credit tidak cukup (${selectedAccount?.creditNumber} < $requiredCredit untuk $videoModel × $videoOutput). Generate video dihentikan; Generate Image masih tersedia.",
                             android.widget.Toast.LENGTH_LONG
                         ).show()
                         return@Button
                     }
+                    if (framesMode && frameStartUri == null) {
+                        android.widget.Toast.makeText(context, "Pilih FRAME AWAL dulu untuk mode Frame Awal–Akhir.", android.widget.Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
+                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else references.toList()
+                    val taskRefNames: List<String> = if (framesMode) {
+                        listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
+                    } else referenceNames.toList()
                     val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
                     val taskJson = JSONObject()
                         .put("taskId", java.util.UUID.randomUUID().toString())
@@ -584,12 +696,15 @@ private fun GoogleFlowGenerateContent(
                         .put("model", selectedModel)
                         .put("ratio", selectedRatio)
                         .put("output", if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput)
-                        .put("duration", if (type == FlowGenerateType.VIDEO) if (videoModel.startsWith("Veo")) "8" else "10" else "")
+                        .put("duration", if (type == FlowGenerateType.VIDEO) videoDuration.toString() else "")
+                        .put("videoMode", if (type == FlowGenerateType.VIDEO) videoMode.code else "")
+                        .put("resolution", if (type == FlowGenerateType.VIDEO) FlowVideoParams.RESOLUTION else "")
+                        .put("frameRoles", JSONArray(if (framesMode) listOfNotNull(frameStartUri?.let { "start" }, frameEndUri?.let { "end" }) else emptyList<String>()))
                         .put("prompt", prompt.trim())
                         .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
                         .put("accountSlot", selectedAccount?.slot ?: -1)
-                        .put("references", JSONArray(references.map { it.toString() }))
-                        .put("referenceNames", JSONArray(referenceNames))
+                        .put("references", JSONArray(taskRefs.map { it.toString() }))
+                        .put("referenceNames", JSONArray(taskRefNames))
                         .toString()
                     onStartGoogleFlowGeneration(accountRef, taskJson)
                 },
@@ -666,6 +781,29 @@ private fun ModelDropdown(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun FrameSlotRow(label: String, required: Boolean, name: String, onPick: () -> Unit, onClear: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF1F1F25), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Image, null, tint = if (name.isNotBlank()) GenerateAccent else GenerateMuted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.size(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label + if (required) " • wajib" else " • opsional", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(name.ifBlank { "Belum dipilih" }, color = GenerateMuted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (name.isNotBlank()) {
+            TextButton(onClick = onClear, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
+                Text("HAPUS", color = GenerateMuted, fontSize = 8.sp)
+            }
+        }
+        TextButton(onClick = onPick, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
+            Text(if (name.isBlank()) "PILIH" else "GANTI", color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

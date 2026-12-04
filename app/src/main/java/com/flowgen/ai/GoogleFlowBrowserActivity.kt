@@ -69,6 +69,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskModel = ""
     private var taskRatio = ""
     private var taskDuration = ""
+    /** Video: "ingredients" (Material) atau "frames" (Frame awal–akhir). */
+    private var taskVideoMode = ""
+    /** Video: resolusi yang diminta (mis. "720p"). */
+    private var taskResolution = ""
+    /** Mode Frames: setelan (Frames/720p/model…) sudah diatur sebelum frame diunggah. */
+    private var framesSettingsDone = false
+    private val isFramesTask: Boolean
+        get() = taskType.equals("VIDEO", true) && taskVideoMode.equals("frames", true) && taskReferenceUris.isNotEmpty()
     private var taskReferenceUris: List<Uri> = emptyList()
     private var taskReferenceNames: List<String> = emptyList()
     private var taskReferencesDelivered = false
@@ -481,6 +489,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskModel = task?.optString("model").orEmpty()
         taskRatio = task?.optString("ratio").orEmpty()
         taskDuration = task?.optString("duration").orEmpty()
+        taskVideoMode = task?.optString("videoMode").orEmpty()
+        taskResolution = task?.optString("resolution").orEmpty()
+        framesSettingsDone = false
         taskReferenceUris = task?.optJSONArray("references")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
                 array.optString(index).takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -2522,7 +2533,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     private fun continueTaskAfterPrompt() {
-        if (taskReferenceUris.isNotEmpty()) {
+        if (isFramesTask && !framesSettingsDone) {
+            // Mode Frame awal–akhir: tombol Frames harus aktif dulu agar slot
+            // frame awal/akhir tampil di kotak prompt, baru frame diunggah.
+            configureFlowSettings(0)
+        } else if (taskReferenceUris.isNotEmpty()) {
             insertPolls = 0
             uploadFlowReferences(0, resetSession = true)
         } else {
@@ -2550,6 +2565,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         val namesJson = JSONArray(taskReferenceNames).toString()
         val promptJson = JSONObject.quote(taskPrompt)
+        val framesModeJs = if (isFramesTask) "true" else "false"
         if (resetSession) {
             // Fresh reference session (task start only). The consent / resume
             // paths re-enter with attempt 0 but must NOT wipe the insert phase,
@@ -2569,6 +2585,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val script = """
             (function() {
               const expected = $namesJson;
+              // Mode Frame awal–akhir: foto pertama = frame awal, kedua = frame akhir.
+              const framesMode = $framesModeJs;
               const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
               if (typeof window.__flowgenDlgCloseDone === 'undefined') window.__flowgenDlgCloseDone = false;
               const visible = e => {
@@ -2697,9 +2715,55 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return Array.from(promptRoot.querySelectorAll('img,video'))
                   .filter(el => outsideOverlays(el) && visible(el) && !el.closest('.bottom-controls')).length;
               };
-              const chipsNow = chipCount();
+              // ---- Mode Frames: slot frame awal / akhir di kotak prompt ----
+              const outsideAll = el => !el.closest('[role="dialog"]') && !el.closest('.cdk-overlay-container');
+              let slotScope = editor;
+              for (let up = editor.parentElement, i = 0; up && i < 7; up = up.parentElement, i++) {
+                if (up === document.body || up === document.documentElement) break;
+                if (up.getBoundingClientRect().height > 460 || up.querySelector('.footer-title,flow-tile-hover-footer')) break;
+                slotScope = up;
+              }
+              const slotLabel = e => norm([
+                e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-tooltip'),
+                e.getAttribute('placeholder'), e.className && String(e.className), e.innerText || e.textContent
+              ].filter(Boolean).join(' '));
+              const notGenerate = l => !/generat|buat video|kirim|send|setelan|settings|model|crop_|arrow_forward/.test(l);
+              const frameCands = framesMode ? Array.from(slotScope.querySelectorAll(
+                'button,[role="button"],[class*="frame"],[class*="Frame"],[data-frame],[aria-label*="frame" i],[aria-label*="bingkai" i]'
+              )).filter(e => visible(e) && outsideAll(e) && e !== editor && !e.contains(editor)) : [];
+              const startRe = /(\b(start|first|awal|pertama|mulai|begin(ning)?)\b.*\b(frame|bingkai)|\b(frame|bingkai)\b.*\b(start|first|awal|pertama|mulai|begin(ning)?)\b|^(start|awal|first)$)/;
+              const endRe = /(\b(end|last|akhir|terakhir|ending)\b.*\b(frame|bingkai)|\b(frame|bingkai)\b.*\b(end|last|akhir|terakhir|ending)\b|^(end|akhir|last)$)/;
+              const pickSlot = (re, other) => {
+                // Cocok dengan label slot ini saja (bukan wadah yang memuat kedua slot).
+                const hits = frameCands.filter(e => { const l = slotLabel(e); return re.test(l) && !other.test(l) && notGenerate(l); });
+                // Pilih elemen terluar yang masih cocok (slot, bukan ikon di dalamnya).
+                return hits.find(h => !hits.some(o => o !== h && o.contains(h))) || null;
+              };
+              let startSlot = framesMode ? pickSlot(startRe, endRe) : null;
+              let endSlot = framesMode ? pickSlot(endRe, startRe) : null;
+              if (framesMode && (!startSlot || !endSlot)) {
+                // Tanpa label: dua slot frame berurutan (kelas *frame*) di kotak prompt.
+                const generic = frameCands.filter(e => /frame/.test(String(e.className || '').toLowerCase()) && notGenerate(slotLabel(e)))
+                  // Slot = elemen *frame* terdalam (tidak memuat kandidat *frame* lain).
+                  .filter((e, i, arr) => !arr.some(o => o !== e && e.contains(o)));
+                if (!startSlot && generic[0]) startSlot = generic[0];
+                if (!endSlot && generic.length > 1) endSlot = generic.find(g => g !== startSlot) || null;
+              }
+              const slotFilled = slot => !!slot && Array.from(slot.querySelectorAll('img,video,canvas,[style*="background-image"]'))
+                .some(m => visible(m) && !(m.tagName === 'IMG' && /icon|placeholder/i.test(m.className || '')));
+              const framesFilled = () => (slotFilled(startSlot) ? 1 : 0) + (slotFilled(endSlot) ? 1 : 0);
+              window.__flowgenFrameSlots = framesMode
+                ? {start: !!startSlot, end: !!endSlot, startFilled: slotFilled(startSlot), endFilled: slotFilled(endSlot)} : null;
+              const chipsNow = framesMode ? framesFilled() : chipCount();
               window.__flowgenChipsNow = chipsNow;
-              const attached = attachedByName || chipsNow >= expected.length;
+              const attached = framesMode
+                ? (slotFilled(startSlot) && (expected.length < 2 || slotFilled(endSlot)))
+                : (attachedByName || chipsNow >= expected.length);
+              // Tombol yang membuka dialog aset pada fase sisip: mode Frames memakai
+              // slot frame yang belum terisi (awal dulu, lalu akhir).
+              const frameTarget = framesMode ? (!slotFilled(startSlot) ? startSlot : (expected.length > 1 && !slotFilled(endSlot) ? endSlot : null)) : null;
+              const insertTrigger = framesMode ? (frameTarget || null) : promptAddBtn;
+              const insertTriggerLabel = framesMode ? (frameTarget === endSlot ? 'slot frame akhir' : 'slot frame awal') : 'tombol + prompt';
               void nameInPrompt; void mediaAdded;
 
               const tapSequence = (el) => {
@@ -2723,7 +2787,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 /tambahkan aset ke project|add assets? to project/i.test(
                   (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
                 )
-              ) || document.querySelector('[role="dialog"].mobile-overlay');
+              ) || document.querySelector('[role="dialog"].mobile-overlay')
+                || (framesMode ? (Array.from(document.querySelectorAll('[role="dialog"],mat-dialog-container,.cdk-overlay-pane'))
+                  .filter(visible).find(d => d.querySelector('img,button.asset-item,[class*="asset"]') || /upload|unggah|aset|asset/i.test(d.innerText || '')) || null) : null);
               const findCloseIn = (root) => {
                 if (!root) return null;
                 return Array.from(root.querySelectorAll('button,[role="button"]'))
@@ -2805,9 +2871,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const now = Date.now();
                 if (!window.__flowgenUploadStart) window.__flowgenUploadStart = now;
                 const elapsed = now - window.__flowgenUploadStart;
-                const assetItems = Array.from(document.querySelectorAll(
+                let assetItems = Array.from(document.querySelectorAll(
                   'button.asset-item,[role="option"].asset-item,flow-add-menu-asset-item button'
                 )).filter(visible);
+                if (framesMode && !assetItems.length && addDialog) {
+                  // Dialog pemilih frame: item = tombol/opsi yang memuat thumbnail.
+                  assetItems = Array.from(addDialog.querySelectorAll('button,[role="option"],[role="button"],[role="gridcell"]'))
+                    .filter(e => visible(e) && e.querySelector('img,video'));
+                }
                 // Exact file-name match on word boundaries ("images.jpeg" must not
                 // match "images (2).jpeg").
                 const hasName = (el, name) => (' ' + labelOf(el) + ' ').includes(' ' + norm(name) + ' ')
@@ -2903,7 +2974,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Give Flow time to react to the previous tap before acting again.
                 if (now - (window.__flowgenInsertLastTap || 0) < 2200) return 'INSERT_WAIT_REACT';
 
-                const addExpanded = !!promptAddBtn && promptAddBtn.getAttribute('aria-expanded') === 'true';
+                const addExpanded = !framesMode && !!promptAddBtn && promptAddBtn.getAttribute('aria-expanded') === 'true';
                 const dialogOpen = !!addDialog || assetItems.length > 0 || addExpanded;
                 if (dialogOpen) {
                   window.__flowgenAddTaps = 0;
@@ -2979,8 +3050,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'NATIVE_TAP|' + chk.x + '|' + chk.y + '|INSERT_ASSET';
                 }
 
-                // Dialog closed → press the PROMPT "+" to open the asset dialog.
-                if (!promptAddBtn) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+                // Dialog closed → press the PROMPT "+" (mode Frames: slot frame) to open the asset dialog.
+                if (!insertTrigger) return framesMode ? 'FRAME_SLOT_NOT_FOUND' : 'PROMPT_ADD_BUTTON_NOT_FOUND';
                 if (document.activeElement === editor && !window.__flowgenBlurred) {
                   // Close the soft keyboard first so the + doesn't move under the tap.
                   window.__flowgenBlurred = true;
@@ -2988,24 +3059,24 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenInsertLastTap = now - 1000;
                   return 'INSERT_WAIT_REACT';
                 }
-                const ar = promptAddBtn.getBoundingClientRect();
-                if (ar.width < 1 || ar.height < 1) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+                const ar = insertTrigger.getBoundingClientRect();
+                if (ar.width < 1 || ar.height < 1) return framesMode ? 'FRAME_SLOT_NOT_FOUND' : 'PROMPT_ADD_BUTTON_NOT_FOUND';
                 if (ar.top < 0 || ar.bottom > window.innerHeight) {
-                  try { promptAddBtn.scrollIntoView({block: 'center'}); } catch (err) {}
+                  try { insertTrigger.scrollIntoView({block: 'center'}); } catch (err) {}
                   window.__flowgenInsertLastTap = now - 1200;
                   return 'INSERT_WAIT_REACT';
                 }
-                // Inspect the prompt + (identity, visible, enabled, not covered,
-                // stable) before touching it.
-                const addChk = window.__fgInspect(promptAddBtn, 'tombol + prompt');
+                // Inspect the prompt + / frame slot (identity, visible, enabled, not
+                // covered, stable) before touching it.
+                const addChk = window.__fgInspect(insertTrigger, insertTriggerLabel);
                 if (!addChk.ok && !addChk.forceable) return inspectWait('INSERT');
                 window.__flowgenAddTaps = (window.__flowgenAddTaps || 0) + 1;
                 window.__flowgenInsertLastTap = now;
                 if (!addChk.ok || window.__flowgenAddTaps % 3 === 0) {
-                  tapSequence(promptAddBtn);
+                  tapSequence(insertTrigger);
                   return 'INSERT_ADD_JS_TAPPED';
                 }
-                window.__fgMark(promptAddBtn, addChk.label);
+                window.__fgMark(insertTrigger, addChk.label);
                 return 'NATIVE_TAP|' + addChk.x + '|' + addChk.y + '|INSERT_ADD';
               }
               // ===== END INSERT PHASE =================================================
@@ -3020,8 +3091,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     || l.includes('add material')
                     || l.includes('add media')
                     || l.includes('add to prompt');
-                });
-              if (!addButton) return 'PROMPT_ADD_BUTTON_NOT_FOUND';
+                })
+                // Mode Frames tanpa tombol + prompt: unggah lewat slot frame awal.
+                || (framesMode ? (frameTarget || startSlot) : null);
+              if (!addButton) return framesMode ? 'FRAME_SLOT_NOT_FOUND' : 'PROMPT_ADD_BUTTON_NOT_FOUND';
 
               const menuOpen = addButton.getAttribute('aria-expanded') === 'true';
 
@@ -3271,6 +3344,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     setTaskStatus("Mengunggah ulang referensi", "Foto tidak muncul di Google Flow setelah 4 menit — mengunggah ulang…")
                     handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 300L)
                 }
+                "FRAME_SLOT_NOT_FOUND" -> {
+                    setTaskStatus("Mencari slot Frames", "Menunggu slot frame awal/akhir tampil di kotak prompt Google Flow (mode Frames)…")
+                    if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
+                    else setTaskStatus("Slot frame tidak ditemukan", "Mode Frames aktif tetapi slot frame awal/akhir tidak terdeteksi di kotak prompt. Kirim laporan INSPEK agar dapat diperbaiki.", false)
+                }
                 "PROMPT_ADD_BUTTON_NOT_FOUND" -> {
                     if (attempt < 120) handler.postDelayed({ uploadFlowReferences(attempt + 1) }, 300L)
                     else setTaskStatus("Tombol + prompt tidak ditemukan", "Google Flow belum menampilkan tombol Tambahkan bahan ke kotak perintah.", false)
@@ -3472,8 +3550,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val durationJson = JSONObject.quote(
             if (taskType.equals("VIDEO", true)) taskDuration.filter(Char::isDigit).take(2) else ""
         )
+        val videoModeJson = JSONObject.quote(
+            if (taskType.equals("VIDEO", true)) taskVideoMode.lowercase().let { if (it == "frames" || it == "ingredients") it else "" } else ""
+        )
+        val resolutionJson = JSONObject.quote(
+            if (taskType.equals("VIDEO", true)) taskResolution.lowercase().filter { it.isLetterOrDigit() } else ""
+        )
         val script = """
             (function() {
+              const wantedVideoMode = $videoModeJson;
+              const wantedRes = $resolutionJson;
               const wantedType = $typeJson;
               const wantedModel = $modelJson;
               const wantedRatio = $ratioJson;
@@ -3616,9 +3702,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const outM = sumPlain.match(/(?:^|\s)x\s*([1-9]|10)(?:\s|$)/);
                 const curOut = outM ? parseInt(outM[1], 10) : 0;
                 const sumOutOk = curOut === wantedOutputN;
+                // Resolusi video ("Video · 360p · 8s …"). Flow default 360p.
+                const resM = sumPlain.match(/(?:^|\s)(\d{3,4})\s*p(?:\s|$)/);
+                const curRes = resM ? resM[1] + 'p' : '';
+                const sumResOk = !wantedRes || curRes === wantedRes || !!S.resAccepted;
+                // Mode video (Frames / Ingredients) tidak tampil di ringkasan →
+                // dipastikan lewat toggle di panel (S.modeAccepted).
+                const sumModeOk = !wantedVideoMode || !!S.modeAccepted;
                 const panelOpen = radios.length > 0 || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
                   || popupOptions.length > 0;
-                if (sumModelOk && (sumRatioOk || S.ratioAccepted) && (sumDurOk || S.durationAccepted) && (sumOutOk || S.outputAccepted)) {
+                if (sumModeOk && sumModelOk && (sumRatioOk || S.ratioAccepted) && sumResOk && (sumDurOk || S.durationAccepted) && (sumOutOk || S.outputAccepted)) {
                   if (panelOpen && (S.closeTries || 0) < 6) {
                     S.closeTries = (S.closeTries || 0) + 1;
                     if (S.closeTries <= 2 && !backdrop) {
@@ -3644,6 +3737,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     duration: curDur,
                     // Model dipastikan lewat panel (ringkasan video tidak memuat nama model).
                     modelConfirmed: !sumText.includes(norm(wantedModel)) && !!S.modelConfirmed,
+                    videoMode: wantedVideoMode ? (S.modeAccepted || '') : '',
+                    resolution: curRes,
                     inline: true
                   };
                   return 'SETTINGS_VERIFIED';
@@ -3671,6 +3766,35 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   } catch (err) { return false; }
                 };
                 const optLabel = e => norm((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
+                if (!sumModeOk) {
+                  // Step 1 video: toggle Frames (Frame awal–akhir) / Ingredients (Material).
+                  S.modeTries = (S.modeTries || 0) + 1;
+                  const modeRe = wantedVideoMode === 'frames'
+                    ? /^(frames?|bingkai|frame awal.*|start.*end.*frames?)$/
+                    : /^(ingredients?|bahan|materials?)$/;
+                  const option = panelOpts.find(e => modeRe.test(plain(e)) || modeRe.test(norm(e.getAttribute('aria-label') || '')));
+                  if (option && optChecked(option)) {
+                    S.modeCheckedSeen = (S.modeCheckedSeen || 0) + 1;
+                    if (S.modeCheckedSeen >= 2) { S.modeAccepted = wantedVideoMode; return 'VIDEO_MODE_SET'; }
+                    return 'VIDEO_MODE_CONTROL_WAIT';
+                  }
+                  if (option && (S.modeClicks || 0) < 5) {
+                    if (!window.__fgClickEl(option, 'mode video ' + wantedVideoMode)) return 'INSPECTING';
+                    S.modeClicks = (S.modeClicks || 0) + 1;
+                    expectStep('opt', 'mode ' + (wantedVideoMode === 'frames' ? 'Frames' : 'Ingredients') + ' terpilih', 3000, option);
+                    return 'VIDEO_MODE_SET';
+                  }
+                  if (option || S.modeTries > 14) {
+                    if (wantedVideoMode === 'frames') {
+                      window.__flowgenModelOptions = describeOptions();
+                      return 'VIDEO_MODE_NOT_FOUND';
+                    }
+                    // Ingredients = default Flow; lanjut bila toggle tidak ada.
+                    S.modeAccepted = 'flow';
+                    return 'VIDEO_MODE_SET';
+                  }
+                  return 'VIDEO_MODE_CONTROL_WAIT';
+                }
                 if (!sumModelOk) {
                   S.modelTries++;
                   window.__flowgenModelTries = S.modelTries;
@@ -3749,6 +3873,29 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return 'INLINE_RATIO_ACCEPTED';
                   }
                   return 'RATIO_CONTROL_WAIT';
+                }
+                if (!sumResOk) {
+                  // Resolusi video (360p / 720p …) di panel setelan.
+                  S.resTries = (S.resTries || 0) + 1;
+                  const resRe = new RegExp('^' + wantedRes.replace(/p$/, '') + '\\s*p$');
+                  const option = panelOpts.find(e => resRe.test(plain(e)) || resRe.test(norm(e.getAttribute('aria-label') || '')));
+                  if (option && optChecked(option)) {
+                    S.resCheckedSeen = (S.resCheckedSeen || 0) + 1;
+                    if (S.resCheckedSeen >= 2) { S.resAccepted = wantedRes; return 'RESOLUTION_SET'; }
+                    return 'RESOLUTION_CONTROL_WAIT';
+                  }
+                  if (option && (S.resClicks || 0) < 5) {
+                    if (!window.__fgClickEl(option, 'resolusi ' + wantedRes)) return 'INSPECTING';
+                    S.resClicks = (S.resClicks || 0) + 1;
+                    expectStep('opt', 'resolusi ' + wantedRes + ' terpilih', 2500, option);
+                    return 'RESOLUTION_SET';
+                  }
+                  if (option || S.resTries > 14) {
+                    S.resAccepted = curRes || 'flow';
+                    window.__flowgenSettingsNote = 'Resolusi ' + wantedRes + ' tidak tersedia di Flow untuk model ini (opsi: ' + describeOptions() + '); memakai ' + (curRes || 'resolusi Flow') + '.';
+                    return 'INLINE_RESOLUTION_ACCEPTED';
+                  }
+                  return 'RESOLUTION_CONTROL_WAIT';
                 }
                 if (!sumDurOk && !S.durationAccepted) {
                   // Durasi video (4s / 6s / 8s / 10s) di panel setelan.
@@ -3923,7 +4070,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(inspectorJs + script) { raw ->
             val code = raw?.trim('"').orEmpty()
             logStep("setelan", code)
-            if (code.startsWith("INLINE_OUTPUT_ACCEPTED") || code == "INLINE_RATIO_ACCEPTED" || code == "INLINE_DURATION_ACCEPTED") {
+            if (code.startsWith("INLINE_OUTPUT_ACCEPTED") || code == "INLINE_RATIO_ACCEPTED" || code == "INLINE_DURATION_ACCEPTED" || code == "INLINE_RESOLUTION_ACCEPTED") {
                 // Flow did not let us change it: continue with Flow's value instead of
                 // never pressing Generate, and expect Flow's real output count.
                 val n = code.substringAfter('|', "").toIntOrNull() ?: 0
@@ -3967,15 +4114,36 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         )
                     }
                 }
+                "VIDEO_MODE_NOT_FOUND" -> {
+                    webView.evaluateJavascript("(function(){return window.__flowgenModelOptions||'';})()") { opts ->
+                        val list = runCatching {
+                            (org.json.JSONTokener("[" + opts + "]").nextValue() as JSONArray).optString(0)
+                        }.getOrDefault("")
+                        setTaskStatus(
+                            "Mode Frames tidak ditemukan",
+                            "Tombol Frames (Frame awal–akhir) tidak ada di panel setelan video Google Flow. Opsi terlihat: " +
+                                list.ifBlank { "(tidak terbaca)" } + ". Generate tidak dikirim.",
+                            false
+                        )
+                    }
+                }
                 "SETTINGS_VERIFIED", "SETTINGS_VERIFIED_INLINE" -> {
-                    setTaskStatus("Parameter berhasil diverifikasi", "Jenis generate, model, rasio, dan jumlah output sesuai pilihan pengguna.")
+                    if (isFramesTask && !framesSettingsDone) {
+                        framesSettingsDone = true
+                        setTaskStatus("Mode Frames aktif", "Parameter video terpasang. Mengunggah frame awal" + (if (taskReferenceUris.size > 1) " & frame akhir" else "") + " ke slot Frames…")
+                        insertPolls = 0
+                        uploadFlowReferences(0, resetSession = true)
+                        return@evaluateJavascript
+                    }
+                    setTaskStatus("Parameter berhasil diverifikasi", "Jenis generate, mode video, model, rasio, resolusi, durasi, dan jumlah output sesuai pilihan pengguna.")
                     clickFlowGenerate(0)
                 }
                 "INLINE_MODEL_MENU_OPENED", "INLINE_MODEL_SET", "INLINE_RATIO_MENU_OPENED", "INLINE_RATIO_SET",
                 "INLINE_OUTPUT_MENU_OPENED", "INLINE_OUTPUT_SET", "INLINE_MODEL_WAIT", "INLINE_RATIO_WAIT",
                 "INLINE_OUTPUT_WAIT", "SETTINGS_OPENED", "TYPE_SET", "RATIO_SET", "MODEL_MENU_OPENED", "MODEL_SET", "OUTPUT_SET",
                 "SETTINGS_CONTROL_WAIT", "TYPE_CONTROL_WAIT", "RATIO_CONTROL_WAIT", "MODEL_CONTROL_WAIT",
-                "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT", "DURATION_SET", "DURATION_CONTROL_WAIT" -> {
+                "OUTPUT_CONTROL_WAIT", "SETTINGS_VERIFY_WAIT", "DURATION_SET", "DURATION_CONTROL_WAIT",
+                "VIDEO_MODE_SET", "VIDEO_MODE_CONTROL_WAIT", "RESOLUTION_SET", "RESOLUTION_CONTROL_WAIT" -> {
                     setTaskStatus("Mengatur parameter Google Flow", "Inspeksi setelan #" + (attempt + 1) + " — $code")
                     if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Parameter Google Flow belum terverifikasi", "Kode terakhir: $code. Sistem tidak menekan Generate karena pengaturan belum cocok.", false)
