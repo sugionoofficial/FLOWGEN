@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
@@ -516,6 +517,18 @@ fun BulkFlowScreen(
     }
     val runtimeLabel = String.format("%02d:%02d", elapsedSec / 60, elapsedSec % 60)
 
+    // Info proses per akun (ditulis proses browser tiap slot) untuk blok loading.
+    val slotStatuses by produceState(emptyMap<Int, FlowGenerateStatusStore.BulkSlotStatus>(), running) {
+        value = emptyMap()
+        while (BulkFlowController.isRunning) {
+            val id = BulkFlowController.bulkId
+            value = BulkFlowController.inFlightSlots.value.mapNotNull { slot ->
+                FlowGenerateStatusStore.readBulk(context, slot)?.takeIf { it.bulkId == id }?.let { slot to it }
+            }.toMap()
+            delay(1_000)
+        }
+    }
+
     // ── Notifikasi (Toast) untuk event-event penting selama bulk berjalan ──────
     // Memberi feedback saat bulk mulai, setiap batch selesai/gagal, bulk selesai,
     // dan bulk dihentikan — agar pengguna yang berada di layar Bulk Flow selalu
@@ -678,7 +691,7 @@ fun BulkFlowScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 if (running) "MENJALANKAN GENERATE" else if (done) "SELESAI" else "DIBATALKAN",
-                                color = if (running) BulkAccent else if (done) BulkOk else BulkBad,
+                                color = if (running) BulkNeonGreen else if (done) BulkOk else BulkBad,
                                 fontWeight = FontWeight.Bold, fontSize = 12.sp
                             )
                             if (running) {
@@ -693,9 +706,25 @@ fun BulkFlowScreen(
 
                     // Animasi premium blok kecil selama proses berjalan
                     if (running) {
+                        val nowMs = System.currentTimeMillis() // dihitung ulang tiap detik (runtime)
+                        val finishedIndexes = BulkFlowController.results.map { it.index }.toSet()
+                        val processes = BulkFlowController.inFlightSlots.value.sorted().map { slot ->
+                            val account = accounts.firstOrNull { it.slot == slot }
+                            // Status batch sebelumnya di slot yang sama = batch baru sedang disiapkan.
+                            val st = slotStatuses[slot]?.takeIf { it.batchIndex !in finishedIndexes }
+                            BulkProcessInfo(
+                                slot = slot,
+                                account = account?.email?.ifBlank { null } ?: "Akun #${slot + 1}",
+                                batch = st?.batchIndex ?: -1,
+                                title = st?.title?.ifBlank { null } ?: "Menyiapkan browser",
+                                detail = st?.detail.orEmpty().ifBlank { "Membuka Google Flow di balik layar…" },
+                                elapsedSec = st?.let { ((nowMs - it.startedAt).coerceAtLeast(0L) / 1000L).toInt() } ?: 0
+                            )
+                        }
                         BulkProcessBlocks(
                             activeSlots = BulkFlowController.inFlightSlots.value.size,
-                            runtime = runtimeLabel
+                            runtime = runtimeLabel,
+                            processes = processes
                         )
                     }
 
@@ -704,7 +733,7 @@ fun BulkFlowScreen(
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(5.dp),
-                            color = BulkAccent,
+                            color = if (running) BulkNeonGreen else if (done) BulkOk else BulkBad,
                             trackColor = Color(0xFF24242B),
                             strokeCap = StrokeCap.Round
                         )
@@ -737,9 +766,6 @@ fun BulkFlowScreen(
                                 }
                             }
                         }
-                    } else if (running) {
-                        Text("Sistem sedang mengerjakan… hasil akan muncul di list di bawah saat sukses di-download.",
-                            color = BulkMuted, fontSize = 9.sp)
                     }
 
                     if (done || cancelled) {
@@ -909,6 +935,17 @@ fun BulkFlowScreen(
 
 /** Hijau terang untuk runtime & status sukses. */
 private val BulkNeonGreen = Color(0xFF39FF88)
+private val BulkNeonDeep = Color(0xFF00C46A)
+
+/** Info proses satu akun yang sedang bekerja (untuk blok loading). */
+private data class BulkProcessInfo(
+    val slot: Int,
+    val account: String,
+    val batch: Int,
+    val title: String,
+    val detail: String,
+    val elapsedSec: Int
+)
 
 /** Cincin gradien berputar (loading premium) dengan inti berdenyut. */
 @Composable
@@ -931,13 +968,13 @@ private fun BulkProcessAnimation(modifier: Modifier = Modifier) {
         drawCircle(color = Color.White.copy(alpha = 0.08f), radius = size.minDimension / 2f - inset, style = Stroke(stroke))
         rotate(rotation) {
             drawArc(
-                brush = Brush.sweepGradient(listOf(Color.Transparent, BulkAccent, Color(0xFFFF8A3D), Color.White)),
+                brush = Brush.sweepGradient(listOf(Color.Transparent, BulkNeonDeep, BulkNeonGreen, Color.White)),
                 startAngle = 0f, sweepAngle = 300f, useCenter = false,
                 topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
                 style = Stroke(stroke, cap = StrokeCap.Round)
             )
         }
-        drawCircle(color = BulkAccent.copy(alpha = 0.35f + 0.5f * pulse), radius = size.minDimension * 0.16f * (0.8f + 0.4f * pulse))
+        drawCircle(color = BulkNeonGreen.copy(alpha = 0.35f + 0.5f * pulse), radius = size.minDimension * 0.16f * (0.8f + 0.4f * pulse))
     }
 }
 
@@ -976,7 +1013,7 @@ private fun BulkRuntimeBadge(runtime: String, running: Boolean) {
  * menyapu, dan penanda akun aktif yang berdenyut bergantian.
  */
 @Composable
-private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
+private fun BulkProcessBlocks(activeSlots: Int, runtime: String, processes: List<BulkProcessInfo> = emptyList()) {
     val transition = rememberInfiniteTransition(label = "bulk-wave")
     val phase by transition.animateFloat(
         initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
@@ -991,7 +1028,7 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
     Column(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xFF1D1D25), Color(0xFF131318))), RoundedCornerShape(12.dp))
-            .border(1.dp, BulkAccent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .border(1.dp, BulkNeonGreen.copy(alpha = 0.25f + 0.15f * ((kotlin.math.sin(phase) + 1f) / 2f)), RoundedCornerShape(12.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1006,7 +1043,7 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
                 val x = i * gap + (gap - barWidth) / 2f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        listOf(Color(0xFFFF8A3D), BulkAccent, BulkAccent.copy(alpha = 0.35f)),
+                        listOf(Color(0xFFB8FFD6), BulkNeonGreen, BulkNeonDeep.copy(alpha = 0.35f)),
                         startY = size.height - h, endY = size.height
                     ),
                     topLeft = androidx.compose.ui.geometry.Offset(x, size.height - h),
@@ -1039,6 +1076,72 @@ private fun BulkProcessBlocks(activeSlots: Int, runtime: String) {
             Spacer(Modifier.weight(1f))
             BulkRuntimeBadge(runtime, running = true)
         }
+        // Informasi proses yang sedang berlangsung di tiap akun (seperti di
+        // halaman Generate Google Flow): tahap, detail, dan lama batch.
+        if (processes.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                processes.take(MAX_PROCESS_ROWS).forEachIndexed { i, p ->
+                    val a = (kotlin.math.sin(phase * 2f - i * 0.9f) + 1f) / 2f
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(Color(0xFF0F1A14), RoundedCornerShape(8.dp))
+                            .border(1.dp, BulkNeonGreen.copy(alpha = 0.12f + 0.18f * a), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BulkMiniSpinner(Modifier.size(12.dp), phase + i * 0.7f)
+                        Spacer(Modifier.size(7.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    p.account + (if (p.batch >= 0) " • Batch #${p.batch + 1}" else ""),
+                                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    String.format("%d:%02d", p.elapsedSec / 60, p.elapsedSec % 60),
+                                    color = BulkNeonGreen, fontSize = 9.sp, fontWeight = FontWeight.Black
+                                )
+                            }
+                            Text(
+                                p.title, color = BulkNeonGreen.copy(alpha = 0.75f + 0.25f * a),
+                                fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                p.detail, color = BulkMuted, fontSize = 8.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (processes.size > MAX_PROCESS_ROWS) {
+                    Text(
+                        "+${processes.size - MAX_PROCESS_ROWS} akun lain sedang bekerja",
+                        color = BulkMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_PROCESS_ROWS = 8
+
+/** Busur hijau kecil berputar untuk tiap baris proses akun. */
+@Composable
+private fun BulkMiniSpinner(modifier: Modifier, phase: Float) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.18f
+        val inset = stroke / 2f
+        drawCircle(color = BulkNeonGreen.copy(alpha = 0.15f), radius = size.minDimension / 2f - inset, style = Stroke(stroke))
+        drawArc(
+            color = BulkNeonGreen,
+            startAngle = Math.toDegrees(phase.toDouble() * 2.0).toFloat(), sweepAngle = 110f, useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+            style = Stroke(stroke, cap = StrokeCap.Round)
+        )
     }
 }
 

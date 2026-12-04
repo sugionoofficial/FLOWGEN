@@ -74,6 +74,8 @@ private val GenerateBg = Color(0xFF09090B)
 private val GeneratePanel = Color(0xFF17171C)
 private val GenerateAccent = Color(0xFFFF3038)
 private val GenerateMuted = Color(0xFF96969F)
+/** Hijau terang untuk proses yang sedang berjalan. */
+private val GenerateProcessGreen = Color(0xFF39FF88)
 
 private enum class FlowGenerateType { IMAGE, VIDEO }
 
@@ -189,20 +191,29 @@ private fun FlowGenerateStatusOverlay(status: FlowGenerateStatusStore.Status?, m
         running?.let { r ->
             val elapsed = ((now - r.startedAt).coerceAtLeast(0L) / 1000L)
             Surface(
-                color = Color(0xFF1B1B21), shape = RoundedCornerShape(12.dp),
-                shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()
+                color = Color(0xFF111A15), shape = RoundedCornerShape(12.dp),
+                shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GenerateProcessGreen.copy(alpha = 0.45f))
             ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(color = GenerateAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(color = GenerateProcessGreen, trackColor = GenerateProcessGreen.copy(alpha = 0.15f), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            "Generate berjalan" + (if (r.headless) " di balik layar" else "") +
-                                " • " + "%d:%02d".format(elapsed / 60, elapsed % 60),
-                            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(r.title, color = GenerateMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Generate berjalan" + (if (r.headless) " di balik layar" else ""),
+                                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                "  " + "%d:%02d".format(elapsed / 60, elapsed % 60),
+                                color = GenerateProcessGreen, fontSize = 11.sp, fontWeight = FontWeight.Black
+                            )
+                        }
+                        Text(r.title, color = GenerateProcessGreen, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (r.detail.isNotBlank()) {
+                            Text(r.detail, color = GenerateMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     TextButton(
                         onClick = { FlowGenerateStatusStore.requestCancel(context, r.taskId) },
