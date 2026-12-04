@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -123,48 +126,59 @@ fun AccountHubScreen(
 
     Column(
         Modifier.fillMaxSize().background(AccountBg).padding(padding)
-            .verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (!googleFlowSelected) {
-            Text("AKUN", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black)
-            Text("Pilih mesin yang ingin dikelola. Setiap mesin dapat memiliki daftar akun tersendiri.", color = AccountMuted, fontSize = 13.sp)
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable { googleFlowSelected = true },
-                colors = CardDefaults.cardColors(containerColor = AccountPanel),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Text("AKUN", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+            Text("Pilih mesin yang ingin dikelola. Setiap mesin dapat memiliki daftar akun tersendiri.", color = AccountMuted, fontSize = 11.sp)
+            // Grid 2 kolom: setiap baris memuat 2 fitur akun (mesin). Slot kedua
+            // disiapkan untuk mesin berikutnya.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    modifier = Modifier.weight(1f).clickable { googleFlowSelected = true },
+                    colors = CardDefaults.cardColors(containerColor = AccountPanel),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Box(
-                        Modifier.size(52.dp).background(AccountAccent.copy(alpha = 0.14f), RoundedCornerShape(15.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = AccountAccent, modifier = Modifier.size(30.dp))
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            Modifier.size(32.dp).background(AccountAccent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = AccountAccent, modifier = Modifier.size(20.dp))
+                        }
+                        Text("GOOGLE FLOW", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(accounts.size.toString() + " akun tersimpan", color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
-                    Spacer(Modifier.size(14.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("GOOGLE FLOW", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Kelola daftar akun dan sesi browser", color = AccountMuted, fontSize = 12.sp)
-                        Text(accounts.size.toString() + " akun tersimpan", color = AccountAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = AccountPanel.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            Modifier.size(32.dp).background(AccountMuted.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.AccountCircle, contentDescription = null, tint = AccountMuted, modifier = Modifier.size(20.dp))
+                        }
+                        Text("SEGERA HADIR", color = AccountMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Mesin berikutnya", color = AccountMuted, fontSize = 10.sp)
                     }
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Buka Google Flow", tint = AccountMuted)
                 }
             }
-            Text("Mesin lain dapat ditambahkan pada tahap pengembangan berikutnya.", color = AccountMuted, fontSize = 12.sp)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { googleFlowSelected = false }) {
                     Icon(Icons.Default.ArrowBack, contentDescription = "Kembali", tint = Color.White)
                 }
                 Column {
-                    Text("GOOGLE FLOW", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    Text("GOOGLE FLOW", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
                     Text("PENGELOLAAN AKUN", color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                 }
             }
-            Text("Setiap akun dibuka dalam proses browser dan penyimpanan WebView yang terpisah.", color = AccountMuted, fontSize = 13.sp)
+            Text("Setiap akun dibuka dalam proses browser dan penyimpanan WebView yang terpisah.", color = AccountMuted, fontSize = 11.sp)
             Button(
                 onClick = {
                     message = null
@@ -177,13 +191,14 @@ fun AccountHubScreen(
                         browserLauncher.launch(browserIntent(account, signinOnly = true))
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(38.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccountAccent),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
-                Icon(Icons.Default.AccountCircle, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text("Tambah akun Google", fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Tambah akun Google", fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             if (accounts.isEmpty()) {
                 Card(colors = CardDefaults.cardColors(containerColor = AccountPanel), shape = RoundedCornerShape(16.dp)) {
@@ -195,38 +210,52 @@ fun AccountHubScreen(
                 }
             } else {
                 accounts.forEach { account ->
-                    Card(colors = CardDefaults.cardColors(containerColor = AccountPanel), shape = RoundedCornerShape(16.dp)) {
+                    Card(colors = CardDefaults.cardColors(containerColor = AccountPanel), shape = RoundedCornerShape(10.dp)) {
                         Row(
-                            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.AccountCircle, contentDescription = null, tint = AccountAccent, modifier = Modifier.size(30.dp))
-                            Spacer(Modifier.size(10.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(account.email.ifBlank { "Akun #${account.slot + 1}" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—"), color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text(if (account.email.isBlank()) "Belum login • Browser terisolasi" else "Browser terisolasi • Slot " + (account.slot + 1), color = AccountMuted, fontSize = 10.sp)
+                            Icon(Icons.Default.AccountCircle, contentDescription = null, tint = AccountAccent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    account.email.ifBlank { "Akun #${account.slot + 1}" },
+                                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "Credit: " + (account.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") +
+                                        "  •  Slot " + (account.slot + 1) + (if (account.email.isBlank()) " • belum login" else ""),
+                                    color = AccountAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                                )
                                 val st = syncStatus.optJSONObject(account.slot.toString())
                                 if (st != null) {
-                                    val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(st.optLong("t")))
+                                    val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(st.optLong("t")))
                                     Text(
                                         "Sinkron $time: " + st.optString("msg"),
                                         color = if (st.optString("phase") == "OK") Color(0xFF7BE0A0) else Color(0xFFFFC46B),
-                                        fontSize = 9.sp
+                                        fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            TextButton(onClick = {
-                                lastLaunchedSlot = account.slot
-                                browserLauncher.launch(browserIntent(account))
-                            }) {
-                                Text("Buka", color = AccountAccent, fontWeight = FontWeight.Bold)
+                            TextButton(
+                                onClick = {
+                                    lastLaunchedSlot = account.slot
+                                    browserLauncher.launch(browserIntent(account))
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Buka", color = AccountAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
-                            IconButton(onClick = {
-                                pendingDeleteSlot = account.slot
-                                deleteSessionLauncher.launch(browserIntent(account, clearSession = true))
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Hapus akun dan sesi", tint = Color(0xFFFF777D))
+                            IconButton(
+                                onClick = {
+                                    pendingDeleteSlot = account.slot
+                                    deleteSessionLauncher.launch(browserIntent(account, clearSession = true))
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Hapus akun dan sesi", tint = Color(0xFFFF777D), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -257,9 +286,9 @@ fun AccountHubScreen(
                 Text(
                     "Login dilakukan di WebView internal FLOWGEN. Cookie dan penyimpanan browser dipisahkan per akun melalui proses Android yang berbeda. Google dapat membatasi login pada WebView tertanam; jika ditolak, FLOWGEN tidak mencoba melewati pembatasan tersebut.",
                     color = Color(0xFFFFC4C6),
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.padding(13.dp)
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.padding(10.dp)
                 )
             }
         }
