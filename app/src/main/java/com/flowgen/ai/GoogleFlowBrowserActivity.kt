@@ -82,6 +82,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var appAccessToken = ""
     /** Indeks batch bulk (urutan global) untuk mengembalikan hasil ke controller. */
     private var batchIndex = -1
+    /**
+     * Antrian batch Bulk Flow berikutnya (index, output) untuk akun ini. Browser
+     * tetap terbuka dan mengerjakan batch-batch ini berurutan tanpa membuka
+     * proses/activity/WebView baru untuk tiap batch.
+     */
+    private val pendingBatches = mutableListOf<Pair<Int, Int>>()
+    /** Naik setiap ganti batch; hasil thread latar milik batch lama diabaikan. */
+    @Volatile private var batchGeneration = 0
     /** true → berjalan di balik layar: WebView disembunyikan dari pengguna. */
     private var headless = false
     /** true → mode penambahan akun: paksa kartu login Google, setelah sukses
@@ -105,6 +113,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val downloadedFlowUrls = Collections.synchronizedSet(mutableSetOf<String>())
     private val uploadedResultPaths = Collections.synchronizedList(mutableListOf<String>())
     private val uploadedResultUrls = Collections.synchronizedList(mutableListOf<String>())
+    /** File hasil yang sudah diterima utuh dari Flow (upload ke server boleh masih berjalan). */
+    private val capturedResultCount = AtomicInteger(0)
+    /** Transfer file dari Flow ke perangkat yang sedang berjalan. */
+    private val transfersInProgress = AtomicInteger(0)
+    /** Nomor urut file hasil (nama file di storage) — aman untuk upload paralel. */
+    private val resultIndexSeq = AtomicInteger(0)
     private val blobTransferToken = UUID.randomUUID().toString()
     private val blobTransferLock = Any()
     private var blobTransferFile: File? = null
@@ -455,6 +469,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         signinOnly = intent.getBooleanExtra(EXTRA_SIGNIN_ONLY, false)
         taskId = task?.optString("taskId").orEmpty().ifBlank { taskJson.hashCode().toString() }
         taskOutputCount = (task?.optInt("output", 1) ?: 1).coerceAtLeast(1)
+        pendingBatches.clear()
+        if (batchIndex >= 0) {
+            task?.optJSONArray("queue")?.let { q ->
+                for (i in 0 until q.length()) {
+                    val o = q.optJSONObject(i) ?: continue
+                    val idx = o.optInt("index", -1)
+                    if (idx >= 0) pendingBatches.add(idx to o.optInt("output", 1).coerceAtLeast(1))
+                }
+            }
+        }
         retryLogKey = "retry_${accountSlot}_${taskId}"
         val taskPrefs = getSharedPreferences("flowgen_generation_tasks", Context.MODE_PRIVATE)
         historyRowId = taskPrefs.getString("history_row_${taskId}", "").orEmpty()
@@ -469,6 +493,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             for (index in 0 until savedUrls.length()) uploadedResultUrls.add(savedUrls.optString(index))
             downloadedResultCount.set(uploadedResultUrls.size)
         }
+        capturedResultCount.set(downloadedResultCount.get())
+        resultIndexSeq.set(downloadedResultCount.get())
         val retryPrefs = getSharedPreferences("flowgen_retry_log", Context.MODE_PRIVATE)
         // Keep the attempt count when Android recreates this Activity or the WebView.
         // A fresh task receives a new taskId from the Generate screen.
@@ -889,6 +915,105 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         return data
     }
 
+    /** Batch antrean yang tidak sempat dikerjakan (browser ditutup) dilaporkan gagal. */
+    private fun reportRemainingBatchesFailed() {
+        if (pendingBatches.isEmpty()) return
+        val rest = pendingBatches.toList()
+        pendingBatches.clear()
+        rest.forEach { (index, _) ->
+            runCatching {
+                sendBroadcast(
+                    Intent(ACTION_BULK_RESULT).setPackage(packageName)
+                        .putExtra(EXTRA_BATCH_INDEX, index)
+                        .putExtra(EXTRA_BULK_SLOT, accountSlot)
+                        .putExtra(EXTRA_BULK_SUCCESS, false)
+                        .putStringArrayListExtra(EXTRA_RESULT_URLS, ArrayList())
+                )
+            }
+        }
+    }
+
+    /**
+     * Bulk Flow: setelah satu batch selesai (berhasil/gagal), kerjakan batch
+     * berikutnya milik akun ini di browser yang SAMA — proses, activity, WebView,
+     * dan sesi login tetap hangat. Hanya halaman Flow yang dimuat ulang untuk
+     * project baru, sama seperti alur satu batch. false = tidak ada batch lagi.
+     */
+    private fun advanceToNextBatch(): Boolean {
+        if (batchIndex < 0 || pendingBatches.isEmpty() || isFinishing || isDestroyed || !::webView.isInitialized) return false
+        val (nextIndex, nextOutput) = pendingBatches.removeAt(0)
+        batchGeneration += 1
+        // Hentikan semua loop/timer batch lama (monitor, inspeksi, timer akhir).
+        handler.removeCallbacksAndMessages(null)
+        batchIndex = nextIndex
+        taskOutputCount = nextOutput.coerceAtLeast(1)
+        taskId = UUID.randomUUID().toString()
+        retryLogKey = "retry_${accountSlot}_${taskId}"
+        retryCount = 0
+        historyRowId = ""
+        historyCreationStarted = false
+        historyCreationReady = false
+        generationSubmitted = false
+        historyFinalized = false
+        historyFinalizeInProgress = false
+        completionMonitorRunning = false
+        failureMonitorRunning = false
+        flowReadyMonitorRunning = false
+        automationStarted = false
+        inspectTickerRunning = false
+        creditEmailUpdateRunning = false
+        taskReferencesDelivered = false
+        lastReferenceFeedAt = 0L
+        allowReferenceRefeed = false
+        settingsRecheckCount = 0
+        settingsNote = ""
+        insertPolls = 0
+        promptReloadAttempted = false
+        onboardingManualWaits = 0
+        awaitingManualAction = false
+        consentManualWaits = 0
+        rendererRecoveryAttempted = false
+        bulkReported = false
+        terminalHandled = false
+        lastStatusTitle = ""
+        resultDownloadFailures.set(0)
+        downloadedResultCount.set(0)
+        activeResultDownloads.set(0)
+        capturedResultCount.set(0)
+        transfersInProgress.set(0)
+        resultIndexSeq.set(0)
+        downloadedFlowUrls.clear()
+        uploadedResultPaths.clear()
+        uploadedResultUrls.clear()
+        synchronized(blobTransferLock) {
+            runCatching { blobTransferStream?.close() }
+            runCatching { blobTransferFile?.delete() }
+            blobTransferStream = null
+            blobTransferFile = null
+            blobTransferName = ""
+            blobTransferMime = ""
+            blobTransferSourceUrl = ""
+        }
+        // Simpan batch aktif ke intent agar activity yang dibuat ulang Android
+        // melanjutkan batch ini (bukan mengulang dari batch pertama).
+        runCatching {
+            val json = JSONObject(intent.getStringExtra(EXTRA_TASK_JSON).orEmpty())
+                .put("taskId", taskId)
+                .put("output", taskOutputCount)
+                .put("queue", JSONArray().apply {
+                    pendingBatches.forEach { (i, o) -> put(JSONObject().put("index", i).put("output", o)) }
+                })
+            intent.putExtra(EXTRA_TASK_JSON, json.toString())
+            intent.putExtra(EXTRA_BATCH_INDEX, batchIndex)
+        }
+        setTaskStatus(
+            "Lanjut batch #${batchIndex + 1}",
+            "Browser akun tetap terbuka — membuka project baru untuk $taskOutputCount hasil berikutnya…"
+        )
+        webView.loadUrl(FLOW_URL)
+        return true
+    }
+
     /** Stop every monitor, mark the history row cancelled, and leave the task screen. */
     private fun cancelActiveTask() {
         if (isFinishing || isDestroyed) return
@@ -1048,7 +1173,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
             if (headless) {
                 setResult(RESULT_CANCELED, bulkResultIntent(false))
-                finish()
+                if (!advanceToNextBatch()) finish()
             }
         }, 8_000L)
     }
@@ -3743,7 +3868,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         completionMonitorRunning = true
         var inspections = 0
         var downloadPolls = 0
-        var downloadStuckCount = 0
+        // Batas waktu berbasis jam (bukan jumlah poll) karena interval poll kini
+        // dinamis: cepat setelah aksi, lebih lambat saat menunggu.
+        var stuckSince = 0L
+        var downloadStartedAt = 0L
+        var allOpenedSince = 0L
+        val inspectStartedAt = System.currentTimeMillis()
         var lastSignature = ""
         var stableInspections = 0
         val expected = taskOutputCount.coerceIn(1, 10)
@@ -3760,11 +3890,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         fun downloadStep() {
             if (!completionMonitorRunning || isFinishing || isDestroyed) return
             if (finishIfDone()) return
-            if (activeResultDownloads.get() > 0) {
-                handler.postDelayed({ downloadStep() }, 5000L)
+            if (downloadStartedAt == 0L) downloadStartedAt = System.currentTimeMillis()
+            // Tunggu hanya selama file sedang dipindahkan dari Flow ke perangkat.
+            // Upload ke server berjalan paralel di latar, jadi hasil berikutnya
+            // langsung dibuka tanpa menunggu upload hasil sebelumnya selesai.
+            if (transfersInProgress.get() > 0) {
+                handler.postDelayed({ downloadStep() }, 700L)
                 return
             }
-            val saved = downloadedResultCount.get()
+            val saved = capturedResultCount.get()
             val script = """
                 (function() {
                   const saved = $saved;
@@ -3789,6 +3923,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return 'DOWNLOAD_MENU_OPENED';
                   }
                   if ((window.__flowgenDlRequested || 0) > saved) return 'WAITING_DOWNLOAD_FILE';
+                  // Poll kini cepat: beri waktu animasi tampilan hasil untuk menutup /
+                  // terbuka agar tidak menekan dua kali atau membuka hasil lain.
+                  const sinceBack = Date.now() - (window.__flowgenBackAt || 0);
+                  const sinceOpen = Date.now() - (window.__flowgenOpenedAt || 0);
                   if (saved >= expected) return 'ALL_SAVED';
                   // Result viewer: own URL (/edit/) or a full-screen dialog with media.
                   const viewerDialog = Array.from(document.querySelectorAll('[role="dialog"]')).filter(visible)
@@ -3797,11 +3935,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const viewKey = location.pathname + '#' + (window.__flowgenOpenIndex || 0);
                   if (onView) {
                     if (window.__flowgenViewDownloaded === viewKey) {
+                      if (sinceBack < 3500) return 'WAITING_CLOSE';
                       // This result is saved → leave the viewer to open the next one.
                       const closeBtn = viewerDialog && Array.from(viewerDialog.querySelectorAll('button')).filter(visible).find(b =>
                         /close|tutup|arrow_back|kembali|back/.test(norm((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || ''))));
                       if (closeBtn) { if (!window.__fgClickEl(closeBtn, 'tutup tampilan hasil')) return 'INSPECTING'; }
                       else history.back();
+                      window.__flowgenBackAt = Date.now();
                       return 'BACK_TO_PROJECT';
                     }
                     const scope = viewerDialog || document;
@@ -3821,6 +3961,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   // sessionStorage: Flow re-renders the grid after the viewer closes, so a
                   // DOM attribute was lost and the FIRST result was re-opened every time
                   // (4 downloads of the same photo).
+                  if (sinceOpen < 4000) return 'WAITING_VIEWER';
                   const st = window.__fgGenState(expected);
                   const mediaKey = el => {
                     const raw = el.currentSrc || el.src || el.getAttribute('src') || el.poster || '';
@@ -3844,6 +3985,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   try { sessionStorage.setItem('flowgen:openedKeys', JSON.stringify(opened)); } catch (e) {}
                   window.__flowgenOpenedKey = mediaKey(next);
                   window.__flowgenOpenIndex = opened.length;
+                  window.__flowgenOpenedAt = Date.now();
                   return 'RESULT_OPENED|' + opened.length;
                 })();
             """.trimIndent()
@@ -3855,20 +3997,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 val progressText = "Tersimpan: " + downloadedResultCount.get() + "/" + taskOutputCount
                 // Laporan status tiap fase unduhan.
                 when (state) {
-                    "DOWNLOAD_1K_SELECTED" -> { downloadStuckCount = 0
+                    "DOWNLOAD_1K_SELECTED" -> { stuckSince = 0L
                         setTaskStatus("Mengunduh hasil resolusi 1K", "Opsi 1K dipilih. Menunggu file dari Google Flow. $progressText") }
-                    "DOWNLOAD_MENU_OPENED" -> { downloadStuckCount = 0
+                    "DOWNLOAD_MENU_OPENED" -> { stuckSince = 0L
                         setTaskStatus("Memilih kualitas unduhan", "Menu Download media terbuka — memilih 1K. $progressText") }
-                    "RESULT_OPENED" -> { downloadStuckCount = 0
+                    "RESULT_OPENED" -> { stuckSince = 0L
                         setTaskStatus("Membuka hasil baru", "Hasil generate baru dibuka untuk diunduh. $progressText") }
                     "ALL_RESULTS_OPENED" -> setTaskStatus("Menunggu file unduhan", "Semua hasil sudah dibuka ($why). $progressText")
-                    "RESULT_MENU_OPENED" -> { downloadStuckCount = 0
+                    "RESULT_MENU_OPENED" -> { stuckSince = 0L
                         setTaskStatus("Menu hasil terbuka", "Memilih Download media… $progressText") }
-                    "BACK_TO_PROJECT" -> { downloadStuckCount = 0
+                    "BACK_TO_PROJECT" -> { stuckSince = 0L
                         setTaskStatus("Hasil tersimpan", "Kembali ke project untuk membuka hasil berikutnya. $progressText") }
                     "WAITING_DOWNLOAD_FILE" -> setTaskStatus("Menunggu file unduhan", "Google Flow sedang menyiapkan file 1K. $progressText")
                     "INSPECTING" -> setTaskStatus("Inspeksi sebelum menekan", "Memastikan kontrol unduhan terlihat dan tidak tertutup… $progressText")
-                    "WAITING_FOR_DOWNLOAD_MENU" -> setTaskStatus("Menunggu menu unduhan", "Memeriksa tombol opsi hasil tiap 5 dtk hingga fungsi unduh muncul… $progressText")
+                    "WAITING_FOR_DOWNLOAD_MENU" -> setTaskStatus("Menunggu menu unduhan", "Memeriksa tombol opsi hasil hingga fungsi unduh muncul… $progressText")
                     else -> if (downloadPolls % 5 == 0) setTaskStatus("Menyiapkan unduhan hasil", "Status: $state. $progressText")
                 }
                 downloadPolls += 1
@@ -3880,15 +4022,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // file tak pernah mulai), reset flag per-hasil dan picu ulang menu unduh
                 // PADA HASIL YANG SAMA agar hasil lain tidak terlewati.
                 val stuckWaiting = state == "WAITING_FOR_DOWNLOAD_MENU" || state == "INSPECTING" ||
-                    (state == "WAITING_DOWNLOAD_FILE" && activeResultDownloads.get() == 0)
-                if (stuckWaiting) downloadStuckCount += 1 else downloadStuckCount = 0
+                    (state == "WAITING_DOWNLOAD_FILE" && transfersInProgress.get() == 0)
+                val nowMs = System.currentTimeMillis()
+                if (stuckWaiting) { if (stuckSince == 0L) stuckSince = nowMs } else stuckSince = 0L
+                // Sebagian output gagal di Flow: semua hasil yang ada sudah dibuka &
+                // tersimpan → selesaikan dengan hasil yang ada (tidak menunggu 15 mnt).
+                val allOpenedIdle = (state == "ALL_RESULTS_OPENED" || state == "NO_NEW_RESULT_TO_OPEN") &&
+                    transfersInProgress.get() == 0 && activeResultDownloads.get() == 0 && downloadedResultCount.get() > 0
+                if (allOpenedIdle) { if (allOpenedSince == 0L) allOpenedSince = nowMs } else allOpenedSince = 0L
 
-                if (downloadPolls >= 450) {
+                if (allOpenedSince > 0L && nowMs - allOpenedSince >= 20_000L) {
+                    completionMonitorRunning = false
+                    setTaskStatus("Menyimpan hasil yang tersedia", "Semua hasil yang berhasil dibuat sudah tersimpan. $progressText")
+                    finishGenerationSuccess()
+                } else if (nowMs - downloadStartedAt >= 15 * 60_000L) {
                     completionMonitorRunning = false
                     setTaskStatus("Hasil belum berhasil diunduh", "Generate selesai, tetapi file 1K tidak terkirim dalam 15 menit. $progressText", false)
                     updateGenerationHistoryFailure("Hasil Google Flow selesai dibuat tetapi tidak dapat diunduh dalam resolusi 1K.")
-                } else if (downloadStuckCount >= 12) {
-                    downloadStuckCount = 0
+                } else if (stuckSince > 0L && nowMs - stuckSince >= 60_000L) {
+                    stuckSince = 0L
                     setTaskStatus("Mencoba ulang unduhan", "Fungsi unduh belum terpicu — memicu ulang menu unduh pada hasil ini… $progressText")
                     webView.evaluateJavascript(
                         "(function(){" +
@@ -3898,9 +4050,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         "})();", null)
                     handler.postDelayed({ downloadStep() }, 1500L)
                 } else {
-                    // Inspeksi rutin tiap 5 dtk; bila fungsi unduh sudah muncul,
-                    // langkah selanjutnya (klik 1K / Download media) langsung berjalan.
-                    handler.postDelayed({ downloadStep() }, 5000L)
+                    // Interval dinamis: langkah berikutnya segera setelah aksi (menu
+                    // terbuka cepat), sedikit lebih lama saat menunggu tampilan/menu.
+                    val next = when (state) {
+                        "RESULT_OPENED" -> 1500L
+                        "BACK_TO_PROJECT" -> 1200L
+                        "DOWNLOAD_1K_SELECTED", "DOWNLOAD_MENU_OPENED", "RESULT_MENU_OPENED" -> 900L
+                        "WAITING_DOWNLOAD_FILE", "ALL_SAVED", "WAITING_VIEWER", "WAITING_CLOSE" -> 700L
+                        else -> 1500L
+                    }
+                    handler.postDelayed({ downloadStep() }, next)
                 }
             }
         }
@@ -3921,8 +4080,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     JSONObject((org.json.JSONTokener("[" + raw + "]").nextValue() as JSONArray).optString(0))
                 }.getOrNull()
                 if (json == null) {
-                    setTaskStatus("Inspeksi generate #$inspections", "Halaman belum dapat dibaca — mencoba lagi dalam 5 detik…")
-                    handler.postDelayed({ inspect() }, 5000L)
+                    setTaskStatus("Inspeksi generate #$inspections", "Halaman belum dapat dibaca — mencoba lagi…")
+                    handler.postDelayed({ inspect() }, 2000L)
                     return@evaluateJavascript
                 }
                 val running = json.optBoolean("running")
@@ -3937,12 +4096,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     " • hasil baru $ready/$expected" + (if (fresh > ready) " (+" + (fresh - ready) + " memuat)" else "") +
                     " • gagal $failNew • " + since + " dtk sejak Generate"
                 val allAccounted = !running && (ready + failNew) >= expected
-                val partialSettled = !running && ready > 0 && stableInspections >= 3
+                val partialSettled = !running && ready > 0 && stableInspections >= 8
                 when {
                     allAccounted && ready == 0 -> {
                         // Every output failed — monitorGenerationFailure records/retries it.
                         setTaskStatus("Inspeksi #$inspections: generate GAGAL", "$summary. Kegagalan diproses (coba ulang otomatis bila tersedia)…")
-                        handler.postDelayed({ inspect() }, 5000L)
+                        handler.postDelayed({ inspect() }, 2000L)
                     }
                     allAccounted || partialSettled -> {
                         setTaskStatus(
@@ -3951,14 +4110,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         )
                         downloadStep()
                     }
-                    inspections >= 360 -> {
+                    System.currentTimeMillis() - inspectStartedAt >= 30 * 60_000L -> {
                         completionMonitorRunning = false
                         setTaskStatus("Generate tidak selesai", "Setelah 30 menit inspeksi, Google Flow belum menyelesaikan generate. $summary.", false)
                         updateGenerationHistoryFailure("Google Flow tidak menyelesaikan generate dalam 30 menit.")
                     }
                     else -> {
-                        setTaskStatus("Inspeksi generate #$inspections (5 dtk)", summary)
-                        handler.postDelayed({ inspect() }, 5000L)
+                        setTaskStatus("Inspeksi generate #$inspections", summary)
+                        handler.postDelayed({ inspect() }, 2000L)
                     }
                 }
             }
@@ -3979,6 +4138,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             return
         }
         activeResultDownloads.incrementAndGet()
+        transfersInProgress.incrementAndGet()
         setTaskStatus(
             "Mengunduh hasil Google Flow",
             "File hasil sedang diunduh. Selesai: " + downloadedResultCount.get() + "/" + taskOutputCount
@@ -3989,6 +4149,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
         Thread({
             var file: File? = null
+            var captured = false
             try {
                 check(downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")) {
                     "Google Flow memberikan URL unduhan yang tidak didukung."
@@ -4015,9 +4176,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 connection.disconnect()
                 check(file.exists() && file.length() > 0L) { "File hasil Google Flow kosong." }
+                markResultCaptured()
+                captured = true
                 uploadDownloadedResultInBackground(file, safeName, responseMime, downloadUrl)
                 file = null
             } catch (error: Exception) {
+                if (!captured) transferEnded()
                 file?.delete()
                 recordResultDownloadFailure(downloadUrl, error.message ?: "Unduhan Google Flow gagal.")
                 finishActiveResultDownload()
@@ -4037,6 +4201,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (busy) {
             // One blob transfer slot per activity: never clobber an active file.
             // The completion monitor will retry this URL after the slot frees up.
+            transferEnded()
             recordResultDownloadFailure(downloadUrl, "Transfer hasil lain masih berjalan; unduhan ini dijadwalkan ulang.")
             finishActiveResultDownload()
             return
@@ -4094,6 +4259,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
             }
             if (timedOut) {
+                transferEnded()
                 recordResultDownloadFailure(downloadUrl, "Transfer file hasil Google Flow melewati batas waktu 10 menit.")
                 finishActiveResultDownload()
             }
@@ -4146,8 +4312,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
             if (sourceUrl.isBlank()) return
             if (file != null && file.exists() && file.length() > 0L) {
+                markResultCaptured()
                 uploadDownloadedResultInBackground(file, name, mime, sourceUrl)
             } else {
+                transferEnded()
                 recordResultDownloadFailure(sourceUrl, "File hasil Google Flow kosong setelah dibaca.")
                 finishActiveResultDownload()
             }
@@ -4164,17 +4332,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
             val sourceUrl = synchronized(blobTransferLock) { blobTransferSourceUrl.also { blobTransferSourceUrl = "" } }
             if (sourceUrl.isBlank()) return
+            transferEnded()
             recordResultDownloadFailure(sourceUrl, message.take(300))
             finishActiveResultDownload()
         }
     }
 
+    private fun markResultCaptured() {
+        transfersInProgress.updateAndGet { (it - 1).coerceAtLeast(0) }
+        capturedResultCount.incrementAndGet()
+    }
+
+    private fun transferEnded() {
+        transfersInProgress.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
     private fun uploadDownloadedResultInBackground(file: File, fileName: String, mimeType: String?, sourceUrl: String? = null) {
+        val generation = batchGeneration
         Thread({
             try {
                 val finalMime = resolveResultMimeType(mimeType, fileName)
-                val index = downloadedResultCount.get() + 1
-                val storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
+                val index = resultIndexSeq.incrementAndGet()
+                // Upload berjalan paralel dengan unduhan hasil berikutnya; coba
+                // ulang singkat agar gangguan jaringan sesaat tidak menggagalkan hasil.
+                var storagePath = ""
+                var lastError: Exception? = null
+                for (attempt in 0 until 3) {
+                    try {
+                        storagePath = uploadResultToSupabase(file, fileName, finalMime, index)
+                        lastError = null
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                        if (attempt < 2) Thread.sleep(1500L * (attempt + 1))
+                    }
+                }
+                lastError?.let { throw it }
+                // Batch sudah berganti (browser lanjut ke batch berikutnya): abaikan.
+                if (generation != batchGeneration) return@Thread
                 if (!uploadedResultPaths.contains(storagePath)) uploadedResultPaths.add(storagePath)
                 persistTaskState()
                 persistUploadedPathsToHistory()
@@ -4191,10 +4386,20 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                 }
             } catch (error: Exception) {
-                recordResultDownloadFailure(sourceUrl, error.message ?: "Upload hasil ke Supabase gagal.")
+                if (generation == batchGeneration) {
+                    capturedResultCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                    handler.post {
+                        if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                            webView.evaluateJavascript(
+                                "window.__flowgenDlRequested=Math.max(0,(window.__flowgenDlRequested||0)-1);", null
+                            )
+                        }
+                    }
+                    recordResultDownloadFailure(sourceUrl, error.message ?: "Upload hasil ke Supabase gagal.")
+                }
             } finally {
                 file.delete()
-                finishActiveResultDownload()
+                if (generation == batchGeneration) finishActiveResultDownload()
             }
         }, "FlowGen-Result-Storage").start()
     }
@@ -4369,7 +4574,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         handler.postDelayed({
                             if (!isFinishing && !isDestroyed) {
                                 setResult(RESULT_OK, bulkResultIntent(true))
-                                finish()
+                                // Bulk Flow: lanjut batch berikutnya di browser yang sama.
+                                if (!advanceToNextBatch()) finish()
                             }
                         }, 200L)
                     }
@@ -4976,6 +5182,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         // Browser batch ditutup tanpa hasil (mis. dihentikan sistem) → laporkan
         // agar Bulk Flow tidak menunggu akun ini selamanya.
         reportBulkResult(historyFinalized)
+        reportRemainingBatchesFailed()
         if (cancelReceiverRegistered) { runCatching { unregisterReceiver(cancelReceiver) }; cancelReceiverRegistered = false }
         if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized && !terminalHandled) {
             FlowGenerateStatusStore.write(this, taskId, accountSlot, "Generate dihentikan",
