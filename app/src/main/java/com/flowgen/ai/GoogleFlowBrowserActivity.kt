@@ -2651,7 +2651,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             // paths re-enter with attempt 0 but must NOT wipe the insert phase,
             // otherwise the already-uploaded photo gets uploaded again.
             webView.evaluateJavascript(
-                "window.__flowgenDlgCloseDone=false;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;" +
+                "window.__flowgenDlgCloseDone=false;window.__flowgenDlgCloseTries=0;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;" +
                     "window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;" +
                     "window.__flowgenInsertTaps=0;window.__flowgenAddTaps=0;window.__flowgenInsertLastTap=0;" +
                     "window.__flowgenInsertEverTapped=false;window.__flowgenBlurred=false;window.__flowgenDialogEmptyPolls=0;" +
@@ -2773,12 +2773,40 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // Count REAL reference chips (one per photo). The old media count
               // matched ~6 elements per chip (bar, chip, wrapper, img…), so one
               // photo already looked like two.
+              // Chip foto = flow-image-ingredient-chip, chip VIDEO =
+              // flow-video-ingredient-chip (badge "videocam"). Pembungkus
+              // flow-ingredient-chip bisa ber-ukuran 0 (display: contents), jadi
+              // chip dihitung terlihat bila dirinya ATAU tombol/gambarnya terlihat.
+              // Ambil hitungan terbesar dari semua penanda — sebelumnya hanya chip
+              // foto yang terhitung sehingga foto+video (2 chip) terbaca 1 dan
+              // FLOWGEN terus membuka daftar aset padahal semua sudah masuk.
+              const chipShown = el => visible(el)
+                || Array.from(el.querySelectorAll('button,img,video')).some(visible);
+              const chipRoots = [promptRoot].concat(
+                Array.from(document.querySelectorAll('flow-ingredient-bar,.prompt-ingredient-bar,.ingredient-bar-container'))
+                  .filter(b => outsideOverlays(b) && !promptRoot.contains(b))
+              );
+              const chipEls = (sel) => {
+                const set = new Set();
+                chipRoots.forEach(r => r.querySelectorAll(sel).forEach(el => {
+                  if (outsideOverlays(el) && chipShown(el)) set.add(el);
+                }));
+                return Array.from(set);
+              };
               const chipCount = () => {
-                const sels = ['flow-ingredient-chip', 'flow-image-ingredient-chip', 'button.chip-container', 'img.chip-image'];
-                for (const sel of sels) {
-                  const n = Array.from(promptRoot.querySelectorAll(sel)).filter(el => outsideOverlays(el) && visible(el)).length;
-                  if (n) return n;
-                }
+                const typed = chipEls('*').filter(el => /^flow-[a-z-]+-ingredient-chip$/i.test(el.tagName || ''));
+                const n = Math.max(
+                  chipEls('flow-ingredient-chip').length,
+                  typed.length,
+                  chipEls('button.chip-container').length,
+                  chipEls('img.chip-image').length
+                );
+                window.__flowgenChipKinds = {
+                  image: typed.filter(el => /image/i.test(el.tagName)).length,
+                  video: typed.filter(el => /video/i.test(el.tagName)).length,
+                  total: n
+                };
+                if (n) return n;
                 return Array.from(promptRoot.querySelectorAll('img,video'))
                   .filter(el => outsideOverlays(el) && visible(el) && !el.closest('.bottom-controls')).length;
               };
@@ -2851,7 +2879,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               // Mobile add-asset dialog ("Tambahkan aset ke project") + its close.
               const addDialog = Array.from(document.querySelectorAll('[role="dialog"]')).find(d =>
-                /tambahkan aset ke project|add assets? to project/i.test(
+                /tambahkan aset ke (dalam )?project|add assets? to (the )?project/i.test(
                   (d.getAttribute('aria-label') || '') + ' ' + (d.innerText || '')
                 )
               ) || document.querySelector('[role="dialog"].mobile-overlay')
@@ -2893,12 +2921,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               const restoreGaveUp = (window.__flowgenRestoreCount || 0) >= 2;
               if (attached && (promptReady || restoreGaveUp)) {
-                // Dismiss leftover add-menu overlay once so the prompt + button is
-                // reachable again (it renders as X under mobile-overlay while open).
-                if (addDialog && !window.__flowgenDlgCloseDone) {
+                // TARGET STEP TERPENUHI: semua chip referensi (foto & video) +
+                // prompt sudah ada di kotak prompt. Jangan buka daftar aset lagi —
+                // tutup dialog aset yang masih terbuka (diinspeksi), lalu lanjut ke
+                // step berikutnya (setelan → Generate).
+                if (addDialog && visible(addDialog) && (window.__flowgenDlgCloseTries || 0) < 8) {
                   const closed = closeAddDialog();
                   if (closed === 'wait') return inspectWait('INSERT');
                   if (closed === true) {
+                    window.__flowgenDlgCloseTries = (window.__flowgenDlgCloseTries || 0) + 1;
                     window.__flowgenDlgCloseDone = true;
                     return 'ASSET_DIALOG_CLOSING';
                   }
