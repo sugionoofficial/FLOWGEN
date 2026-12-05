@@ -199,7 +199,11 @@ object DashboardRepository {
     // ---- Upload video contoh (Supabase Storage, bucket publik dashboard-videos) ----
 
     const val VIDEO_BUCKET = "dashboard-videos"
-    const val VIDEO_MAX_BYTES = 100L * 1024 * 1024
+    const val VIDEO_MAX_MB = 350
+    const val VIDEO_MAX_BYTES = VIDEO_MAX_MB * 1024L * 1024L
+    /** File di atas ukuran ini diunggah dengan resumable upload (TUS, potongan 6 MB). */
+    private const val RESUMABLE_THRESHOLD = 6L * 1024 * 1024
+    private const val TUS_CHUNK = 6 * 1024 * 1024
 
     private fun publicVideoPrefix(): String =
         "${BuildConfig.SUPABASE_URL.trimEnd('/')}/storage/v1/object/public/$VIDEO_BUCKET/"
@@ -230,6 +234,11 @@ object DashboardRepository {
             else -> "mp4"
         }
         val path = "videos/${java.util.UUID.randomUUID()}.$ext"
+        if (sizeBytes > RESUMABLE_THRESHOLD) {
+            uploadResumable(context, uri, baseUrl, token, mime, path, sizeBytes, onProgress)
+            onProgress(1f)
+            return@withContext publicVideoPrefix() + path
+        }
         val connection = (URL("$baseUrl/storage/v1/object/$VIDEO_BUCKET/$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
@@ -263,7 +272,7 @@ object DashboardRepository {
                 val detail = runCatching { JSONObject(text).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
                 throw IllegalStateException(
                     when {
-                        code == 413 || detail?.contains("size", true) == true -> "Ukuran video melebihi batas 100 MB."
+                        code == 413 || detail?.contains("size", true) == true -> sizeLimitMessage()
                         code == 403 || code == 401 -> "Upload ditolak. Hanya Owner/Admin yang dapat mengunggah video contoh."
                         else -> detail ?: "Upload video gagal ($code)."
                     }
@@ -273,6 +282,157 @@ object DashboardRepository {
             publicVideoPrefix() + path
         } finally {
             connection.disconnect()
+        }
+    }
+
+    private fun sizeLimitMessage(): String =
+        "Ukuran video ditolak server (batas aplikasi $VIDEO_MAX_MB MB). Bila tetap ditolak, naikkan " +
+            "'Upload file size limit' di Supabase → Storage → Settings minimal $VIDEO_MAX_MB MB."
+
+    private fun b64(v: String): String = android.util.Base64.encodeToString(v.toByteArray(), android.util.Base64.NO_WRAP)
+
+    private fun httpError(conn: HttpURLConnection, code: Int): Nothing {
+        val text = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+        val detail = runCatching { JSONObject(text).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: text.take(160).takeIf { it.isNotBlank() }
+        throw IllegalStateException(
+            when {
+                code == 413 || detail?.contains("size", true) == true || detail?.contains("too large", true) == true -> sizeLimitMessage()
+                code == 403 || code == 401 -> "Upload ditolak. Hanya Owner/Admin yang dapat mengunggah video contoh."
+                else -> detail ?: "Upload video gagal ($code)."
+            }
+        )
+    }
+
+    /**
+     * Resumable upload (protokol TUS Supabase Storage) untuk video besar (≤ [VIDEO_MAX_MB] MB):
+     * dikirim per potongan 6 MB; potongan yang gagal karena jaringan diulang (cek offset via HEAD).
+     */
+    private fun uploadResumable(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        baseUrl: String,
+        token: String,
+        mime: String,
+        path: String,
+        sizeBytes: Long,
+        onProgress: (Float) -> Unit
+    ) {
+        fun HttpURLConnection.auth() {
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Tus-Resumable", "1.0.0")
+        }
+        // 1) Buat sesi upload.
+        val create = (URL("$baseUrl/storage/v1/upload/resumable").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            doOutput = true
+            setFixedLengthStreamingMode(0)
+            auth()
+            setRequestProperty("Upload-Length", sizeBytes.toString())
+            setRequestProperty("x-upsert", "false")
+            setRequestProperty(
+                "Upload-Metadata",
+                "bucketName ${b64(VIDEO_BUCKET)},objectName ${b64(path)},contentType ${b64(mime)},cacheControl ${b64("3600")}"
+            )
+        }
+        val location = try {
+            create.outputStream.close()
+            val code = create.responseCode
+            if (code !in 200..299) httpError(create, code)
+            create.getHeaderField("Location") ?: error("Server tidak memberikan alamat upload.")
+        } finally {
+            create.disconnect()
+        }
+        val uploadUrl = URL(URL("$baseUrl/storage/v1/upload/resumable"), location).toString()
+
+        fun serverOffset(): Long {
+            val head = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"; connectTimeout = 20_000; readTimeout = 30_000; auth()
+            }
+            return try {
+                val code = head.responseCode
+                if (code !in 200..299) httpError(head, code)
+                head.getHeaderField("Upload-Offset")?.toLongOrNull() ?: 0L
+            } finally { head.disconnect() }
+        }
+
+        // 2) Kirim potongan berurutan.
+        val input = context.contentResolver.openInputStream(uri) ?: error("File video tidak dapat dibaca.")
+        input.use { inp ->
+            val buf = ByteArray(TUS_CHUNK)
+            var streamPos = 0L   // posisi baca stream
+            var offset = 0L      // byte yang sudah diterima server
+            var failures = 0
+            fun skipTo(target: Long) {
+                while (streamPos < target) {
+                    val sk = inp.skip(target - streamPos)
+                    if (sk <= 0) { if (inp.read() < 0) error("File video berubah saat diunggah."); streamPos++ } else streamPos += sk
+                }
+            }
+            var chunkLen = 0
+            var chunkStart = -1L
+            while (offset < sizeBytes) {
+                // Isi buffer untuk potongan di posisi [offset] (dipakai ulang bila diulang).
+                if (chunkStart != offset) {
+                    if (offset < streamPos) error("Upload tidak bisa dilanjutkan dari posisi sebelumnya. Coba lagi.")
+                    skipTo(offset)
+                    chunkLen = 0
+                    val want = minOf(TUS_CHUNK.toLong(), sizeBytes - offset).toInt()
+                    while (chunkLen < want) {
+                        val n = inp.read(buf, chunkLen, want - chunkLen)
+                        if (n < 0) break
+                        chunkLen += n
+                    }
+                    streamPos += chunkLen
+                    chunkStart = offset
+                    if (chunkLen <= 0) error("File video lebih pendek dari ukuran yang dilaporkan.")
+                }
+                val patch = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                    connectTimeout = 20_000
+                    readTimeout = 120_000
+                    doOutput = true
+                    setFixedLengthStreamingMode(chunkLen)
+                    auth()
+                    setRequestProperty("Upload-Offset", offset.toString())
+                    setRequestProperty("Content-Type", "application/offset+octet-stream")
+                }
+                val ok = try {
+                    patch.outputStream.use { out ->
+                        var sent = 0
+                        while (sent < chunkLen) {
+                            val n = minOf(256 * 1024, chunkLen - sent)
+                            out.write(buf, sent, n)
+                            sent += n
+                            onProgress(((offset + sent).toFloat() / sizeBytes).coerceIn(0f, 0.99f))
+                        }
+                    }
+                    val code = patch.responseCode
+                    if (code in 200..299) {
+                        offset = patch.getHeaderField("Upload-Offset")?.toLongOrNull() ?: (offset + chunkLen)
+                        true
+                    } else if (code in 400..499 && code != 409 && code != 408 && code != 429) {
+                        httpError(patch, code)
+                    } else false
+                } catch (e: java.io.IOException) {
+                    false
+                } finally {
+                    patch.disconnect()
+                }
+                if (ok) {
+                    failures = 0
+                } else {
+                    failures++
+                    if (failures > 4) error("Koneksi terputus saat mengunggah video. Coba lagi dengan jaringan yang stabil.")
+                    Thread.sleep(1500L * failures)
+                    // Lanjutkan dari offset yang benar-benar diterima server.
+                    offset = runCatching { serverOffset() }.getOrDefault(offset)
+                }
+            }
         }
     }
 

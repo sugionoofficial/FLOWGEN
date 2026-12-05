@@ -324,7 +324,7 @@ private fun AdminDashboardSection(onSubscriptionChanged: () -> Unit) {
 
             // Example videos per category
             Text("Contoh Video (dapat diedit admin/owner)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text("Upload video dari perangkat (maks 1 menit, 100 MB) atau tempel URL video.", color = AdminMuted, fontSize = 11.sp)
+            Text("Upload video dari perangkat (maks 1 menit, ${DashboardRepository.VIDEO_MAX_MB} MB) atau tempel URL video.", color = AdminMuted, fontSize = 11.sp)
             videoError?.let { Text(it, color = AdminAccent, fontSize = 11.sp) }
             videoMessage?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
             VideoCategories.forEach { category ->
@@ -637,7 +637,7 @@ private fun formatVideoSize(bytes: Long): String = when {
     else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }
 
-/** Baca info video yang dipilih + validasi (format, ukuran ≤100 MB, durasi ≤1 menit). */
+/** Baca info video yang dipilih + validasi (format, ukuran ≤350 MB, durasi ≤1 menit). */
 private fun inspectPickedVideo(context: android.content.Context, uri: android.net.Uri): Result<PickedVideo> = runCatching {
     var name = ""
     var size = -1L
@@ -665,7 +665,7 @@ private fun inspectPickedVideo(context: android.content.Context, uri: android.ne
     }
     if (mime !in VideoAllowedMimes) error("Format video belum didukung. Gunakan MP4, WebM, MOV, 3GP, atau MKV.")
     if (size == 0L) error("File video kosong.")
-    if (size > DashboardRepository.VIDEO_MAX_BYTES) error("Ukuran video ${formatVideoSize(size)} melebihi batas 100 MB.")
+    if (size > DashboardRepository.VIDEO_MAX_BYTES) error("Ukuran video ${formatVideoSize(size)} melebihi batas ${DashboardRepository.VIDEO_MAX_MB} MB.")
 
     val retriever = android.media.MediaMetadataRetriever()
     try {
@@ -809,7 +809,7 @@ private fun VideoEditDialog(
                     }
                 }
 
-                Text("Video (maks 1 menit · 100 MB · MP4/WebM/MOV)", color = AdminMuted, fontSize = 11.sp)
+                Text("Video (maks 1 menit · ${DashboardRepository.VIDEO_MAX_MB} MB · MP4/WebM/MOV)", color = AdminMuted, fontSize = 11.sp)
                 val video = picked
                 if (video != null || (keepExistingUpload && existingUploaded != null)) {
                     Row(
