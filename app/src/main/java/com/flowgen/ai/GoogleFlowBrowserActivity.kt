@@ -3293,8 +3293,30 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const re = stemRe(name);
                   return !!re && re.test(t.replace(/^(uploading|mengunggah|processing|memproses) /, ''));
                 };
-                const hasName = (el, name) => nameIn(labelOf(el), name)
-                  || norm(el.getAttribute('aria-label') || '') === norm(name);
+                // Judul aset persis (span.asset-title / .footer-title). textContent tombol
+                // aset menempelkan judul & jenis tanpa spasi ("motion-7a75783dVideo"), jadi
+                // label gabungan tidak cocok untuk video tanpa ekstensi → cek judul & innerText.
+                const stemOf = name => norm(name).replace(/\.[a-z0-9]{2,5}${'$'}/, '');
+                const titleOf = el => {
+                  const t = el && el.querySelector ? el.querySelector('.asset-title,.footer-title,[class*="asset-title"]') : null;
+                  return t ? norm(t.textContent || '') : '';
+                };
+                const hasName = (el, name) => {
+                  const tt = titleOf(el);
+                  if (tt && (tt === norm(name) || tt === stemOf(name))) return true;
+                  return nameIn(labelOf(el), name)
+                    || nameIn(el.innerText || '', name)
+                    || norm(el.getAttribute('aria-label') || '') === norm(name);
+                };
+                // Jenis aset dari subjudul ("Video"/"Gambar"/"Image") atau ikon.
+                const assetKindOf = el => {
+                  const sub = el.querySelector ? el.querySelector('.type-subtitle,[class*="subtitle"]') : null;
+                  const t = norm(sub ? sub.textContent : '') + ' ' + Array.from(el.querySelectorAll ? el.querySelectorAll('mat-icon,.mat-icon') : [])
+                    .map(i => norm(i.textContent)).join(' ');
+                  if (/(^| )(video|videocam|play_circle|movie)( |${'$'})/.test(t)) return 'video';
+                  if (/(^| )(gambar|image|foto|photo)( |${'$'})/.test(t)) return 'image';
+                  return '';
+                };
                 // Penanda upload gagal (teks / ikon error) pada tile atau aset.
                 const failRe = /(upload(ing)? (failed|gagal)|failed to upload|couldn.t (be )?upload|could not upload|unable to upload|gagal (meng)?(unggah|upload)|(peng)?unggahan gagal|upload gagal|tidak dapat (meng)?unggah|can.t be used|cannot be used|tidak dapat digunakan)/;
                 const tileFailRe = /(^| )(failed|gagal|error|error_outline|warning|coba lagi|try again|retry)( |$)/;
@@ -3347,9 +3369,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Video tidak pernah memakai aset cadangan (bisa salah video); foto boleh.
                 const currentIsVideo = isVideoName(currentName);
                 const kindWord = currentIsVideo ? 'video ' : 'foto ';
+                // Video: cadangan aman hanya bila tepat SATU aset berjenis Video di daftar
+                // (dan namanya bukan file lain yang diharapkan) → tidak bisa salah video.
+                const videoAssets = assetItems.filter(a => assetKindOf(a) === 'video' && !uploadFailedIn(a));
+                const soleVideo = (currentIsVideo && videoAssets.length === 1
+                  && !expected.some(n => n !== currentName && hasName(videoAssets[0], n))) ? videoAssets[0] : null;
                 const target = named[0]
-                  || (currentIsVideo ? null : (assetItems.find(a => !inserted.some(n => hasName(a, n)) && !uploadFailedIn(a))
-                  || assetItems.find(a => !uploadFailedIn(a)) || null));
+                  || (currentIsVideo ? soleVideo : (assetItems.find(a => assetKindOf(a) !== 'video' && !inserted.some(n => hasName(a, n)) && !uploadFailedIn(a))
+                  || assetItems.find(a => assetKindOf(a) !== 'video' && !uploadFailedIn(a)) || null));
                 const tileNamed = Array.from(document.querySelectorAll('.footer-title,.asset-title'))
                   .some(el => expected.some(name => norm(el.textContent || '').includes(norm(name)) || nameIn(el.textContent || '', name)));
                 const spinSel = 'mat-progress-spinner,mat-spinner,[class*="spinner"],[class*="progress"],[class*="uploading"],[class*="processing"]';
