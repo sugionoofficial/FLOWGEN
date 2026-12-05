@@ -1,11 +1,11 @@
 {
-  "versionCode": 118,
-  "versionName": "0.5.5",
+  "versionCode": 119,
+  "versionName": "0.5.6",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tools baru: Upscale Foto & Video ke 1K, 2K, atau 4K. Foto memakai AI Real-ESRGAN langsung di HP (atau mode cepat), lengkap dengan perbandingan detail sebelum/sesudah. Video diperbesar dengan GPU + penajaman adaptif. Hasil disimpan ke galeri FLOWGEN.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.5/flowgen-0.5.5.apk",
-  "sha256": "f2b1a2a5772f6cac5a126aa78f1529df2eebcf8dd896bf4045af4d9f7b7c5011",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.5",
-  "updatedAt": "2026-12-05T15:26:33Z"
+  "releaseNotes": "Perbaikan Upscale foto: hasil AI kini mulus tanpa garis-garis kotak.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.6/flowgen-0.5.6.apk",
+  "sha256": "5bd9141eb001ce460a22987a2cea1038d56d04fe21d22bd7aa76ef8335a0216c",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.6",
+  "updatedAt": "2026-12-05T17:06:01Z"
 }
