@@ -1062,6 +1062,7 @@ private fun FlowGenApp(
             topBar = {
                 RuntimeTopBar(
                     runtimeLabel = runtimeLabel,
+                    planName = profile?.subscription?.planName.orEmpty(),
                     onMenuClick = { scope.launch { drawerState.open() } }
                 )
             }
@@ -2056,21 +2057,39 @@ private fun ProfileSummaryColumn(label: String, value: String, modifier: Modifie
 }
 
 @Composable
-private fun RuntimeTopBar(runtimeLabel: String, onMenuClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun RuntimeTopBar(runtimeLabel: String, planName: String, onMenuClick: () -> Unit) {
+    // Label RUNTIME menempel tepat di atas runtime berjalan; tombol navigasi (≡),
+    // runtime, nama paket & logo sejajar satu baris. Status bar tidak menutupi bilah.
+    Column(
+        Modifier.fillMaxWidth().background(Panel).statusBarsPadding()
+            .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 7.dp)
     ) {
-        IconButton(onClick = onMenuClick) {
-            Icon(Icons.Default.Menu, contentDescription = "Buka navigasi", tint = Color.White)
+        Text(
+            "RUNTIME", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp,
+            lineHeight = 10.sp, modifier = Modifier.padding(start = 40.dp)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onMenuClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Menu, contentDescription = "Buka navigasi", tint = Color.White)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(runtimeLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (planName.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    planName, color = Color(0xFF39FF88), fontSize = 11.sp, fontWeight = FontWeight.Black,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            Text("FLOWGEN", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+            Text(".", color = Accent, fontSize = 19.sp, fontWeight = FontWeight.Black)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("RUNTIME", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-            Text(runtimeLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.weight(1f))
-        Text("FLOWGEN", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
-        Text(".", color = Accent, fontSize = 19.sp, fontWeight = FontWeight.Black)
     }
 }
 
