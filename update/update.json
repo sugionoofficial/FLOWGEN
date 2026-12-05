@@ -1,11 +1,11 @@
 {
-  "versionCode": 113,
-  "versionName": "0.5.0",
+  "versionCode": 114,
+  "versionName": "0.5.1",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion: perbaikan stuck di daftar aset — aset video (mis. \"motion-xxxx Video\") dan gambar kini dikenali dan langsung dimasukkan ke blok prompt, tidak lagi membuka-tutup daftar aset berulang kali.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.0/flowgen-0.5.0.apk",
-  "sha256": "df0f396beb40c73e04b9d1fb71cc2f9871876a32c4d49e6f85f2d8d63cecf858",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.0",
-  "updatedAt": "2026-12-05T12:46:22Z"
+  "releaseNotes": "Tampilan atas aplikasi dirapikan: label RUNTIME menempel di atas runtime berjalan, nama paket langganan tampil hijau terang di sampingnya, dan tombol navigasi sejajar dengan runtime.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.1/flowgen-0.5.1.apk",
+  "sha256": "75315522d1ef3b67ef7591d70ad5477dd0ed723bd2259a804cb54517ad5e5bf9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.1",
+  "updatedAt": "2026-12-05T13:11:36Z"
 }
