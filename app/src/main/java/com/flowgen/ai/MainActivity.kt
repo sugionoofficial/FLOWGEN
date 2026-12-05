@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.foundation.background
@@ -1373,6 +1374,10 @@ private fun ToolsScreen(
         EditVideoScreen(padding = padding, onBack = { openTool = null })
         return
     }
+    if (openTool == "upscale") {
+        UpscaleToolScreen(padding = padding, onBack = { openTool = null })
+        return
+    }
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1447,6 +1452,31 @@ private fun ToolsScreen(
                     Text("Edit Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Gabungkan video & foto, filter efek, atur kecepatan, perbesar volume, putar mundur, teks, musik latar.",
+                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
+        // Upscale: perbesar resolusi foto (AI) & video ke 1K/2K/4K.
+        Surface(
+            onClick = { if (canUse) openTool = "upscale" else onRequireSubscription() },
+            color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Upscale Foto & Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Perbesar resolusi ke 1K, 2K, atau 4K. Foto dengan AI Real-ESRGAN di perangkat, video dengan GPU + penajaman.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
