@@ -1,11 +1,11 @@
 {
-  "versionCode": 112,
-  "versionName": "0.4.99",
+  "versionCode": 113,
+  "versionName": "0.5.0",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion (link Facebook): unduhan kini lewat fdownloader.net dan otomatis memilih kualitas 720p. Bila hasilnya AV1, tetap diubah otomatis ke MP4 H.264.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.99/flowgen-0.4.99.apk",
-  "sha256": "b01bdce4f24ed6a3f23738b0b199a6e681149ba0efdddfa47afe1200c20f2d18",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.99",
-  "updatedAt": "2026-12-05T12:23:15Z"
+  "releaseNotes": "Motion: perbaikan stuck di daftar aset — aset video (mis. \"motion-xxxx Video\") dan gambar kini dikenali dan langsung dimasukkan ke blok prompt, tidak lagi membuka-tutup daftar aset berulang kali.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.0/flowgen-0.5.0.apk",
+  "sha256": "df0f396beb40c73e04b9d1fb71cc2f9871876a32c4d49e6f85f2d8d63cecf858",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.0",
+  "updatedAt": "2026-12-05T12:46:22Z"
 }
