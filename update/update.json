@@ -1,11 +1,11 @@
 {
-  "versionCode": 100,
-  "versionName": "0.4.87",
+  "versionCode": 101,
+  "versionName": "0.4.88",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion: info & pemakaian credit khusus Motion — hanya Omni, 10 detik, output 1, rasio 16:9 / 9:16. Omni 1.1 flash 360p = 10 credit, 720p = 20 credit; Omni 1.2 flash 360p = 10 credit, 720p = 30 credit.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.87/flowgen-0.4.87.apk",
-  "sha256": "c99385718a2cb09ab2a9f3068c10aea4c4fbd6075d82b3e582ad4f2d1f7413be",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.87",
-  "updatedAt": "2026-12-05T06:39:46Z"
+  "releaseNotes": "Motion: unduh video dari link TikTok/Facebook kini berjalan sepenuhnya di balik layar — layar hanya menampilkan proses loading (browser hanya terlihat untuk Admin/Owner saat Mode layar Google Flow ON). Dashboard: video contoh yang diklik tampil sebagai blok mengambang besar mengikuti rasio video.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.88/flowgen-0.4.88.apk",
+  "sha256": "963e95fca12275a39ca42ae7eb7e2b476a6bd815fd9866e88aa2ccb7e8549568",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.88",
+  "updatedAt": "2026-12-05T06:59:14Z"
 }
