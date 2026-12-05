@@ -196,4 +196,78 @@ object MotionTranscoder {
             runCatching { vEx.release() }
         }
     }
+
+    /**
+     * Gabungkan trek video H.264 dari [videoFile] (MP4/WebM hasil rekaman) dengan trek
+     * audio [audioSrc] (bila ada & didukung MP4) → [out] MP4. Tanpa encode ulang.
+     */
+    fun muxWithAudio(videoFile: File, audioSrc: File?, out: File) {
+        out.delete()
+        val vEx = MediaExtractor()
+        var aEx: MediaExtractor? = null
+        val mx = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var started = false
+        try {
+            vEx.setDataSource(videoFile.absolutePath)
+            val vTrack = (0 until vEx.trackCount).firstOrNull {
+                vEx.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+            } ?: error("trek video hasil rekaman tidak terbaca")
+            val vFmt = vEx.getTrackFormat(vTrack)
+            check(vFmt.getString(MediaFormat.KEY_MIME).orEmpty().contains("avc", true)) { "hasil rekaman bukan H.264" }
+            vEx.selectTrack(vTrack)
+            val outV = mx.addTrack(vFmt)
+            var outA = -1
+            if (audioSrc != null && audioSrc.exists()) runCatching {
+                val ex = MediaExtractor()
+                ex.setDataSource(audioSrc.absolutePath)
+                val t = (0 until ex.trackCount).firstOrNull {
+                    ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+                }
+                if (t == null) { ex.release(); return@runCatching }
+                outA = mx.addTrack(ex.getTrackFormat(t))
+                ex.selectTrack(t)
+                aEx = ex
+                Unit
+            }.onFailure { runCatching { aEx?.release() }; aEx = null; outA = -1 }
+            mx.start()
+            started = true
+            val buf = ByteBuffer.allocate(8 shl 20)
+            val info = MediaCodec.BufferInfo()
+            var firstUs = -1L
+            var count = 0
+            while (true) {
+                val size = vEx.readSampleData(buf, 0)
+                if (size < 0) break
+                val t = vEx.sampleTime
+                if (firstUs < 0) firstUs = t
+                info.set(0, size, (t - firstUs).coerceAtLeast(0L),
+                    if ((vEx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mx.writeSampleData(outV, buf, info)
+                count++
+                vEx.advance()
+            }
+            check(count > 0) { "hasil rekaman tidak berisi frame" }
+            val a = aEx
+            if (a != null && outA >= 0) {
+                while (true) {
+                    val size = a.readSampleData(buf, 0)
+                    if (size < 0) break
+                    info.set(0, size, a.sampleTime.coerceAtLeast(0L),
+                        if ((a.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    mx.writeSampleData(outA, buf, info)
+                    a.advance()
+                }
+            }
+            mx.stop()
+            started = false
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        } finally {
+            runCatching { if (started) mx.stop() }
+            runCatching { mx.release() }
+            runCatching { vEx.release() }
+            runCatching { aEx?.release() }
+        }
+    }
 }
