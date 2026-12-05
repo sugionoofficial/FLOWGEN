@@ -1,11 +1,11 @@
 {
-  "versionCode": 116,
-  "versionName": "0.5.3",
+  "versionCode": 117,
+  "versionName": "0.5.4",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center → Provider: blok Cloudflare kini ringkas. Tekan blok untuk menampilkan seluruh pengaturan & daftar model, tekan lagi untuk menciutkan — siap untuk provider lain.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.3/flowgen-0.5.3.apk",
-  "sha256": "63cf8e8cfb39d30ee434baf7395e13d2404b6bafa5c47cebefe6aa6a5f41db76",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.3",
-  "updatedAt": "2026-12-05T13:46:26Z"
+  "releaseNotes": "Tools baru: Edit Video — gabungkan video & foto, potong, kecepatan 0.25x–4x, perbesar volume hingga 300%, putar mundur, filter efek (Hitam Putih, Sepia, Vintage, dll), kecerahan/kontras/saturasi, putar & cermin, rasio 16:9/9:16/1:1/4:5, fade in/out, teks, dan musik latar. Hasil disimpan ke Movies/FLOWGEN.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.4/flowgen-0.5.4.apk",
+  "sha256": "7ab5257c909e410a8d7fb417a4d3e8b7cbc146daf07ed6034e1b557126623496",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.4",
+  "updatedAt": "2026-12-05T14:53:45Z"
 }
