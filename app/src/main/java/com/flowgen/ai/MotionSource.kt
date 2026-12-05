@@ -119,6 +119,42 @@ object MotionUrlSource {
         } finally { ex.release() }
     }.getOrDefault(false)
 
+    /** MIME trek video pertama (mis. video/avc, video/av01), "" bila tidak terbaca. */
+    fun videoMime(file: File): String = runCatching {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+                .firstOrNull { it.startsWith("video/") }.orEmpty()
+        } finally { ex.release() }
+    }.getOrDefault("")
+
+    fun videoMime(context: Context, uri: Uri): String = runCatching {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(context, uri, null)
+            (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+                .firstOrNull { it.startsWith("video/") }.orEmpty()
+        } finally { ex.release() }
+    }.getOrDefault("")
+
+    /**
+     * Format yang bisa diputar di HP & diterima Google Flow: H.264 (avc) / H.265 (hevc).
+     * Facebook sering memberi kualitas 1080p/HD dalam AV1 atau VP9 (DASH, tanpa audio)
+     * — itu yang memunculkan "Can't play this video" dan upload Flow gagal.
+     */
+    fun isCompatibleMime(mime: String): Boolean = mime == "video/avc" || mime == "video/hevc"
+
+    fun codecLabel(mime: String): String = when {
+        mime.contains("av01") -> "AV1"
+        mime.contains("vp9") -> "VP9"
+        mime.contains("vp8") -> "VP8"
+        mime == "video/avc" -> "H.264"
+        mime == "video/hevc" -> "H.265"
+        mime.isBlank() -> "tidak dikenal"
+        else -> mime.removePrefix("video/").uppercase()
+    }
+
     /**
      * Unduh [url] langsung (ikut redirect, cookie & user-agent WebView). Melempar error
      * bila bukan video. [onProgress] 0..1 (−1 bila ukuran tidak diketahui).
@@ -189,10 +225,16 @@ object MotionUrlSource {
      * Otomasi halaman layanan (dijalankan berulang). Hasil:
      * WAIT|… • SUBMITTED • LINK|url • BLOB|url • CLICKED|label • INFO|teks
      */
-    fun automationJs(target: String): String {
+    fun automationJs(target: String, exclude: Collection<String> = emptyList(), preferProgressive: Boolean = false): String {
         val q = org.json.JSONObject.quote(target)
+        val exc = org.json.JSONArray(exclude.toList()).toString()
+        val prog = if (preferProgressive) "true" else "false"
         return """
         (function(target){
+          // Link yang sudah dicoba (mis. kualitas AV1/VP9 yang ditolak) dilewati.
+          const EXC = $exc;
+          // Facebook: 1080p biasanya DASH (AV1/VP9, tanpa audio) → utamakan HD 720/SD (H.264 + audio).
+          const PROG = $prog;
           const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
           const vis = e => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e);
             return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0'; };
@@ -208,13 +250,19 @@ object MotionUrlSource {
             const fresh = Array.from(document.querySelectorAll('a[href]')).filter(a => vis(a) && !W.__mgBase.includes(a.href));
             const scored = fresh.map(a => {
               const href = a.href, t = labelOf(a) + ' ' + norm(a.className);
-              if (/^javascript:|#$|^mailto:/i.test(href) || href === location.href || bad.test(t)) return null;
+              if (/^javascript:|#$|^mailto:/i.test(href) || href === location.href || bad.test(t) || EXC.includes(href)) return null;
               let sc = 0;
               if (/\.mp4(\?|$)/i.test(href)) sc += 4;
               if (/without.?watermark|tanpa.?watermark|no.?watermark|hd|1080|720|mp4|video|download|unduh|save|simpan/.test(t)) sc += 2;
               if (/without.?watermark|tanpa.?watermark|no.?watermark/.test(t)) sc += 5;
-              if (/1080|full ?hd|\bhd\b/.test(t)) sc += 3;
-              if (/720/.test(t)) sc += 2;
+              if (PROG) {
+                if (/720|\bhd\b/.test(t) && !/1080|full ?hd/.test(t)) sc += 4;
+                if (/\bsd\b|480|360/.test(t)) sc += 2;
+                if (/1080|full ?hd|2k|4k/.test(t)) sc -= 1;
+              } else {
+                if (/1080|full ?hd|\bhd\b/.test(t)) sc += 3;
+                if (/720/.test(t)) sc += 2;
+              }
               if (/watermark/.test(t) && !/without|tanpa|no.?water/.test(t)) sc -= 6;
               if (/tikcdn|snapcdn|fbcdn|cdn|googlevideo|\/dl|download|video|\.mp4/i.test(href)) sc += 2;
               let host = ''; try { host = new URL(href).host; } catch (e) {}
@@ -231,7 +279,11 @@ object MotionUrlSource {
               .filter(b => vis(b) && !b.disabled && !W.__mgBaseBtns.has(b) && b.getAttribute('data-mg-clicked') !== '1')
               .map(b => ({b, t: labelOf(b)}))
               .filter(x => /download|unduh|save|simpan|mp4|hd|720|1080/.test(x.t) && !bad.test(x.t) && !/tempel|paste|clear|hapus/.test(x.t))
-              .sort((x, y) => (/1080|\bhd\b/.test(y.t) ? 2 : /720/.test(y.t) ? 1 : 0) - (/1080|\bhd\b/.test(x.t) ? 2 : /720/.test(x.t) ? 1 : 0));
+              .sort((x, y) => {
+                const rank = t => PROG ? (/720|\bhd\b/.test(t) && !/1080/.test(t) ? 2 : /\bsd\b|480|360/.test(t) ? 1 : 0)
+                  : (/1080|\bhd\b/.test(t) ? 2 : /720/.test(t) ? 1 : 0);
+                return rank(y.t) - rank(x.t);
+              });
             if (btns.length && Date.now() - (W.__mgLastClick || 0) > 4000) {
               const x = btns[0];
               x.b.setAttribute('data-mg-clicked', '1');
@@ -323,8 +375,27 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     val webRef = remember { arrayOfNulls<WebView>(1) }
     val ua = remember { WebSettings.getDefaultUserAgent(context) }
 
+    var downloading by remember { mutableStateOf(false) }
+    var rejectedAt by remember { mutableLongStateOf(0L) }
+    var rejectedLabel by remember { mutableStateOf("") }
     fun finishWith(file: File) {
         if (finished) return
+        // Format AV1/VP9 tidak bisa diputar di banyak HP ("Can't play this video") dan
+        // ditolak Google Flow → buang, lalu ambil kualitas lain (H.264).
+        val mime = MotionUrlSource.videoMime(file)
+        if (!MotionUrlSource.isCompatibleMime(mime)) {
+            file.delete()
+            downloading = false
+            progress = -2f
+            rejectedLabel = MotionUrlSource.codecLabel(mime)
+            if (service == MotionUrlSource.Service.DIRECT) {
+                failed = "Video berformat $rejectedLabel — tidak bisa diputar/diunggah ke Google Flow. Gunakan video MP4 H.264."
+            } else {
+                rejectedAt = System.currentTimeMillis()
+                status = "Kualitas ini berformat $rejectedLabel (tidak didukung) — mencari kualitas lain (H.264)…"
+            }
+            return
+        }
         finished = true
         val name = "video-" + (service?.name?.lowercase() ?: "url") + "-" + System.currentTimeMillis().toString().takeLast(6) + ".mp4"
         val dest = File(MotionUrlSource.outDir(context), name)
@@ -333,7 +404,6 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     }
 
     // Unduh link hasil secara native (dengan cookie halaman layanan).
-    var downloading by remember { mutableStateOf(false) }
     val tried = remember { mutableSetOf<String>() }
     fun startDownload(link: String, referer: String) {
         if (downloading || finished) return
@@ -342,7 +412,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
         progress = 0f
         Thread({
             runCatching { MotionUrlSource.downloadDirect(context, link, referer, ua) { p -> main.post { progress = p } } }
-                .onSuccess { f -> main.post { status = "Video terunduh — membuka pemotong…"; finishWith(f) } }
+                .onSuccess { f -> main.post { status = "Video terunduh — memeriksa format…"; finishWith(f) } }
                 .onFailure { e ->
                     main.post {
                         downloading = false
@@ -391,12 +461,17 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             if (web.progress < 100) { status = "Membuka " + service.label + "…"; continue }
             if (loadedAt == 0L) loadedAt = System.currentTimeMillis()
             if (System.currentTimeMillis() - loadedAt < 1200) continue
-            web.evaluateJavascript(MotionUrlSource.automationJs(target)) { raw ->
+            // Semua kualitas yang tersedia berformat AV1/VP9 → hentikan dengan pesan jelas.
+            if (rejectedAt > 0L && System.currentTimeMillis() - rejectedAt > 30_000L) {
+                failed = "Video ini hanya tersedia dalam format $rejectedLabel yang tidak bisa diputar/diunggah ke Google Flow. Coba link lain atau pilih file video MP4 dari galeri."
+                break
+            }
+            web.evaluateJavascript(MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK)) { raw ->
                 val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
                 val code = r.substringBefore('|')
                 val arg = r.substringAfter('|', "")
                 when (code) {
-                    "LINK" -> { if (tried.add(arg)) startDownload(arg, web.url.orEmpty()) }
+                    "LINK" -> { if (tried.add(arg)) { rejectedAt = 0L; startDownload(arg, web.url.orEmpty()) } }
                     "BLOB" -> {
                         if (tried.add(arg)) {
                             downloading = true
@@ -593,7 +668,14 @@ private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long)
     var videoView by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
     var error by remember(uri) { mutableStateOf<String?>(null) }
+    var codecWarn by remember(uri) { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(uri) {
+        val mime = withContext(Dispatchers.IO) { MotionUrlSource.videoMime(context, uri) }
+        if (mime.isNotBlank() && !MotionUrlSource.isCompatibleMime(mime)) {
+            codecWarn = "Format video " + MotionUrlSource.codecLabel(mime) + " tidak didukung (tidak bisa diputar & ditolak Google Flow). Pilih video MP4 H.264."
+        }
+    }
     LaunchedEffect(uri) {
         val info = withContext(Dispatchers.IO) {
             runCatching {
@@ -643,6 +725,7 @@ private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long)
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text("POTONG VIDEO GERAKAN", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        codecWarn?.let { Text(it, color = Color(0xFFFF7779), fontSize = 8.sp) }
         val err = error
         if (err != null) {
             Text(err, color = Color(0xFFFF7779), fontSize = 8.sp)
@@ -653,7 +736,17 @@ private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long)
         Box(Modifier.fillMaxWidth().height(170.dp).background(Color.Black, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { ctx -> VideoView(ctx).apply { setVideoURI(uri); setOnPreparedListener { mp -> mp.setVolume(1f, 1f); seekTo(0) }; videoView = this } },
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        // Jangan tampilkan dialog sistem "Can't play this video"; tampilkan pesan sendiri.
+                        setOnErrorListener { _, _, _ ->
+                            playing = false
+                            if (codecWarn == null) codecWarn = "Pratinjau tidak bisa diputar di HP ini — format video tidak didukung. Pilih video MP4 H.264."
+                            true
+                        }
+                        setVideoURI(uri); setOnPreparedListener { mp -> mp.setVolume(1f, 1f); seekTo(0) }; videoView = this
+                    }
+                },
                 update = { v -> if (videoView !== v) videoView = v }
             )
             if (!playing) thumb?.let {
