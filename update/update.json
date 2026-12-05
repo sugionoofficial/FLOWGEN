@@ -1,11 +1,11 @@
 {
-  "versionCode": 98,
-  "versionName": "0.4.85",
+  "versionCode": 99,
+  "versionName": "0.4.86",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion: panel POTONG VIDEO GERAKAN kini selalu tampil (dengan tombol PILIH VIDEO). Setelah video dipilih/diunduh dari link TikTok/Facebook, pratinjau + penggeser mulai–selesai langsung muncul; durasi video yang sulit dibaca kini tetap terdeteksi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.85/flowgen-0.4.85.apk",
-  "sha256": "4cc549193c1d769901e22a352002c5cb9e042ffb9294e58e1ab40cd0f2a7ac27",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.85",
-  "updatedAt": "2026-12-05T04:50:03Z"
+  "releaseNotes": "Motion: pilihan centang LOKASI / LATAR HASIL — Lokasi dari VIDEO (karakter dipindah ke latar video gerakan) atau Lokasi dari GAMBAR (latar foto karakter dipertahankan). Prompt Motion otomatis kini lebih berkualitas: gerakan & kamera frame-by-frame, karakter konsisten, kualitas sinematik.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.86/flowgen-0.4.86.apk",
+  "sha256": "e36e210849e6487760211f5f7ee9ed0abe57b10576ff473af9eda536bbaf159c",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.86",
+  "updatedAt": "2026-12-05T06:28:35Z"
 }
