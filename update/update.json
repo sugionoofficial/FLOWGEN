@@ -1,11 +1,11 @@
 {
-  "versionCode": 102,
-  "versionName": "0.4.89",
+  "versionCode": 103,
+  "versionName": "0.4.90",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Dashboard: kartu video contoh kini menampilkan thumbnail (diambil dari frame video dan disimpan di cache), video tegak tampil utuh; thumbnail juga tampil saat preview video sedang dimuat.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.89/flowgen-0.4.89.apk",
-  "sha256": "02512f681779d8f2f90d5f2002e2f41e878bd9c76a5008be4791be025e80f014",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.89",
-  "updatedAt": "2026-12-05T07:22:47Z"
+  "releaseNotes": "Admin Center → Dashboard: batas upload video contoh dinaikkan menjadi 350 MB. Video besar diunggah per potongan 6 MB dan otomatis dilanjutkan bila koneksi sempat terputus.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.90/flowgen-0.4.90.apk",
+  "sha256": "da6817da8f281797fb8fed93b51f45ce5f755d4c74307e374eb9c6e6835fb9a4",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.90",
+  "updatedAt": "2026-12-05T07:55:32Z"
 }
