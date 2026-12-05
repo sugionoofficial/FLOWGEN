@@ -1,11 +1,11 @@
 {
-  "versionCode": 97,
-  "versionName": "0.4.84",
+  "versionCode": 98,
+  "versionName": "0.4.85",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Generate Motion: video gerakan kini bisa dari link TikTok (via ssstik.io, tanpa watermark) atau Facebook (via fvidgo.com, HD). Video diunduh dulu, lalu dipotong (pratinjau + rentang mulai–selesai, maks sesuai durasi) sebelum generate. Pemotong juga berlaku untuk video dari file.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.84/flowgen-0.4.84.apk",
-  "sha256": "626c5b31eba6b2b015d7065bfdf27aa8e57db303621d99dab5232751f81cc801",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.84",
-  "updatedAt": "2026-12-04T19:36:13Z"
+  "releaseNotes": "Motion: panel POTONG VIDEO GERAKAN kini selalu tampil (dengan tombol PILIH VIDEO). Setelah video dipilih/diunduh dari link TikTok/Facebook, pratinjau + penggeser mulai–selesai langsung muncul; durasi video yang sulit dibaca kini tetap terdeteksi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.85/flowgen-0.4.85.apk",
+  "sha256": "4cc549193c1d769901e22a352002c5cb9e042ffb9294e58e1ab40cd0f2a7ac27",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.85",
+  "updatedAt": "2026-12-05T04:50:03Z"
 }
