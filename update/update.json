@@ -1,11 +1,11 @@
 {
-  "versionCode": 103,
-  "versionName": "0.4.90",
+  "versionCode": 104,
+  "versionName": "0.4.91",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center → Dashboard: batas upload video contoh dinaikkan menjadi 350 MB. Video besar diunggah per potongan 6 MB dan otomatis dilanjutkan bila koneksi sempat terputus.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.90/flowgen-0.4.90.apk",
-  "sha256": "da6817da8f281797fb8fed93b51f45ce5f755d4c74307e374eb9c6e6835fb9a4",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.90",
-  "updatedAt": "2026-12-05T07:55:32Z"
+  "releaseNotes": "Perbaikan Generate Motion macet: kartu persetujuan kini selalu dikenali & disetujui dulu lalu halaman diinspeksi ulang; bila upload video gagal, dialog aset ditutup lalu video diunggah ulang di halaman project (maks 3x) — tidak lagi buka-tutup daftar aset berulang.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.91/flowgen-0.4.91.apk",
+  "sha256": "5646a6a39b70fda66ac40177b6b727017edb3c77c828d46576c6b0d8db8f6e2b",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.91",
+  "updatedAt": "2026-12-05T09:04:46Z"
 }
