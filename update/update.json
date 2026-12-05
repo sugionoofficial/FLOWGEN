@@ -1,11 +1,11 @@
 {
-  "versionCode": 114,
-  "versionName": "0.5.1",
+  "versionCode": 115,
+  "versionName": "0.5.2",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tampilan atas aplikasi dirapikan: label RUNTIME menempel di atas runtime berjalan, nama paket langganan tampil hijau terang di sampingnya, dan tombol navigasi sejajar dengan runtime.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.1/flowgen-0.5.1.apk",
-  "sha256": "75315522d1ef3b67ef7591d70ad5477dd0ed723bd2259a804cb54517ad5e5bf9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.1",
-  "updatedAt": "2026-12-05T13:11:36Z"
+  "releaseNotes": "Admin Center (halaman user): tombol Banned, Suspend dan Aktifkan kini ringkas satu baris (tidak memanjang ke bawah), jarak antar tombol lebih rapat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.2/flowgen-0.5.2.apk",
+  "sha256": "46c4908d359d8198f01666107e5a3858f823c605bd55f76ca8ccd21ab1765741",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.2",
+  "updatedAt": "2026-12-05T13:29:12Z"
 }
