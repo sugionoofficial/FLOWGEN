@@ -272,7 +272,7 @@ object MotionUrlSource {
             const dist = b => { if (!qs.length) return 0; const [x, y] = centerOf(b); return Math.min.apply(null, qs.map(e => { const [a, z] = centerOf(e); return Math.hypot(a - x, z - y); })); };
             return c.sort((p, r) => (fresh(p) - fresh(r)) || (dist(p) - dist(r)))[0] || null;
           };
-          const qPref = ['720p', '360p', '540p', '480p', 'hd', 'sd', '1080p', '240p'];
+          const qPref = ['720p', '720p hd', 'hd', '540p', '480p', '1080p', '360p', 'sd', '240p'];
           const qRank = t => { const i = qPref.indexOf(t); return i < 0 ? 50 : i; };
           // ---- 1. Hasil: link unduhan baru setelah submit ----
           if (W.__mgSubmitted) {
@@ -303,10 +303,60 @@ object MotionUrlSource {
               if (/^blob:/i.test(best.href)) return 'BLOB|' + best.href;
               return 'LINK|' + best.href;
             }
+            // Pilih 720p dulu di pemilih kualitas (mis. FvidGo "Unduh | 480p ▾"), baru tekan Unduh.
+            // Bila 720p tak ada → kualitas terdekat. Hasil AV1/VP9 diubah ke MP4 H.264 di HP.
+            if (!WANT_OTHER && !W.__mgQualSet) {
+              const dl = dlBtnOf();
+              const nativeSel = Array.from(document.querySelectorAll('select')).find(s => vis(s) && Array.from(s.options).some(o => qRe.test(norm(o.text))));
+              const sel = dl ? (nativeSel || qualSelector(dl)) : null;
+              if (dl && sel) {
+                const cur = nativeSel ? norm(nativeSel.options[nativeSel.selectedIndex] ? nativeSel.options[nativeSel.selectedIndex].text : '') : qText(sel);
+                const goDl = (why) => {
+                  W.__mgQualSet = true;
+                  if (cur && !qTried.includes(cur)) qTried.push(cur);
+                  W.__mgQualDlAt = Date.now(); W.__mgLastClick = Date.now();
+                  dl.setAttribute('data-mg-clicked', '1');
+                  try { dl.click(); } catch (e) {}
+                  return 'CLICKED|unduh ' + (cur || why);
+                };
+                const pend = W.__mgQualPending;
+                if (cur === '720p' || (pend && cur === pend)) return goDl('');
+                if (pend && Date.now() - (W.__mgQualPendingAt || 0) < 3500) return 'WAIT|memilih kualitas ' + pend;
+                if (pend) return goDl(pend);
+                if (nativeSel) {
+                  const opt = Array.from(nativeSel.options).filter(o => qRe.test(norm(o.text)))
+                    .sort((a, b) => qRank(norm(a.text)) - qRank(norm(b.text)))[0];
+                  if (!opt || norm(opt.text) === cur) return goDl('');
+                  nativeSel.value = opt.value;
+                  nativeSel.dispatchEvent(new Event('change', {bubbles: true}));
+                  W.__mgQualPending = norm(opt.text); W.__mgQualPendingAt = Date.now();
+                  return 'CLICKED|pilih kualitas ' + norm(opt.text);
+                }
+                const qBase = W.__mgQualBase;
+                const opts = qBase ? qualEls().filter(e => !qBase.has(e) && e !== sel && !sel.contains(e) && !e.contains(sel)) : [];
+                if (opts.length) {
+                  const pick = opts.slice().sort((a, b) => qRank(qText(a)) - qRank(qText(b)))[0];
+                  W.__mgQualBase = null;
+                  if (qText(pick) === cur) { try { pick.click(); } catch (e) {} return goDl(''); }
+                  try { pick.click(); } catch (e) {}
+                  W.__mgQualPending = qText(pick); W.__mgQualPendingAt = Date.now();
+                  return 'CLICKED|pilih kualitas ' + qText(pick);
+                }
+                if (Date.now() - (W.__mgQualOpenAt || 0) > 2500) {
+                  W.__mgQualPreOpens = (W.__mgQualPreOpens || 0) + 1;
+                  if (W.__mgQualPreOpens > 4) return goDl('kualitas bawaan');
+                  W.__mgQualBase = new Set(qualEls());
+                  W.__mgQualOpenAt = Date.now();
+                  try { sel.click(); } catch (e) {}
+                  return 'CLICKED|buka pilihan kualitas (' + cur + ') → 720p';
+                }
+                return 'WAIT|membuka pilihan kualitas';
+              }
+            }
             // Kualitas terakhir ditolak (AV1/VP9) → pilih kualitas lain di pemilih kualitas
             // (mis. FvidGo "Unduh | 480p ▾"), lalu tekan Unduh. NOQUAL = semua sudah dicoba.
             if (WANT_OTHER) {
-              const dl = dlBtnOf();
+            const dl = dlBtnOf();
             if (!dl) return 'NOQUAL';
             const nativeSel = Array.from(document.querySelectorAll('select')).find(s => vis(s) && Array.from(s.options).some(o => qRe.test(norm(o.text))));
             const sel = nativeSel || qualSelector(dl);
@@ -356,7 +406,7 @@ object MotionUrlSource {
           }
             // Tombol unduh baru (mis. daftar kualitas) → klik yang terbaik sekali.
             const btns = Array.from(document.querySelectorAll('button,[role="button"]'))
-              .filter(b => vis(b) && !b.disabled && !W.__mgBaseBtns.has(b) && b.getAttribute('data-mg-clicked') !== '1')
+              .filter(b => vis(b) && !b.disabled && !W.__mgBaseBtns.has(b) && b.getAttribute('data-mg-clicked') !== '1' && !qRe.test(qText(b)))
               .map(b => ({b, t: labelOf(b)}))
               .filter(x => /download|unduh|save|simpan|mp4|hd|720|1080/.test(x.t) && !bad.test(x.t) && !/tempel|paste|clear|hapus/.test(x.t))
               .sort((x, y) => {
@@ -380,7 +430,7 @@ object MotionUrlSource {
               .find(t => t.length > 6 && t.length < 160 && /(error|invalid|tidak valid|gagal|failed|not found|private|pribadi|tidak ditemukan|try again|coba lagi)/.test(t));
             if (err) return 'INFO|' + err;
             // Belum ada hasil 25 dtk → kirim ulang sekali (nilai bisa terhapus framework).
-            if (Date.now() - W.__mgSubmitted > 25000 && !W.__mgResubmitted) { W.__mgResubmitted = true; W.__mgSubmitted = 0; }
+            if (Date.now() - W.__mgSubmitted > 25000 && !W.__mgResubmitted) { W.__mgResubmitted = true; W.__mgSubmitted = 0; W.__mgQualSet = false; W.__mgQualPreOpens = 0; W.__mgQualPending = ''; }
             else return 'WAIT|menunggu link unduhan';
           }
           // ---- 2. Isi link & tekan tombol unduh ----
@@ -471,7 +521,8 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     fun finishWith(file: File) {
         if (finished) return
         // Format AV1/VP9 tidak bisa diputar di banyak HP ("Can't play this video") dan
-        // ditolak Google Flow → simpan sebagai cadangan, lalu coba kualitas lain (H.264).
+        // ditolak Google Flow → ubah ke MP4 H.264 di HP; bila HP tak bisa mendekode,
+        // coba kualitas lain di layanan.
         val mime = MotionUrlSource.videoMime(file)
         if (!MotionUrlSource.isCompatibleMime(mime)) {
             downloading = false
@@ -484,7 +535,13 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                 fallback[0] = file
                 fallbackH[0] = h
             } else file.delete()
-            if (service == MotionUrlSource.Service.DIRECT) { main.post { giveUpRef[0]?.invoke() }; return }
+            // Bisa didekode HP → langsung ubah ke MP4 H.264 (tanpa mencoba kualitas lain).
+            if (fallback[0] != null || service == MotionUrlSource.Service.DIRECT) {
+                rejectedAt = System.currentTimeMillis()
+                downloading = true
+                main.post { giveUpRef[0]?.invoke() }
+                return
+            }
             rejectedAt = System.currentTimeMillis()
             status = "Kualitas " + (if (h > 0) "${h}p " else "") + "berformat $rejectedLabel (tidak didukung) — mencoba kualitas lain…"
             return
@@ -523,7 +580,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
         }, "FlowGen-Motion-Download").start()
     }
 
-    // Semua kualitas AV1/VP9 → konversi cadangan ke H.264 di HP; bila tak bisa → gagal.
+    // Video AV1/VP9 → konversi ke MP4 H.264 di HP; bila tak bisa → gagal.
     fun giveUp() {
         if (finished || failed != null || converting) return
         val src = fallback[0]
@@ -534,7 +591,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
         converting = true
         downloading = true
         progress = 0f
-        status = "Semua kualitas berformat $rejectedLabel — mengonversi ke MP4 H.264 di HP…"
+        status = "Video " + (if (fallbackH[0] > 0) "${fallbackH[0]}p " else "") + "berformat $rejectedLabel — mengubah ke MP4 H.264 di HP…"
         Thread({
             val out = File(MotionUrlSource.outDir(context), "conv-" + System.currentTimeMillis() + ".mp4")
             runCatching {
