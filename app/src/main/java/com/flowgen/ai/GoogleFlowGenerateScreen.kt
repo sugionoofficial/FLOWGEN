@@ -618,12 +618,6 @@ private fun GoogleFlowGenerateContent(
                         }
                         Text(videoMode.hint, color = GenerateMuted, fontSize = 8.sp)
                     }
-                    if (type == FlowGenerateType.MOTION) {
-                        Text(
-                            "Motion: video referensi diedit dulu (audio dihapus, durasi dipotong) — Flow hanya meniru GERAKANNYA. Suara asli ditempel ke video hasil. Hindari nama tokoh/orang nyata, kekerasan & konten dewasa di prompt; bila Flow menolak prompt, sistem otomatis mencoba 1x dengan prompt gerakan netral.",
-                            color = GenerateMuted, fontSize = 8.sp
-                        )
-                    }
                     CompactSectionLabel("MODEL")
                     ModelDropdown(
                         selectedModel = selectedModel,
@@ -800,15 +794,15 @@ private fun GoogleFlowGenerateContent(
                                 shape = RoundedCornerShape(8.dp)
                             ) { Text("UNDUH", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                         }
-                        Text(
-                            when {
-                                motionUrl.isBlank() -> "Link TikTok diunduh lewat ssstik.io (tanpa watermark), Facebook lewat fvidgo.com (HD). Video diunduh dulu, lalu dipotong."
-                                urlService == null -> "Link tidak dikenali — tempel link yang diawali https://"
-                                else -> "Terdeteksi: " + urlService.label
-                            },
-                            color = if (motionUrl.isNotBlank() && urlService == null) Color(0xFFFF7779) else GenerateMuted,
-                            fontSize = 7.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
+                        // Hanya status singkat saat link diisi (tanpa teks penjelasan panjang).
+                        if (motionUrl.isNotBlank()) {
+                            Text(
+                                if (urlService == null) "Link tidak dikenali — tempel link yang diawali https://"
+                                else "Terdeteksi: " + urlService.label,
+                                color = if (urlService == null) Color(0xFFFF7779) else GenerateMuted,
+                                fontSize = 7.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         motionUrlDownloading?.let { u ->
                             MotionUrlDownloadDialog(
                                 url = u,
@@ -888,14 +882,6 @@ private fun GoogleFlowGenerateContent(
                             desc = if (hasMotionImage) "Latar foto karakter (@image1) dipertahankan, hanya gerakan dari video"
                                 else "Tambahkan FOTO KARAKTER dulu untuk memakai latar dari gambar",
                             onCheck = { motionLocation = FlowMotion.Location.IMAGE }
-                        )
-                        var showMotionPrompt by remember { mutableStateOf(false) }
-                        val autoPrompt = FlowMotion.motionDirective(motionImages.indices.map { "@image${it + 1}" }, effectiveLocation)
-                        Text(
-                            "Prompt otomatis ditambahkan (" + (if (showMotionPrompt) "ketuk untuk ringkas" else "ketuk untuk lihat lengkap") + "): " + autoPrompt,
-                            color = GenerateMuted, fontSize = 7.sp,
-                            maxLines = if (showMotionPrompt) 20 else 3, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { showMotionPrompt = !showMotionPrompt }
                         )
                     } else if (framesMode) {
                         FrameSlotRow(
