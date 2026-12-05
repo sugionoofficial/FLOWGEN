@@ -33,8 +33,12 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 117
-        versionName = "0.5.4"
+        versionCode = 118
+        versionName = "0.5.5"
+        // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKey\"")
     }
@@ -108,6 +112,9 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-common:1.11.1")
+
+    // Upscale foto AI (Real-ESRGAN realesr-general-x4v3, ONNX).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
     implementation("io.github.jan-tennert.supabase:auth-kt")
