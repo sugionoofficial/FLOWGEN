@@ -1105,25 +1105,60 @@ private fun UserRow(
                 }
             }
             Text("${user.planName} • Berakhir: ${formatExpiry(user.expiresAt)}", color = AdminMuted, fontSize = 10.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Tombol aksi ringkas satu baris (tidak memanjang ke bawah), jarak rapat.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (user.userStatus != "active") {
-                    OutlinedButton(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("Aktifkan", color = AdminGood, fontSize = 11.sp) }
+                    AdminMiniButton("Aktifkan", null, AdminGood, enabled = true, onClick = onActivate)
                 }
-                OutlinedButton(onClick = onBan, enabled = user.userStatus != "banned", modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Banned", color = AdminWarn, fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = onSuspend, enabled = user.userStatus != "suspended", modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Suspend", color = AdminMuted, fontSize = 11.sp)
-                }
-                IconButton(onClick = onManageSubscription) { Icon(Icons.Default.VideoLibrary, contentDescription = "Kelola langganan", tint = AdminAccent) }
-                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AdminAccent) }
-                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = AdminWarn) }
+                AdminMiniButton("Banned", Icons.Default.Block, AdminWarn, enabled = user.userStatus != "banned", onClick = onBan)
+                AdminMiniButton("Suspend", Icons.Default.Pause, AdminMuted, enabled = user.userStatus != "suspended", onClick = onSuspend)
+                Spacer(Modifier.weight(1f))
+                AdminMiniIcon(Icons.Default.VideoLibrary, "Kelola langganan", AdminAccent, onManageSubscription)
+                AdminMiniIcon(Icons.Default.Edit, "Edit", AdminAccent, onEdit)
+                AdminMiniIcon(Icons.Default.Delete, "Hapus", AdminWarn, onDelete)
             }
         }
+    }
+}
+
+/** Tombol aksi kecil berbingkai (tinggi tetap 28dp, teks satu baris). */
+@Composable
+private fun AdminMiniButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    color: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val c = if (enabled) color else color.copy(alpha = 0.35f)
+    Row(
+        Modifier.height(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, c.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(label, color = c, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Tombol ikon kecil 30dp (jarak antar ikon rapat). */
+@Composable
+private fun AdminMiniIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
