@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -490,9 +492,37 @@ fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel
  * Pemotong video gerakan: pratinjau + rentang mulai–selesai. Panjang potongan
  * dibatasi [maxLengthMs] (durasi generate). Memanggil [onChange] (startMs, lengthMs).
  */
+@Composable
+fun MotionTrimPanel(uri: Uri?, maxLengthMs: Long, onPick: () -> Unit, onChange: (Long, Long) -> Unit) {
+    if (uri == null) {
+        Column(
+            Modifier.fillMaxWidth().background(Color(0xFF1A1A20), RoundedCornerShape(8.dp)).padding(7.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("POTONG VIDEO GERAKAN", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Box(
+                Modifier.fillMaxWidth().height(70.dp).background(Color.Black, RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Belum ada video. Pilih file atau tempel link lalu UNDUH —\npratinjau & pemotong muncul di sini.",
+                    color = Color(0xFF8A8A94), fontSize = 8.sp, textAlign = TextAlign.Center
+                )
+            }
+            TextButton(
+                onClick = onPick, modifier = Modifier.align(Alignment.End).height(24.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) { Text("PILIH VIDEO", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
+        }
+        return
+    }
+    // key(uri): VideoView & status dibuat ulang setiap kali video diganti.
+    key(uri) { MotionTrimEditor(uri, maxLengthMs, onChange) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MotionTrimPanel(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit) {
+private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit) {
     val context = LocalContext.current
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
     var thumb by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
@@ -508,8 +538,18 @@ fun MotionTrimPanel(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit)
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(context, uri)
-                    val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    d to r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    var d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    if (d <= 0L) d = runCatching {
+                        val ex = MediaExtractor()
+                        try {
+                            ex.setDataSource(context, uri, null)
+                            (0 until ex.trackCount).map { ex.getTrackFormat(it) }
+                                .filter { it.containsKey(MediaFormat.KEY_DURATION) }
+                                .maxOfOrNull { it.getLong(MediaFormat.KEY_DURATION) / 1000L } ?: 0L
+                        } finally { ex.release() }
+                    }.getOrDefault(0L)
+                    check(d > 0L) { "durasi video tidak terbaca" }
+                    d to runCatching { r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) }.getOrNull()
                 } finally { r.release() }
             }
         }
@@ -546,6 +586,7 @@ fun MotionTrimPanel(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit)
             Text(err, color = Color(0xFFFF7779), fontSize = 8.sp)
         } else if (durationMs <= 0L) {
             Text("Membaca video…", color = Color(0xFF8A8A94), fontSize = 8.sp)
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = Color(0xFF39FF88))
         } else {
         Box(Modifier.fillMaxWidth().height(170.dp).background(Color.Black, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             AndroidView(
