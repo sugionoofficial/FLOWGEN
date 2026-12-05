@@ -57,7 +57,6 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 internal enum class UpTarget(val label: String, val longSide: Int) {
     K1("1K", 1920), K2("2K", 2560), K4("4K", 3840)
@@ -109,8 +108,10 @@ internal object UpscaleAi {
     }
 
     /**
-     * Upscale x4 per-tile lalu digambar langsung ke kanvas output [outW]x[outH]
-     * (tanpa menyimpan seluruh hasil x4 di memori).
+     * Upscale x4 per-tile; tiap tile ditulis piksel-per-piksel (tanpa skala /
+     * anti-alias) ke bitmap output [outW]x[outH] (≤ 4×src, kelebihan dipotong).
+     * Overlap 34 px = radius receptive field model (34 conv 3x3), sehingga
+     * hasil identik dengan proses satu gambar utuh — tanpa garis kotak.
      */
     fun upscaleInto(
         context: Context,
@@ -123,14 +124,11 @@ internal object UpscaleAi {
         val s = session(context)
         val env = OrtEnvironment.getEnvironment()
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        out.eraseColor(android.graphics.Color.BLACK)
         val w = src.width
         val h = src.height
-        val sx = outW / (w * 4f)
-        val sy = outH / (h * 4f)
-        val tile = 192
-        val pad = 16
+        val tile = 256
+        val pad = 34
         val tilesX = ceil(w / tile.toFloat()).toInt()
         val tilesY = ceil(h / tile.toFloat()).toInt()
         val total = tilesX * tilesY
@@ -184,9 +182,11 @@ internal object UpscaleAi {
                         }
                     }
                 }
-                val tb = Bitmap.createBitmap(core, cw, ch, Bitmap.Config.ARGB_8888)
-                canvas.drawBitmap(tb, null, RectF(x0 * 4 * sx, y0 * 4 * sy, x1 * 4 * sx, y1 * 4 * sy), paint)
-                tb.recycle()
+                val dx = x0 * 4
+                val dy = y0 * 4
+                val wClip = min(cw, outW - dx)
+                val hClip = min(ch, outH - dy)
+                if (wClip > 0 && hClip > 0) out.setPixels(core, 0, cw, dx, dy, wClip, hClip)
                 done++
                 onProgress(done.toFloat() / total)
             }
@@ -241,15 +241,6 @@ private fun upDecode(context: Context, uri: Uri, maxLong: Int): Bitmap {
     val k = maxLong.toFloat() / long
     return Bitmap.createScaledBitmap(soft, (soft.width * k).roundToInt().coerceAtLeast(1), (soft.height * k).roundToInt().coerceAtLeast(1), true)
         .also { if (it !== soft) soft.recycle() }
-}
-
-/** Ukuran input AI: ±1/4 target (sedikit supersampling), dibatasi 0,8 MP agar cepat. */
-private fun upAiInputSize(srcW: Int, srcH: Int, outW: Int): Pair<Int, Int> {
-    var k = (outW / 4f * 1.25f) / srcW
-    k = min(k, 1f)
-    val budget = 800_000f
-    if (srcW * k * srcH * k > budget) k = sqrt(budget / (srcW.toFloat() * srcH))
-    return (srcW * k).roundToInt().coerceAtLeast(16) to (srcH * k).roundToInt().coerceAtLeast(16)
 }
 
 /** Penajaman ringan (unsharp 4-tetangga), diproses baris demi baris. */
@@ -325,7 +316,9 @@ internal fun upscalePhoto(
     onProgress("Membaca foto…", 0f)
     val result: Bitmap = if (useAi) {
         try {
-            val (aw, ah) = upAiInputSize(srcW, srcH, outW)
+            // Input AI = target/4 (dibulatkan ke atas) → output x4 pas target, tanpa resampling.
+            val aw = (outW + 3) / 4
+            val ah = (outH + 3) / 4
             val decoded = upDecode(context, uri, max(aw, ah))
             val aiIn = if (decoded.width == aw && decoded.height == ah) decoded
             else Bitmap.createScaledBitmap(decoded, aw, ah, true).also { if (it !== decoded) decoded.recycle() }
