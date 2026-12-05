@@ -1680,6 +1680,13 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        if (playerState == "loading") {
+                            DashboardThumbs.cached(video.url)?.let { bmp ->
+                                androidx.compose.foundation.Image(
+                                    bmp, null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
                         when (playerState) {
                             "loading" -> CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
                             "error" -> Text("Video tidak dapat diputar.", color = Muted, fontSize = 12.sp)
@@ -1755,10 +1762,33 @@ private fun HomeVideoCard(video: DashboardVideo, modifier: Modifier = Modifier, 
         modifier = modifier.clickable(onClick = onClick)
     ) {
         Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            // Thumbnail diambil dari frame video (cache memori + disk) karena tabel video tidak menyimpan gambar.
+            val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                initialValue = DashboardThumbs.cached(video.url), video.url
+            ) {
+                if (value == null && video.url.isNotBlank()) value = DashboardThumbs.load(context, video.url)
+            }
             Box(
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(8.dp)),
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
+                thumb?.let { bmp ->
+                    // Latar blur-ish (Crop) + gambar utuh (Fit) agar video tegak tetap terlihat penuh.
+                    androidx.compose.foundation.Image(
+                        bmp, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        alpha = 0.35f, modifier = Modifier.fillMaxSize()
+                    )
+                    androidx.compose.foundation.Image(
+                        bmp, null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (thumb == null && video.url.isNotBlank()) {
+                    CircularProgressIndicator(color = Accent.copy(alpha = 0.5f), strokeWidth = 1.5.dp, modifier = Modifier.size(40.dp))
+                }
                 Box(
                     Modifier.size(34.dp)
                         .background(Accent, CircleShape)
