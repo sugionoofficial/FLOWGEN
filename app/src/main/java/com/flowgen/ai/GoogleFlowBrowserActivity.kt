@@ -1320,6 +1320,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         lastReferenceFeedAt = 0L
         allowReferenceRefeed = false
         refeedOnlyIndices = emptySet()
+        uploadProjectAttempts = 1
         settingsRecheckCount = 0
         referenceReinserts = 0
         settingsNote = ""
@@ -2525,6 +2526,43 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var consentPolls = 0
     /** Berapa kali FLOWGEN keluar dari halaman detail aset (/edit/) di tugas ini. */
     private var assetPageBacks = 0
+    /** Project ke-berapa yang dipakai untuk upload referensi (3x upload gagal → project baru). */
+    private var uploadProjectAttempts = 1
+
+    /**
+     * Upload referensi gagal 3x di project ini → buka project baru dan ulangi dari
+     * awal (prompt + upload semua file). Riwayat generate tetap sama.
+     */
+    private fun restartInNewProject(why: String) {
+        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        uploadProjectAttempts += 1
+        // Hentikan semua poll project lama agar tidak berjalan di halaman baru.
+        handler.removeCallbacksAndMessages(null)
+        inspectPanelTicking = false
+        taskReferencesDelivered = false
+        lastReferenceFeedAt = 0L
+        allowReferenceRefeed = false
+        refeedOnlyIndices = emptySet()
+        settingsRecheckCount = 0
+        referenceReinserts = 0
+        settingsNote = ""
+        insertPolls = 0
+        promptReloadAttempted = false
+        onboardingManualWaits = 0
+        consentPolls = 0
+        assetPageBacks = 0
+        failureMonitorRunning = false
+        flowReadyMonitorRunning = false
+        automationStarted = false
+        inspectTickerRunning = false
+        logStep("upload", "NEW_PROJECT|$uploadProjectAttempts|$why")
+        setTaskStatus(
+            "Membuka project baru ($uploadProjectAttempts/$MAX_UPLOAD_PROJECTS)",
+            "Upload gagal 3x di project sebelumnya ($why). Membuka project baru dan mengunggah ulang referensi dari awal…"
+        )
+        if (inspectMode) startInspectPanelTicker()
+        webView.loadUrl(FLOW_URL)
+    }
 
     /** Poll from Android because Flow navigation may replace the JavaScript context. */
     /**
@@ -2899,7 +2937,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
                     "window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;" +
                     "window.__flowgenReferencesVerified=false;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;" +
-                    "window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenNoNamePolls=0;window.__flowgenConsentClicks=0;window.__flowgenReuploads=0;window.__flowgenFailBase={};'RESET';",
+                    "window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;window.__flowgenNoNamePolls=0;window.__flowgenConsentClicks=0;window.__flowgenReuploads=0;window.__flowgenFailBase={};" +
+                    "window.__flowgenUploadFails=0;window.__flowgenFailMarkBase=null;window.__flowgenFailSeenPolls=0;window.__flowgenPendingReupload=null;window.__flowgenUploadDlgClosed=false;'RESET';",
                 null
             )
         }
@@ -3321,11 +3360,56 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       && !!tile.querySelector(spinSel);
                   });
                 const spinning = (!!target && !!target.querySelector(spinSel)) || tileSpinning;
-                // ---- UPLOAD GAGAL → upload ulang di halaman project ----
-                // Tile/aset dengan nama file kita yang menunjukkan gagal (teks gagal /
-                // ikon error), atau notifikasi Flow "upload gagal". Hitungan gagal per
-                // nama dibandingkan dengan dasar saat upload ulang terakhir agar tile
-                // gagal lama tidak memicu upload ulang berulang.
+                // ---- HASIL UPLOAD: inspeksi halaman project sampai tiap file BERHASIL / GAGAL ----
+                // Foto yang sudah berhasil tidak pernah diunggah ulang. Video yang gagal
+                // ("Upload video gagal. Coba lagi.") diunggah ulang SENDIRIAN dari halaman
+                // project; 3x gagal di project ini → buka project baru (Kotlin).
+                const tileRootOf = (el) => {
+                  let n = el;
+                  for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+                    if (n !== el && n.querySelectorAll && n.querySelectorAll('.footer-title,.asset-title,flow-tile-hover-footer').length > 2) break;
+                    if (n.querySelector && (n.querySelector('img,video')
+                      || /tile|asset|thumbnail/i.test(n.className || ''))) return n;
+                  }
+                  return el;
+                };
+                const titleEls = Array.from(document.querySelectorAll(
+                  '.footer-title,.asset-title,[class*="tile"] [class*="title"],' +
+                  '[class*="tile-title"],[class*="asset-title"],[class*="name"],[class*="filename"]'
+                ));
+                const busyRe = /(^| )(uploading|mengunggah|processing|memproses|\d{1,3} ?%)( |$)/;
+                const tilesFor = name => titleEls.filter(el => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(name) + ' ')
+                  || nameIn(el.textContent || '', name))
+                  .map(tileRootOf).filter(Boolean)
+                  .filter(t => !uploadFailedIn(t));
+                const readyFor = name => tilesFor(name).some(t => !t.querySelector(spinSel) && !busyRe.test(norm(t.innerText || t.textContent || '')))
+                  || assetItems.some(a => hasName(a, name) && !uploadFailedIn(a) && !a.querySelector(spinSel) && !busyRe.test(labelOf(a)));
+                const readyNames = expected.filter(readyFor);
+                const notReady = expected.filter(n => !readyNames.includes(n));
+                const uploadBusy = tileSpinning || Array.from(document.querySelectorAll('mat-progress-spinner,mat-spinner,mat-progress-bar,[class*="uploading"]'))
+                  .some(e => visible(e) && outsideOverlays(e) && !promptRoot.contains(e));
+                // Tanda gagal upload di halaman (tile "Upload video gagal. Coba lagi." /
+                // notifikasi). Dihitung per jenis dan dibandingkan dengan dasar saat file
+                // dikirim → tile gagal lama tidak memicu upload ulang lagi.
+                const failMarkRe = /(upload\s+(video|gambar|foto|image|photo|media|file)?\s*gagal|(video|image|photo|file|media)?\s*upload\s+failed|failed to upload|couldn.t upload|could not upload|unable to upload|gagal\s+(meng)?(unggah|upload)|(peng)?unggahan\s+(video|gambar|foto)?\s*gagal)/i;
+                const failMarks = () => {
+                  const out = {video: 0, image: 0, other: 0};
+                  Array.from(document.querySelectorAll('div,span,p,mat-snack-bar-container,simple-snack-bar,[role="alert"],[role="status"]')).forEach(el => {
+                    const t = el.textContent || '';
+                    if (t.length > 160 || !failMarkRe.test(t)) return;
+                    if (Array.from(el.children).some(c => failMarkRe.test(c.textContent || ''))) return;
+                    if (!visible(el) || promptRoot.contains(el)) return;
+                    if (/video/i.test(t)) out.video++;
+                    else if (/gambar|image|foto|photo/i.test(t)) out.image++;
+                    else out.other++;
+                  });
+                  return out;
+                };
+                const marks = failMarks();
+                if (!window.__flowgenFailMarkBase) window.__flowgenFailMarkBase = Object.assign({}, marks);
+                const markBase = window.__flowgenFailMarkBase;
+                ['video', 'image', 'other'].forEach(k => { if (marks[k] < markBase[k]) markBase[k] = marks[k]; });
+                const newV = marks.video - markBase.video, newI = marks.image - markBase.image, newO = marks.other - markBase.other;
                 const failCountFor = name => {
                   const tiles = Array.from(document.querySelectorAll('.footer-title,.asset-title'))
                     .filter(el => nameIn(el.textContent || '', name)).map(tileOf).filter(uploadFailedIn);
@@ -3333,22 +3417,25 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return Math.max(tiles.length, assets.length);
                 };
                 const failBase = window.__flowgenFailBase = window.__flowgenFailBase || {};
-                const failedNames = expected.filter(name => failCountFor(name) > (failBase[name] || 0));
-                const failToast = Array.from(document.querySelectorAll(
-                  'mat-snack-bar-container,simple-snack-bar,[role="alert"],[role="status"],[class*="snackbar"],[class*="toast"]'
-                )).filter(el => visible(el) && !el.hasAttribute('data-flowgen-fail-seen'))
-                  .find(el => failRe.test(norm(el.innerText || el.textContent || '')));
-                // Upload ulang HANYA file yang belum ada di project/prompt (mis. video
-                // gagal sementara foto sudah masuk) agar foto tidak terunggah dobel.
+                const failedByName = expected.filter(name => failCountFor(name) > (failBase[name] || 0));
+                const failNow = !attached && (newV > 0 || newI > 0 || newO > 0 || failedByName.length > 0);
+                window.__flowgenFailSeenPolls = failNow ? (window.__flowgenFailSeenPolls || 0) + 1 : 0;
+                // File yang harus diunggah ulang: hanya yang gagal & belum berhasil.
+                const pickFailed = () => {
+                  const notIn = l => l.filter(n => !remaining.length || remaining.includes(n));
+                  const vids = expected.filter(isVideoName), imgs = expected.filter(n => !isVideoName(n));
+                  let list = failedByName.slice();
+                  if (newV > 0) { const v = vids.filter(n => !readyNames.includes(n)); list = list.concat(v.length ? v : vids); }
+                  if (newI > 0) { const i = imgs.filter(n => !readyNames.includes(n)); list = list.concat(i.length ? i : imgs); }
+                  if (newO > 0 || !list.length) list = list.concat(notReady.length ? notReady : remaining);
+                  list = notIn(Array.from(new Set(list)));
+                  return list.length ? list : (notReady.length ? notReady : expected.slice());
+                };
                 const reupload = (why, onlyNames) => {
-                  expected.forEach(name => { failBase[name] = failCountFor(name); });
-                  const want = (onlyNames && onlyNames.length) ? onlyNames : (remaining.length ? remaining : expected);
+                  const want = (onlyNames && onlyNames.length) ? onlyNames : (notReady.length ? notReady : (remaining.length ? remaining : expected));
                   const idx = [];
                   expected.forEach((n, i) => { if (want.includes(n)) idx.push(i); });
-                  document.querySelectorAll('mat-snack-bar-container,simple-snack-bar,[role="alert"],[role="status"],[class*="snackbar"],[class*="toast"]')
-                    .forEach(el => el.setAttribute('data-flowgen-fail-seen', '1'));
                   window.__flowgenReuploads = (window.__flowgenReuploads || 0) + 1;
-                  if (window.__flowgenReuploads > 3) return 'UPLOAD_FAILED_FINAL|' + why;
                   window.__flowgenInsertPhase = false;
                   window.__flowgenRefsFed = false;
                   window.__flowgenPromptUploadOptionClicked = false;
@@ -3365,93 +3452,79 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenAddTaps = 0;
                   return 'INSERT_REUPLOAD|' + why + '|' + idx.join(',');
                 };
-                // Sebelum upload ulang: pastikan halaman project bersih (dialog aset ditutup, diinspeksi).
-                const closeThenReupload = (why, onlyNames) => {
+                // Catat kegagalan (dasar tanda gagal diperbarui), lalu jalankan tindak
+                // lanjut setelah halaman project bersih (dialog aset ditutup, diinspeksi).
+                const processPendingReupload = () => {
+                  const pend = window.__flowgenPendingReupload;
+                  if (!pend) return null;
                   if (addDialog && visible(addDialog)) {
                     const closed = closeAddDialog();
                     if (closed === 'wait') return inspectWait('INSERT');
                     if (closed === true) { window.__flowgenInsertLastTap = now; return 'INSERT_WAIT_REACT'; }
                   }
-                  return reupload(why, onlyNames);
+                  window.__flowgenPendingReupload = null;
+                  if (pend.newProject) return 'UPLOAD_NEW_PROJECT|' + pend.why;
+                  return reupload(pend.why, pend.names);
                 };
-                if (!attached && (failedNames.length || failToast)) {
-                  window.__flowgenLastInspect = {t: now, label: failedNames[0] || 'upload', ok: false,
-                    reason: 'upload gagal terdeteksi — upload ulang di halaman project', desc: failToast ? 'notifikasi Flow' : 'tile gagal', x: 0, y: 0};
-                  return closeThenReupload(failedNames.length ? 'file ' + failedNames[0] + ' gagal diunggah' : 'Google Flow melaporkan upload gagal', failedNames);
+                const closeThenReupload = (why, onlyNames) => {
+                  window.__flowgenFailMarkBase = Object.assign({}, marks);
+                  expected.forEach(name => { failBase[name] = failCountFor(name); });
+                  window.__flowgenFailSeenPolls = 0;
+                  const fails = window.__flowgenUploadFails = (window.__flowgenUploadFails || 0) + 1;
+                  window.__flowgenPendingReupload = {why: why + ' — gagal ke-' + fails + '/3 di project ini',
+                    names: onlyNames || [], newProject: fails >= 3};
+                  return processPendingReupload();
+                };
+                const pendingRes = processPendingReupload();
+                if (pendingRes) return pendingRes;
+                window.__flowgenUploadInspections = (window.__flowgenUploadInspections || 0) + (window.__flowgenUploadConfirmed ? 0 : 1);
+                const inspN = window.__flowgenUploadInspections;
+                if (failNow) {
+                  const names = pickFailed();
+                  const kind = newV > 0 ? 'video' : (newI > 0 ? 'foto' : 'file');
+                  if (window.__flowgenFailSeenPolls >= 2) {
+                    window.__flowgenLastInspect = {t: now, label: names.join(', '), ok: false,
+                      reason: 'upload ' + kind + ' GAGAL — upload ulang file ini saja (' + (readyNames.length ? readyNames.join(', ') + ' sudah berhasil, tidak diunggah lagi' : 'dari halaman project') + ')',
+                      desc: 'tanda gagal di halaman project', x: 0, y: 0};
+                    return closeThenReupload('upload ' + kind + ' ' + names.join(', ') + ' gagal', names);
+                  }
+                  window.__flowgenLastInspect = {t: now, label: names.join(', '), ok: false,
+                    reason: 'tanda upload ' + kind + ' gagal terlihat — inspeksi ulang untuk memastikan', desc: 'halaman project', x: 0, y: 0};
+                  return 'INSERT_INSPECT_UPLOAD|' + inspN + '|memastikan tanda gagal upload ' + kind;
                 }
-                // ---- UPLOAD INSPECTION (every 5 s, no fixed pause) ----
-                // Stop inspecting as soon as the uploaded image REALLY exists in
-                // the project: a tile / asset with the uploaded file name that
-                // shows no spinner/progress (tidak bergantung pada status load img).
+                // ---- UPLOAD INSPECTION (kontinu, tanpa jeda tetap) ----
+                // Tetap di halaman project dan inspeksi terus sampai SEMUA file berhasil
+                // (tile bernama file, tanpa spinner/progres) atau ada tanda gagal.
                 if (!window.__flowgenUploadConfirmed) {
-                  // Tile dianggap "siap" bila tile dengan nama file ada di project
-                  // DAN tidak menunjukkan spinner/progress. TIDAK bergantung pada
-                  // status load <img> (im.complete / naturalWidth): Google Flow
-                  // merender thumbnail secara lazy / canvas sehingga naturalWidth
-                  // sering 0 — sebelumnya itu membuat readyFor tak pernah true dan
-                  // generate macet di halaman project. Keberadaan tile + tidak ada
-                  // spinner adalah isyarat upload sudah selesai.
-                  const tileRootOf = (el) => {
-                    let n = el;
-                    for (let i = 0; n && i < 8; i++, n = n.parentElement) {
-                      if (n.querySelector && (n.querySelector('img,video')
-                        || /tile|asset|thumbnail/i.test(n.className || ''))) return n;
-                    }
-                    return el;
-                  };
-                  const titleEls = Array.from(document.querySelectorAll(
-                    '.footer-title,.asset-title,[class*="tile"] [class*="title"],' +
-                    '[class*="tile-title"],[class*="asset-title"],[class*="name"],[class*="filename"]'
-                  ));
-                  const tilesFor = name => titleEls.filter(el => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(name) + ' ')
-                    || nameIn(el.textContent || '', name))
-                    .map(tileRootOf).filter(Boolean)
-                    .filter(t => !uploadFailedIn(t));
-                  const readyFor = name => tilesFor(name).some(t => !t.querySelector(spinSel))
-                    || assetItems.some(a => hasName(a, name) && !a.querySelector(spinSel));
-                  const readyNames = expected.filter(readyFor);
-                  const namedTiles = expected.filter(name => tilesFor(name).length);
-                  const readyTile = readyNames.length >= expected.length;
-                  window.__flowgenUploadInspections = (window.__flowgenUploadInspections || 0) + 1;
-                  const n = window.__flowgenUploadInspections;
-                  if (readyTile) {
+                  if (readyNames.length >= expected.length) {
                     window.__flowgenUploadConfirmed = true;
-                    window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: true,
-                      reason: 'upload terkonfirmasi ' + readyNames.length + '/' + expected.length + ' (inspeksi #' + n + ')', desc: 'tile di project', x: 0, y: 0};
+                    window.__flowgenLastInspect = {t: now, label: expected.join(', '), ok: true,
+                      reason: 'upload berhasil ' + readyNames.length + '/' + expected.length + ' (inspeksi #' + inspN + ')', desc: 'tile di project', x: 0, y: 0};
                   } else {
-                    const why = (namedTiles.length || named.length)
-                      ? readyNames.length + '/' + expected.length + ' foto siap, sisanya masih diproses'
-                      : 'file belum muncul di project';
-                    window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: false,
-                      reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
-                    // File yang TIDAK muncul sama sekali di project (tanpa tile, tanpa aset,
-                    // tidak sedang diunggah) sementara file lain sudah ada → upload file itu
-                    // gagal. Jangan masuk ke daftar aset: upload ulang file itu saja dari
-                    // halaman project.
-                    const missingNames = remaining.filter(nm => !tilesFor(nm).length && !assetItems.some(a => hasName(a, nm)));
-                    const uploadBusy = tileSpinning || Array.from(document.querySelectorAll('mat-progress-spinner,mat-spinner,mat-progress-bar,[class*="uploading"]'))
-                      .some(e => visible(e) && outsideOverlays(e) && !promptRoot.contains(e));
-                    if (missingNames.length && elapsed > (uploadBusy ? 120000 : 45000)) {
-                      window.__flowgenLastInspect = {t: now, label: missingNames[0], ok: false,
-                        reason: 'file tidak muncul di project — upload ulang file ini saja', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
-                      return closeThenReupload('file ' + missingNames[0] + ' tidak muncul di project', missingNames);
+                    // Dialog aset ditutup agar hasil upload terlihat di halaman project.
+                    if (addDialog && visible(addDialog) && !window.__flowgenUploadDlgClosed) {
+                      const closed = closeAddDialog();
+                      if (closed === 'wait') return inspectWait('INSERT');
+                      window.__flowgenUploadDlgClosed = true;
+                      if (closed === true) { window.__flowgenInsertLastTap = now; return 'INSERT_WAIT_REACT'; }
                     }
-                    // Safety net: setelah ~3 min inspeksi tanpa konfirmasi,
-                    // lanjutkan dengan + → foto (dialog sendiri di-inspeksi ulang).
-                    if (n < 36) return 'INSERT_INSPECT_UPLOAD|' + n + '|' + why;
-                    window.__flowgenUploadConfirmed = true;
+                    const why = (readyNames.length ? readyNames.join(', ') + ' berhasil; ' : '')
+                      + notReady.join(', ') + (uploadBusy || notReady.some(n => tilesFor(n).length) ? ' masih diunggah' : ' belum muncul') + ' — menunggu hasil';
+                    window.__flowgenLastInspect = {t: now, label: notReady.join(', '), ok: false,
+                      reason: why + ' (inspeksi #' + inspN + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
+                    // File tidak muncul sama sekali (tanpa tile/aset, tidak ada yang sedang
+                    // diunggah) selama 90 dtk → dianggap gagal; batas keras 10 menit.
+                    const missingNames = notReady.filter(nm => !tilesFor(nm).length && !assetItems.some(a => hasName(a, nm)));
+                    if (missingNames.length && !uploadBusy && elapsed > 90000) {
+                      return closeThenReupload('file ' + missingNames.join(', ') + ' tidak muncul di project', missingNames);
+                    }
+                    if (elapsed > 600000) {
+                      return closeThenReupload('upload ' + notReady.join(', ') + ' tidak selesai dalam 10 menit', notReady);
+                    }
+                    return 'INSERT_INSPECT_UPLOAD|' + inspN + '|' + why;
                   }
                 }
-                // Upload never landed anywhere → unlock a fresh upload.
-                if (elapsed > 240000 && !tileNamed && !named.length && !window.__flowgenInsertEverTapped) {
-                  window.__flowgenInsertPhase = false;
-                  window.__flowgenRefsFed = false;
-                  window.__flowgenPromptUploadOptionClicked = false;
-                  window.__flowgenUploadOptionJsTapped = false;
-                  window.__flowgenAddBtnJsTapped = false;
-                  window.__flowgenUploadStart = 0;
-                  return 'INSERT_REUPLOAD';
-                }
+
                 // Give Flow time to react to the previous tap before acting again.
                 if (now - (window.__flowgenInsertLastTap || 0) < 2200) return 'INSERT_WAIT_REACT';
 
@@ -3917,6 +3990,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         else "semua file"
                         setTaskStatus("Mengunggah ulang referensi", "Upload sebelumnya gagal ($why). Halaman project sudah bersih — mengunggah ulang $which…")
                         handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 600L)
+                    } else if (response.startsWith("UPLOAD_NEW_PROJECT|")) {
+                        val why = response.substringAfter("|")
+                        if (uploadProjectAttempts >= MAX_UPLOAD_PROJECTS) {
+                            val msg = "Upload referensi gagal: Google Flow terus menolak file ($why) setelah 3x upload di " +
+                                "$uploadProjectAttempts project. Coba video/foto lain (format MP4 H.264, durasi pendek) lalu jalankan generate kembali."
+                            updateGenerationHistoryFailure(msg)
+                            setTaskStatus("Upload referensi gagal", msg, false)
+                        } else {
+                            restartInNewProject(why)
+                        }
                     } else if (response.startsWith("UPLOAD_FAILED_FINAL|")) {
                         val why = response.substringAfter("|")
                         setTaskStatus(
@@ -3930,10 +4013,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         val parts = response.split("|")
                         val n = parts.getOrNull(1)?.toIntOrNull() ?: 0
                         val why = parts.drop(2).joinToString("|")
+                        val projectNote = if (uploadProjectAttempts > 1) " (project $uploadProjectAttempts/$MAX_UPLOAD_PROJECTS)" else ""
                         continueInsertPhase(
-                            attempt, 5000L, "Inspeksi upload #$n",
-                            "Memeriksa setiap 5 detik apakah file " + taskReferenceNames.firstOrNull().orEmpty() +
-                                " sudah benar-benar ada di Google Flow — $why."
+                            attempt, 1500L, "Inspeksi hasil upload #$n",
+                            "Halaman project diinspeksi terus sampai upload berhasil atau gagal — $why.$projectNote"
                         )
                     } else if (response.startsWith("NATIVE_TAP|") && tapLabel.startsWith("INSERT_")) {
                         val parts = response.split("|")
@@ -6225,7 +6308,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             "window.__flowgenInsertLastTap = 0;window.__flowgenInsertEverTapped = false;" +
                             "window.__flowgenBlurred = false;window.__flowgenDialogEmptyPolls = 0;" +
                             "window.__flowgenUploadConfirmed = false;window.__flowgenUploadInspections = 0;" +
-                            "window.__flowgenInsertedNames = [];window.__flowgenPendingName = '';window.__flowgenChipsBeforeTap = 0;'FED';",
+                            "window.__flowgenInsertedNames = [];window.__flowgenPendingName = '';window.__flowgenChipsBeforeTap = 0;" +
+                            // Dasar tanda gagal dihitung ulang setelah file dikirim (tile gagal
+                            // lama tidak dihitung); dialog aset ditutup sekali untuk inspeksi project.
+                            "window.__flowgenFailMarkBase = null;window.__flowgenFailSeenPolls = 0;window.__flowgenUploadDlgClosed = false;'FED';",
                         null
                     )
                     setTaskStatus(
@@ -6530,6 +6616,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     companion object {
+        /** Maks. project untuk upload referensi (tiap project: maks. 3x upload gagal). */
+        private const val MAX_UPLOAD_PROJECTS = 3
 
         const val EXTRA_EMAIL = "flowgen.google.email"
         const val EXTRA_CLEAR_SESSION = "flowgen.google.clear_session"
