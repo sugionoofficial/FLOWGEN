@@ -19,6 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -94,6 +97,8 @@ internal fun AdminProviderSection() {
     var filter by remember { mutableStateOf(ModelFilter.All) }
     var query by remember { mutableStateOf("") }
     val toggling = remember { mutableStateListOf<String>() }
+    // Blok provider ringkas (menciut); ditekan → tampil lengkap, ditekan lagi → menciut.
+    var expanded by remember { mutableStateOf(false) }
 
     suspend fun reloadModels(p: AiProviderInfo) {
         val list = ProviderRepository.loadModels(p.id)
@@ -181,7 +186,10 @@ internal fun AdminProviderSection() {
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PvPanel).padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { expanded = !expanded },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF38020).copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
@@ -189,7 +197,10 @@ internal fun AdminProviderSection() {
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(provider?.name?.ifBlank { null } ?: "Cloudflare Workers AI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("LLM · Vision · Image", color = PvMuted, fontSize = 9.sp)
+                            Text(
+                                "LLM · Vision · Image" + if (models.isNotEmpty()) " · ${models.count { it.isActive }}/${models.size} model ON" else "",
+                                color = PvMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                         val p = provider
                         if (p != null) {
@@ -203,7 +214,16 @@ internal fun AdminProviderSection() {
                                 modifier = Modifier.scale(0.72f).height(24.dp)
                             )
                         }
+                        Icon(
+                            if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Ciutkan" else "Tampilkan semua",
+                            tint = PvMuted, modifier = Modifier.size(20.dp)
+                        )
                     }
+                    if (!expanded) {
+                        if (error.isNotBlank()) Text(error, color = PvRed, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        else if (info.isNotBlank()) Text(info, color = PvGreen, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
                     if (loading && provider == null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(color = PvAccent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
@@ -249,8 +269,11 @@ internal fun AdminProviderSection() {
                         "API token hanya disimpan di server (tidak pernah dikirim balik ke aplikasi). Model Vision yang ON dipakai alat Metadata.",
                         color = PvMuted, fontSize = 8.sp, lineHeight = 11.sp
                     )
+                    }
                 }
             }
+
+            if (expanded) {
 
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -310,6 +333,7 @@ internal fun AdminProviderSection() {
 
             items(filtered, key = { it.id }) { m ->
                 ModelRow(m, toggling.contains(m.id)) { setActive(listOf(m), it) }
+            }
             }
         }
     }
