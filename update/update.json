@@ -1,11 +1,11 @@
 {
-  "versionCode": 107,
-  "versionName": "0.4.94",
+  "versionCode": 108,
+  "versionName": "0.4.95",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Halaman Generate Motion lebih ringkas: teks penjelasan panjang (edit video, sumber unduhan link, pratinjau prompt otomatis) dihapus agar blok tidak memanjang ke bawah.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.94/flowgen-0.4.94.apk",
-  "sha256": "cb9efe162a18832667ee6c40caa2d2d4c9bce4ecf9c5835a8fa58f4b664d1018",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.94",
-  "updatedAt": "2026-12-05T10:23:52Z"
+  "releaseNotes": "Perbaikan video Facebook 'Can't play this video' di Generate Motion: video berformat AV1/VP9 (tidak bisa diputar & ditolak Google Flow) kini dibuang otomatis dan diganti kualitas HD 720 H.264 dengan audio; pratinjau menampilkan pesan format bila video tidak didukung.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.95/flowgen-0.4.95.apk",
+  "sha256": "cb4a12f07bf98085e9276062bf7d69dfe1ffdbf0629c2896216a165a42df2d18",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.95",
+  "updatedAt": "2026-12-05T10:54:08Z"
 }
