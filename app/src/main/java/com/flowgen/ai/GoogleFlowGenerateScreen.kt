@@ -435,10 +435,19 @@ private fun GoogleFlowGenerateContent(
         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
     }
 
+    // Motion punya aturan sendiri: hanya Omni, 10 detik, output 1 (credit khusus Motion).
+    val isMotion = type == FlowGenerateType.MOTION
+    LaunchedEffect(isMotion, videoModel, videoOutput) {
+        if (isMotion) {
+            val m = FlowVideoParams.normalizeModel(videoModel, true)
+            if (m != videoModel) videoModel = m
+            if (videoOutput != FlowVideoParams.MOTION_OUTPUT) videoOutput = FlowVideoParams.MOTION_OUTPUT
+        }
+    }
     val models = if (type == FlowGenerateType.IMAGE) {
         listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
     } else {
-        FlowVideoParams.MODELS
+        FlowVideoParams.modelsFor(isMotion)
     }
     val ratios = if (type == FlowGenerateType.IMAGE) {
         listOf("16:9", "4:3", "1:1", "3:4", "9:16")
@@ -447,21 +456,21 @@ private fun GoogleFlowGenerateContent(
     }
     // Parameter video valid untuk model (Veo: tanpa resolusi, 8 detik).
     val videoRes = FlowVideoParams.normalizeResolution(videoModel, videoResolution)
-    val videoDuration = FlowVideoParams.normalizeDuration(videoModel, videoDurationSel)
-    val videoCreditEach = FlowVideoParams.creditPerOutput(videoModel, videoRes, videoDuration)
-    val videoCreditTotal = videoCreditEach * videoOutput
+    val videoDuration = FlowVideoParams.normalizeDuration(videoModel, videoDurationSel, isMotion)
+    val videoCreditEach = FlowVideoParams.creditPerOutput(videoModel, videoRes, videoDuration, isMotion)
+    val videoCreditTotal = FlowVideoParams.totalCredit(videoModel, videoRes, videoDuration, videoOutput, isMotion)
     // Credit minimal untuk generate: video = credit kombinasi × output.
     val requiredCredit = if (type != FlowGenerateType.IMAGE) videoCreditTotal else 0
     // Credit akun yang dipilih saat ini (-1 = belum terbaca → tidak dibatasi).
     val activeCredit = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }?.creditNumber ?: -1
     fun affordable(model: String, res: String, dur: Int, out: Int): Boolean =
-        activeCredit < 0 || FlowVideoParams.totalCredit(model, res, dur, out) <= activeCredit
+        activeCredit < 0 || FlowVideoParams.totalCredit(model, res, dur, out, isMotion) <= activeCredit
     val videoAffordable = affordable(videoModel, videoRes, videoDuration, videoOutput)
     // Credit/akun berubah → turunkan pilihan ke kombinasi yang masih terjangkau.
-    LaunchedEffect(activeCredit, videoModel, videoRes, videoDuration, videoOutput) {
+    LaunchedEffect(activeCredit, videoModel, videoRes, videoDuration, videoOutput, isMotion) {
         if (activeCredit >= 0 && !videoAffordable) {
             FlowVideoParams.fitToCredit(
-                FlowVideoParams.Selection(videoModel, videoRes, videoDuration, videoOutput), activeCredit
+                FlowVideoParams.Selection(videoModel, videoRes, videoDuration, videoOutput), activeCredit, motion = isMotion
             )?.let { fit ->
                 videoModel = fit.model
                 if (fit.resolution.isNotBlank()) videoResolution = fit.resolution
@@ -475,6 +484,8 @@ private fun GoogleFlowGenerateContent(
     val selectedRatio = if (type == FlowGenerateType.IMAGE) imageRatio else videoRatio
     val durationInfo = when {
         type == FlowGenerateType.IMAGE -> "Output gambar • resolusi mengikuti model Google Flow"
+        isMotion -> "Motion • " + videoModel + " • $videoRes • $videoDuration detik • output 1 • rasio $videoRatio • Credit: $videoCreditTotal" +
+            (if (activeCredit >= 0) " (akun: $activeCredit)" else "")
         else -> videoModel + (if (videoRes.isNotBlank()) " • $videoRes" else "") + " • $videoDuration detik • Credit: $videoCreditEach × $videoOutput = $videoCreditTotal" +
             (if (activeCredit >= 0) " (akun: $activeCredit)" else "")
     }
@@ -618,11 +629,11 @@ private fun GoogleFlowGenerateContent(
                         selectedModel = selectedModel,
                         models = models,
                         isEnabled = { model ->
-                            type == FlowGenerateType.IMAGE || activeCredit < 0 || FlowVideoParams.minCredit(model) <= activeCredit
+                            type == FlowGenerateType.IMAGE || activeCredit < 0 || FlowVideoParams.minCredit(model, isMotion) <= activeCredit
                         },
                         note = { model ->
                             if (type == FlowGenerateType.IMAGE) "" else {
-                                val min = FlowVideoParams.minCredit(model)
+                                val min = FlowVideoParams.minCredit(model, isMotion)
                                 if (activeCredit in 0 until min) "credit kurang (min $min)" else "mulai $min credit"
                             }
                         },
@@ -630,7 +641,7 @@ private fun GoogleFlowGenerateContent(
                             if (type == FlowGenerateType.IMAGE) imageModel = model else {
                                 videoModel = model
                                 videoResolution = FlowVideoParams.normalizeResolution(model, videoResolution)
-                                videoDurationSel = FlowVideoParams.normalizeDuration(model, videoDurationSel)
+                                videoDurationSel = FlowVideoParams.normalizeDuration(model, videoDurationSel, isMotion)
                             }
                         }
                     )
@@ -675,7 +686,7 @@ private fun GoogleFlowGenerateContent(
                             if (resList.isNotEmpty()) {
                                 Box(Modifier.size(width = 1.dp, height = 16.dp).background(Color(0xFF3A3A42)))
                             }
-                            FlowVideoParams.durationsFor(videoModel).forEach { dur ->
+                            FlowVideoParams.durationsFor(videoModel, isMotion).forEach { dur ->
                                 val ok = affordable(videoModel, videoRes, dur, videoOutput)
                                 FilterChip(
                                     selected = videoDuration == dur,
@@ -691,7 +702,7 @@ private fun GoogleFlowGenerateContent(
                                 )
                             }
                             Text(
-                                if (FlowVideoParams.isVeo(videoModel)) "Veo: tanpa resolusi" else "khusus Omni",
+                                if (isMotion) "Motion: khusus Omni • 10 detik" else if (FlowVideoParams.isVeo(videoModel)) "Veo: tanpa resolusi" else "khusus Omni",
                                 color = GenerateMuted, fontSize = 8.sp
                             )
                         }
@@ -700,7 +711,8 @@ private fun GoogleFlowGenerateContent(
                     val selectedOutput = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         (1..4).forEach { output ->
-                            val ok = type == FlowGenerateType.IMAGE || affordable(videoModel, videoRes, videoDuration, output)
+                            val ok = type == FlowGenerateType.IMAGE || (output in FlowVideoParams.outputsFor(isMotion) &&
+                                affordable(videoModel, videoRes, videoDuration, output))
                             FilterChip(
                                 selected = selectedOutput == output,
                                 onClick = {
@@ -723,9 +735,23 @@ private fun GoogleFlowGenerateContent(
                             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                                 if (activeCredit >= 0 && !videoAffordable) {
-                                    Text("Credit akun tidak cukup untuk video apa pun (min ${FlowVideoParams.MODELS.minOf { FlowVideoParams.minCredit(it) }}).", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    Text((if (isMotion) "Credit akun tidak cukup untuk Motion" else "Credit akun tidak cukup untuk video apa pun") +
+                                        " (min ${FlowVideoParams.modelsFor(isMotion).minOf { FlowVideoParams.minCredit(it, isMotion) }}).", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Text(
+                                if (isMotion) {
+                                    Text("Credit Motion (10 detik • output 1 • rasio 16:9 / 9:16):", color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    FlowVideoParams.MOTION_MODELS.forEach { m ->
+                                        FlowVideoParams.resolutionsFor(m).forEach { r ->
+                                            val c = FlowVideoParams.creditPerOutput(m, r, FlowVideoParams.MOTION_DURATION, true)
+                                            val sel = m == videoModel && r == videoRes
+                                            Text(
+                                                (if (sel) "▶ " else "• ") + m.replaceFirstChar { ch -> ch.uppercase() } + " • $r • 10s • output 1 • $c credit",
+                                                color = if (sel) Color(0xFFFFC4C6) else GenerateMuted, fontSize = 8.sp,
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                } else Text(
                                     "Credit usage: " + FlowVideoParams.MODELS.joinToString(" • ") { m ->
                                         val combos = FlowVideoParams.resolutionsFor(m).ifEmpty { listOf("") }.flatMap { r ->
                                             FlowVideoParams.durationsFor(m).map { d ->
