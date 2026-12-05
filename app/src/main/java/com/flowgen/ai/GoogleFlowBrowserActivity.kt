@@ -90,6 +90,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     // cancelled unless a deliberate re-upload was requested.
     private var lastReferenceFeedAt = 0L
     private var allowReferenceRefeed = false
+    /** Upload ulang hanya file dengan indeks ini (kosong = semua file referensi). */
+    private var refeedOnlyIndices: Set<Int> = emptySet()
     private var historyRowId = ""
     private var appUserId = ""
     private var appAccessToken = ""
@@ -250,6 +252,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               }
               return res;
             };
+            if (!opts.noCookie && window.__fgCookieBar) {
+              const ck = window.__fgCookieBar();
+              if (ck && !(el && ck.contains(el))) {
+                // Inspeksi dulu: bilah cookie menutupi halaman → setujui, lalu step
+                // tujuan diinspeksi ulang pada poll berikutnya (tidak dipaksa).
+                const a = window.__fgAcceptCookieBar(ck);
+                res.code = 'cookie';
+                res.reason = (a === 'CLICKED' || a === 'HIDDEN')
+                  ? 'bilah cookie Google disetujui — inspeksi ulang'
+                  : 'bilah cookie Google terbuka — ' + a.replace('WAIT|', '');
+                return fin();
+              }
+            }
             if (!el || !el.isConnected) { res.code = 'missing'; res.reason = 'elemen tidak ditemukan'; return fin(); }
             const box = visibleBox(el);
             if (!box) { res.code = 'hidden'; res.reason = 'tidak terlihat'; return fin(); }
@@ -273,6 +288,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const hit = document.elementFromPoint(cx, cy);
               const inside = !!hit && (hit === el || el.contains(hit) || box.contains(hit) || ctl.contains(hit) || hit.contains(box) && hit === ctl);
               if (!inside) {
+                const ckHit = !opts.noCookie && hit && hit.closest && hit.closest(cookieSel + ',[class*="cookie"]');
+                if (ckHit) {
+                  const a = window.__fgAcceptCookieBar(ckHit);
+                  res.code = 'cookie';
+                  res.reason = 'tertutup bilah cookie Google — ' + ((a === 'CLICKED' || a === 'HIDDEN') ? 'disetujui, inspeksi ulang' : a.replace('WAIT|', ''));
+                  return fin();
+                }
                 res.code = 'cover';
                 res.reason = 'tertutup oleh ' + describe(hit);
                 return fin();
@@ -388,6 +410,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             const agreeRe = /^(i agree|agree|saya setuju|setuju)\b|agree,? (and )?(do not|don.t) show|setuju,? jangan (tampilkan|tunjukkan)/;
             const btn = Array.from(document.querySelectorAll('button,[role="button"]'))
               .filter(cVisible)
+              .filter(b => !b.closest(cookieSel + ',[class*="cookie"]'))
               .find(b => agreeRe.test(cNorm(b.innerText || b.textContent || b.getAttribute('aria-label') || '')));
             if (!btn) return null;
             let box = btn.parentElement;
@@ -427,6 +450,67 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             try { btn.click(); } catch (e) { return 'WAIT|klik tombol setuju gagal'; }
             window.__flowgenConsentAccepted = (window.__flowgenConsentAccepted || 0) + 1;
             return 'CLICKED';
+          };
+          // ---- Bilah cookie Google (glue-cookie-notification-bar, tombol "Setuju") ----
+          // Bilah ini menempel di bawah layar dan MENUTUPI tombol + prompt. Setiap
+          // inspeksi memeriksanya lebih dulu: tombol Setuju diinspeksi lalu diklik,
+          // kemudian step tujuan diinspeksi ulang sampai halaman bersih.
+          const cookieSel = '.glue-cookie-notification-bar,[class*="cookie-notification-bar"],[class*="cookie-bar"],[class*="cookie-banner"],[class*="cookie-consent"],[id*="cookie-bar"],[id*="cookie-banner"]';
+          const cookieAcceptRe = /^(setuju|saya setuju|terima|terima semua|accept|accept all|i agree|agree|ok|oke|okay|got it|mengerti)$/;
+          window.__fgCookieBar = function() {
+            let bar = Array.from(document.querySelectorAll(cookieSel)).filter(cVisible)
+              .find(b => !b.parentElement || !b.parentElement.closest(cookieSel)) || null;
+            if (!bar && Date.now() - (window.__fgCookieScanAt || 0) < 1500) {
+              const last = window.__fgCookieLast;
+              const keep = (last && last.isConnected && cVisible(last)) ? last : null;
+              if (!keep) window.__flowgenCookieTries = 0;
+              return keep;
+            }
+            if (!bar) {
+              window.__fgCookieScanAt = Date.now();
+              // Cadangan berbasis teks (murah: cek jumlah anak & panjang teks dulu).
+              const p = Array.from(document.querySelectorAll('p,div,span'))
+                .find(e => e.children.length < 4 && (e.textContent || '').length < 600
+                  && /(menggunakan cookie|uses cookies|use cookies)/i.test(e.textContent || '') && cVisible(e));
+              if (p) {
+                for (let n = p; n && n !== document.body; n = n.parentElement) {
+                  const pos = getComputedStyle(n).position;
+                  if ((pos === 'fixed' || pos === 'sticky') && n.querySelector('button,[role="button"],a')) { bar = n; break; }
+                }
+              }
+              window.__fgCookieLast = bar;
+            }
+            if (!bar) window.__flowgenCookieTries = 0;
+            return bar;
+          };
+          window.__fgCookieAcceptButton = function(bar) {
+            bar = bar || window.__fgCookieBar();
+            if (!bar) return null;
+            return bar.querySelector('.glue-cookie-notification-bar__accept,[class*="cookie"][class*="accept"]')
+              || Array.from(bar.querySelectorAll('button,[role="button"],a')).filter(cVisible)
+                .find(b => cookieAcceptRe.test(cNorm(b.innerText || b.textContent || b.getAttribute('aria-label') || '')))
+              || null;
+          };
+          // 'NONE' | 'CLICKED' | 'HIDDEN' | 'WAIT|alasan'
+          window.__fgAcceptCookieBar = function(bar) {
+            bar = bar || window.__fgCookieBar();
+            if (!bar) { window.__flowgenCookieTries = 0; return 'NONE'; }
+            const tries = window.__flowgenCookieTries = (window.__flowgenCookieTries || 0) + 1;
+            const btn = window.__fgCookieAcceptButton(bar);
+            if (btn && tries <= 12) {
+              const r = window.__fgInspect(btn, 'tombol Setuju (cookie)', {noCookie: true, stableMs: 150});
+              if (r.ok || r.forceable || tries >= 6) {
+                try { btn.click(); window.__flowgenCookieAccepted = (window.__flowgenCookieAccepted || 0) + 1; return 'CLICKED'; }
+                catch (e) {}
+              }
+              if (tries < 12) return 'WAIT|' + (r.reason || 'tombol Setuju belum lolos inspeksi');
+            }
+            if (!btn && tries < 6) return 'WAIT|tombol Setuju belum terlihat';
+            // Bilah tetap ada setelah beberapa klik: sembunyikan (hanya pemberitahuan
+            // cookie) agar tidak lagi menutupi step berikutnya.
+            try { bar.style.setProperty('display', 'none', 'important'); bar.setAttribute('data-flowgen-hidden', 'cookie'); } catch (e) {}
+            window.__flowgenCookieTries = 0;
+            return 'HIDDEN';
           };
           // ---- Halaman detail aset (/project/<id>/edit/<asset>) ----------------
           // Bukan tujuan step mana pun sebelum Generate: tekan back (diinspeksi).
@@ -1235,6 +1319,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskReferencesDelivered = false
         lastReferenceFeedAt = 0L
         allowReferenceRefeed = false
+        refeedOnlyIndices = emptySet()
         settingsRecheckCount = 0
         referenceReinserts = 0
         settingsNote = ""
@@ -2834,6 +2919,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // I agree, do not show again / I agree) muncul setelah upload.
               // Diinspeksi sampai tombol setuju terlihat & stabil, lalu diklik —
               // utamakan "do not show again" agar tidak muncul lagi.
+              // Inspeksi pertama: bilah cookie Google di bawah layar menutupi tombol
+              // + prompt → setujui dulu, lalu halaman diinspeksi ulang sampai bersih.
+              if (window.__fgCookieBar && window.__fgCookieBar()) {
+                const ck = window.__fgAcceptCookieBar();
+                if (ck !== 'NONE') return 'INSPECT_WAIT|COOKIE|tombol Setuju (cookie)|' +
+                  ((ck === 'CLICKED' || ck === 'HIDDEN') ? 'disetujui — halaman diinspeksi ulang' : ck.replace('WAIT|', ''));
+              }
               if (window.__fgConsentDialog()) {
                 const consentBtn = window.__fgConsentButton();
                 const consent = window.__fgAcceptConsent();
@@ -3194,15 +3286,28 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenInsertTaps = 0;
                   window.__flowgenNoNamePolls = 0;
                 }
-                const remaining = expected.slice();
-                inserted.forEach(n => { const i = remaining.indexOf(n); if (i >= 0) remaining.splice(i, 1); });
-                // Chips may also come from earlier attempts (retry keeps the photos).
-                while (remaining.length > Math.max(0, expected.length - chipsNow)) remaining.shift();
+                const isVideoName = n => /\.(mp4|m4v|mov|3gp|3g2|avi|webm|mkv|mpe?g)$/i.test(n);
+                let remaining = expected.slice();
+                const chipKinds = window.__flowgenChipKinds || {image: 0, video: 0};
+                if (!framesMode && ((chipKinds.image || 0) + (chipKinds.video || 0)) > 0) {
+                  // Hitung per JENIS chip: chip foto hanya mengurangi daftar foto, chip
+                  // video hanya daftar video. Sebelumnya chip foto yang sudah masuk
+                  // menghapus nama VIDEO (urutan pertama) sehingga FLOWGEN mencari
+                  // foto lagi / membuka daftar aset berulang padahal videonya belum ada.
+                  const imgLeft = expected.filter(n => !isVideoName(n)).slice(chipKinds.image || 0);
+                  const vidLeft = expected.filter(isVideoName).slice(chipKinds.video || 0);
+                  remaining = expected.filter(n => imgLeft.includes(n) || vidLeft.includes(n));
+                } else {
+                  inserted.forEach(n => { const i = remaining.indexOf(n); if (i >= 0) remaining.splice(i, 1); });
+                  // Chips may also come from earlier attempts (retry keeps the photos).
+                  while (remaining.length > Math.max(0, expected.length - chipsNow)) remaining.shift();
+                }
                 const currentName = remaining[0] || expected[expected.length - 1] || '';
                 const named = assetItems.filter(item => hasName(item, currentName) && !uploadFailedIn(item));
                 // Fallback (Flow renamed the file): an asset not inserted yet.
                 // Video tidak pernah memakai aset cadangan (bisa salah video); foto boleh.
-                const currentIsVideo = /\.(mp4|m4v|mov|3gp|3g2|avi|webm|mkv|mpe?g)$/i.test(currentName);
+                const currentIsVideo = isVideoName(currentName);
+                const kindWord = currentIsVideo ? 'video ' : 'foto ';
                 const target = named[0]
                   || (currentIsVideo ? null : (assetItems.find(a => !inserted.some(n => hasName(a, n)) && !uploadFailedIn(a))
                   || assetItems.find(a => !uploadFailedIn(a)) || null));
@@ -3233,8 +3338,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   'mat-snack-bar-container,simple-snack-bar,[role="alert"],[role="status"],[class*="snackbar"],[class*="toast"]'
                 )).filter(el => visible(el) && !el.hasAttribute('data-flowgen-fail-seen'))
                   .find(el => failRe.test(norm(el.innerText || el.textContent || '')));
-                const reupload = (why) => {
+                // Upload ulang HANYA file yang belum ada di project/prompt (mis. video
+                // gagal sementara foto sudah masuk) agar foto tidak terunggah dobel.
+                const reupload = (why, onlyNames) => {
                   expected.forEach(name => { failBase[name] = failCountFor(name); });
+                  const want = (onlyNames && onlyNames.length) ? onlyNames : (remaining.length ? remaining : expected);
+                  const idx = [];
+                  expected.forEach((n, i) => { if (want.includes(n)) idx.push(i); });
                   document.querySelectorAll('mat-snack-bar-container,simple-snack-bar,[role="alert"],[role="status"],[class*="snackbar"],[class*="toast"]')
                     .forEach(el => el.setAttribute('data-flowgen-fail-seen', '1'));
                   window.__flowgenReuploads = (window.__flowgenReuploads || 0) + 1;
@@ -3253,21 +3363,21 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   window.__flowgenPendingName = '';
                   window.__flowgenInsertTaps = 0;
                   window.__flowgenAddTaps = 0;
-                  return 'INSERT_REUPLOAD|' + why;
+                  return 'INSERT_REUPLOAD|' + why + '|' + idx.join(',');
                 };
                 // Sebelum upload ulang: pastikan halaman project bersih (dialog aset ditutup, diinspeksi).
-                const closeThenReupload = (why) => {
+                const closeThenReupload = (why, onlyNames) => {
                   if (addDialog && visible(addDialog)) {
                     const closed = closeAddDialog();
                     if (closed === 'wait') return inspectWait('INSERT');
                     if (closed === true) { window.__flowgenInsertLastTap = now; return 'INSERT_WAIT_REACT'; }
                   }
-                  return reupload(why);
+                  return reupload(why, onlyNames);
                 };
                 if (!attached && (failedNames.length || failToast)) {
                   window.__flowgenLastInspect = {t: now, label: failedNames[0] || 'upload', ok: false,
                     reason: 'upload gagal terdeteksi — upload ulang di halaman project', desc: failToast ? 'notifikasi Flow' : 'tile gagal', x: 0, y: 0};
-                  return closeThenReupload(failedNames.length ? 'file ' + failedNames[0] + ' gagal diunggah' : 'Google Flow melaporkan upload gagal');
+                  return closeThenReupload(failedNames.length ? 'file ' + failedNames[0] + ' gagal diunggah' : 'Google Flow melaporkan upload gagal', failedNames);
                 }
                 // ---- UPLOAD INSPECTION (every 5 s, no fixed pause) ----
                 // Stop inspecting as soon as the uploaded image REALLY exists in
@@ -3314,6 +3424,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       : 'file belum muncul di project';
                     window.__flowgenLastInspect = {t: now, label: expected.length + ' foto', ok: false,
                       reason: why + ' (inspeksi #' + n + ')', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
+                    // File yang TIDAK muncul sama sekali di project (tanpa tile, tanpa aset,
+                    // tidak sedang diunggah) sementara file lain sudah ada → upload file itu
+                    // gagal. Jangan masuk ke daftar aset: upload ulang file itu saja dari
+                    // halaman project.
+                    const missingNames = remaining.filter(nm => !tilesFor(nm).length && !assetItems.some(a => hasName(a, nm)));
+                    const uploadBusy = tileSpinning || Array.from(document.querySelectorAll('mat-progress-spinner,mat-spinner,mat-progress-bar,[class*="uploading"]'))
+                      .some(e => visible(e) && outsideOverlays(e) && !promptRoot.contains(e));
+                    if (missingNames.length && elapsed > (uploadBusy ? 120000 : 45000)) {
+                      window.__flowgenLastInspect = {t: now, label: missingNames[0], ok: false,
+                        reason: 'file tidak muncul di project — upload ulang file ini saja', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
+                      return closeThenReupload('file ' + missingNames[0] + ' tidak muncul di project', missingNames);
+                    }
                     // Safety net: setelah ~3 min inspeksi tanpa konfirmasi,
                     // lanjutkan dengan + → foto (dialog sendiri di-inspeksi ulang).
                     if (n < 36) return 'INSERT_INSPECT_UPLOAD|' + n + '|' + why;
@@ -3342,7 +3464,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     window.__flowgenDialogEmptyPolls = (window.__flowgenDialogEmptyPolls || 0) + 1;
                     if (window.__flowgenDialogEmptyPolls > 20 && !tileNamed && !spinning && elapsed > 45000) {
                       window.__flowgenDialogEmptyPolls = 0;
-                      return closeThenReupload('file ' + currentName + ' tidak ada di daftar aset');
+                      return closeThenReupload('file ' + currentName + ' tidak ada di daftar aset', [currentName]);
                     }
                     if (window.__flowgenDialogEmptyPolls > 12) {
                       window.__flowgenDialogEmptyPolls = 0;
@@ -3363,10 +3485,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // diproses → upload sebelumnya gagal. Jangan buka-tutup daftar aset
                     // berulang: tutup dialog lalu upload ulang di halaman project.
                     if (window.__flowgenNoNamePolls > 20 && !tileNamed && !spinning && elapsed > 45000) {
-                      return closeThenReupload('file ' + currentName + ' tidak ada di project');
+                      return closeThenReupload('file ' + currentName + ' tidak ada di project', [currentName]);
                     }
                     if (window.__flowgenNoNamePolls <= 20) {
-                      window.__flowgenLastInspect = {t: now, label: 'foto ' + currentName, ok: false,
+                      window.__flowgenLastInspect = {t: now, label: kindWord + currentName, ok: false,
                         reason: 'nama file belum terlihat di daftar aset', desc: assetItems.length + ' aset', x: 0, y: 0};
                       return inspectWait('INSERT');
                     }
@@ -3378,7 +3500,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const stillUploading = /(^| )(uploading|mengunggah|processing|memproses)( |$)/.test(labelOf(target))
                     || !!target.querySelector(spinSel);
                   if (stillUploading && elapsed < 240000) {
-                    window.__flowgenLastInspect = {t: now, label: 'foto ' + currentName, ok: false,
+                    window.__flowgenLastInspect = {t: now, label: kindWord + currentName, ok: false,
                       reason: 'aset masih diunggah Google Flow — menunggu siap', desc: Math.round(elapsed / 1000) + ' dtk sejak upload', x: 0, y: 0};
                     window.__flowgenInsertLastTap = now - 1200;
                     return inspectWait('INSERT');
@@ -3413,7 +3535,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const img = target.querySelector('.asset-thumbnail-image') || target.querySelector('img')
                     || target.querySelector('.asset-thumbnail');
                   const el = (nextTaps % 2 === 0 && img) ? img : target;
-                  const chk = window.__fgInspect(el, 'foto ' + currentName + ' (' + (inserted.length + 1) + '/' + expected.length + ')');
+                  const chk = window.__fgInspect(el, kindWord + currentName + ' (' + (inserted.length + 1) + '/' + expected.length + ')');
                   if (!chk.ok && !chk.forceable) return inspectWait('INSERT');
                   window.__flowgenPendingName = currentName;
                   window.__flowgenChipsBeforeTap = chipsNow;
@@ -3766,6 +3888,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         val detail = "Belum ditekan — $why. FLOWGEN memeriksa ulang sebelum bertindak…"
                         if (phase == "INSERT") {
                             continueInsertPhase(attempt, 450L, title, detail)
+                        } else if (phase == "COOKIE") {
+                            consentPolls += 1
+                            setTaskStatus("Inspeksi bilah cookie", "Bilah cookie Google menutupi halaman — $what: $why. Disetujui otomatis lalu halaman diinspeksi ulang…")
+                            if (consentPolls < 400) handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 300L)
+                            else setTaskStatus("Bilah cookie tidak tertutup", "Tombol “Setuju” pada bilah cookie Google tidak dapat diklik otomatis. Ketuk Setuju di halaman Flow secara manual.", false)
                         } else if (phase == "CONSENT") {
                             consentPolls += 1
                             setTaskStatus("Inspeksi kartu persetujuan", "Kartu “Rights to use” terdeteksi — $what: $why. Diklik otomatis begitu tombolnya terlihat & stabil…")
@@ -3778,9 +3905,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                             setTaskStatus(title, "Inspeksi tidak lolos: $why. Tindakan dibatalkan agar tidak menekan elemen yang salah.", false)
                         }
                     } else if (response.startsWith("INSERT_REUPLOAD|")) {
-                        val why = response.substringAfter("|")
+                        val parts = response.split("|")
+                        val why = parts.getOrNull(1).orEmpty()
+                        refeedOnlyIndices = parts.getOrNull(2).orEmpty().split(",")
+                            .mapNotNull { it.trim().toIntOrNull() }
+                            .filter { it in taskReferenceUris.indices }
+                            .toSet()
                         allowReferenceRefeed = true
-                        setTaskStatus("Mengunggah ulang referensi", "Upload sebelumnya gagal ($why). Halaman project sudah bersih — mengunggah ulang file…")
+                        val which = if (refeedOnlyIndices.isNotEmpty() && refeedOnlyIndices.size < taskReferenceUris.size)
+                            refeedOnlyIndices.sorted().joinToString(", ") { taskReferenceNames.getOrNull(it).orEmpty() }
+                        else "semua file"
+                        setTaskStatus("Mengunggah ulang referensi", "Upload sebelumnya gagal ($why). Halaman project sudah bersih — mengunggah ulang $which…")
                         handler.postDelayed({ uploadFlowReferences(attempt.coerceAtLeast(1)) }, 600L)
                     } else if (response.startsWith("UPLOAD_FAILED_FINAL|")) {
                         val why = response.substringAfter("|")
@@ -6069,6 +6204,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         return true
                     }
                     allowReferenceRefeed = false
+                    // Upload ulang sebagian: hanya file yang gagal/tidak muncul di project.
+                    val feedUris = if (refeedOnlyIndices.isNotEmpty())
+                        taskReferenceUris.filterIndexed { i, _ -> i in refeedOnlyIndices }.ifEmpty { taskReferenceUris }
+                    else taskReferenceUris
+                    refeedOnlyIndices = emptySet()
                     lastReferenceFeedAt = System.currentTimeMillis()
                     taskReferencesDelivered = true
                     this@GoogleFlowBrowserActivity.fileChooserCallback = null
@@ -6090,9 +6230,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     )
                     setTaskStatus(
                         "Mengunggah referensi",
-                        "Mengirim ${taskReferenceUris.size} file pilihan pengguna ke Google Flow…"
+                        "Mengirim ${feedUris.size} file pilihan pengguna ke Google Flow…"
                     )
-                    filePathCallback.onReceiveValue(taskReferenceUris.toTypedArray())
+                    filePathCallback.onReceiveValue(feedUris.toTypedArray())
                     return true
                 }
                 return try {
