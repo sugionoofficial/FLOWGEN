@@ -291,7 +291,7 @@ private fun trimVideoLossless(
 }
 
 /** Simpan file ke galeri (Movies/FLOWGEN atau Pictures/FLOWGEN). Mengembalikan lokasi. */
-private fun saveToGalleryFile(context: Context, file: File, displayName: String, mime: String, isVideo: Boolean): String {
+internal fun saveToGalleryFile(context: Context, file: File, displayName: String, mime: String, isVideo: Boolean): String {
     val dir = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val collection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
