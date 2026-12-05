@@ -794,11 +794,14 @@ private fun GoogleFlowGenerateContent(
                                 onCancel = { motionUrlDownloading = null }
                             )
                         }
-                        motionUri?.let { mu ->
-                            MotionTrimPanel(uri = mu, maxLengthMs = videoDuration * 1000L) { s0, len ->
-                                motionStartMs = s0
-                                motionLengthMs = len
-                            }
+                        // Panel potong SELALU tampil di Motion (placeholder bila video belum ada).
+                        MotionTrimPanel(
+                            uri = motionUri,
+                            maxLengthMs = videoDuration * 1000L,
+                            onPick = { motionPicker.launch(arrayOf("video/*")) }
+                        ) { s0, len ->
+                            motionStartMs = s0
+                            motionLengthMs = len
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
