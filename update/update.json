@@ -1,11 +1,11 @@
 {
-  "versionCode": 106,
-  "versionName": "0.4.93",
+  "versionCode": 107,
+  "versionName": "0.4.94",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Upload referensi lebih cerdas: halaman project diinspeksi terus sampai upload berhasil atau gagal; foto yang sudah berhasil tidak diunggah ulang, hanya video yang gagal diunggah ulang; 3x gagal → otomatis buka project baru (maks 3 project), lalu berhenti dengan status 'Upload referensi gagal' di halaman Generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.93/flowgen-0.4.93.apk",
-  "sha256": "6d42a8a128580352295164c6374a383dca7ca56e292d50688f6e28ecfa390bb3",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.93",
-  "updatedAt": "2026-12-05T09:50:34Z"
+  "releaseNotes": "Halaman Generate Motion lebih ringkas: teks penjelasan panjang (edit video, sumber unduhan link, pratinjau prompt otomatis) dihapus agar blok tidak memanjang ke bawah.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.94/flowgen-0.4.94.apk",
+  "sha256": "cb9efe162a18832667ee6c40caa2d2d4c9bce4ecf9c5835a8fa58f4b664d1018",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.94",
+  "updatedAt": "2026-12-05T10:23:52Z"
 }
