@@ -1,11 +1,11 @@
 {
-  "versionCode": 99,
-  "versionName": "0.4.86",
+  "versionCode": 100,
+  "versionName": "0.4.87",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion: pilihan centang LOKASI / LATAR HASIL — Lokasi dari VIDEO (karakter dipindah ke latar video gerakan) atau Lokasi dari GAMBAR (latar foto karakter dipertahankan). Prompt Motion otomatis kini lebih berkualitas: gerakan & kamera frame-by-frame, karakter konsisten, kualitas sinematik.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.86/flowgen-0.4.86.apk",
-  "sha256": "e36e210849e6487760211f5f7ee9ed0abe57b10576ff473af9eda536bbaf159c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.86",
-  "updatedAt": "2026-12-05T06:28:35Z"
+  "releaseNotes": "Motion: info & pemakaian credit khusus Motion — hanya Omni, 10 detik, output 1, rasio 16:9 / 9:16. Omni 1.1 flash 360p = 10 credit, 720p = 20 credit; Omni 1.2 flash 360p = 10 credit, 720p = 30 credit.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.87/flowgen-0.4.87.apk",
+  "sha256": "c99385718a2cb09ab2a9f3068c10aea4c4fbd6075d82b3e582ad4f2d1f7413be",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.87",
+  "updatedAt": "2026-12-05T06:39:46Z"
 }
