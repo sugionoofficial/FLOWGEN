@@ -1,11 +1,11 @@
 {
-  "versionCode": 109,
-  "versionName": "0.4.96",
+  "versionCode": 110,
+  "versionName": "0.4.97",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion (link Facebook): bila kualitas video berformat AV1/VP9, FLOWGEN kini otomatis membuka pilihan kualitas di FvidGo (mis. 480p ▾) dan mencoba kualitas lain (720p, 360p, dst.) sampai mendapat MP4 H.264. Bila semua kualitas AV1/VP9, video dikonversi ke MP4 H.264 langsung di HP.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.96/flowgen-0.4.96.apk",
-  "sha256": "a21d7dcc0e3813ad01456921a3e00855e21e5743177e78d68b0c8ac98a8ffe93",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.96",
-  "updatedAt": "2026-12-05T11:15:30Z"
+  "releaseNotes": "Motion (link Facebook): FLOWGEN kini memilih ukuran 720p di FvidGo lalu menekan Unduh. Bila video berformat AV1/VP9, langsung diubah ke MP4 H.264 di HP agar bisa diputar dan diunggah ke Google Flow.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.97/flowgen-0.4.97.apk",
+  "sha256": "eeb84bf19ceda3ff251cf0464d0cd103720457b3eefd3337e041c53492ad9f05",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.97",
+  "updatedAt": "2026-12-05T11:43:03Z"
 }
