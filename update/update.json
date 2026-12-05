@@ -1,11 +1,11 @@
 {
-  "versionCode": 105,
-  "versionName": "0.4.92",
+  "versionCode": 106,
+  "versionName": "0.4.93",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Generate Motion: bilah cookie Google (tombol Setuju) yang menutupi tombol + prompt kini disetujui otomatis lalu halaman diinspeksi ulang; video yang tidak muncul di project diunggah ulang SAJA dari halaman project (foto tidak dobel); tidak lagi buka-tutup daftar aset berulang.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.92/flowgen-0.4.92.apk",
-  "sha256": "6dff1f87697565838cee5685961373b0444632f962fe95982c4930cb88473c58",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.92",
-  "updatedAt": "2026-12-05T09:17:32Z"
+  "releaseNotes": "Upload referensi lebih cerdas: halaman project diinspeksi terus sampai upload berhasil atau gagal; foto yang sudah berhasil tidak diunggah ulang, hanya video yang gagal diunggah ulang; 3x gagal → otomatis buka project baru (maks 3 project), lalu berhenti dengan status 'Upload referensi gagal' di halaman Generate.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.93/flowgen-0.4.93.apk",
+  "sha256": "6d42a8a128580352295164c6374a383dca7ca56e292d50688f6e28ecfa390bb3",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.93",
+  "updatedAt": "2026-12-05T09:50:34Z"
 }
