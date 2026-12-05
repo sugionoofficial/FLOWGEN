@@ -1,11 +1,11 @@
 {
-  "versionCode": 101,
-  "versionName": "0.4.88",
+  "versionCode": 102,
+  "versionName": "0.4.89",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Motion: unduh video dari link TikTok/Facebook kini berjalan sepenuhnya di balik layar — layar hanya menampilkan proses loading (browser hanya terlihat untuk Admin/Owner saat Mode layar Google Flow ON). Dashboard: video contoh yang diklik tampil sebagai blok mengambang besar mengikuti rasio video.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.88/flowgen-0.4.88.apk",
-  "sha256": "963e95fca12275a39ca42ae7eb7e2b476a6bd815fd9866e88aa2ccb7e8549568",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.88",
-  "updatedAt": "2026-12-05T06:59:14Z"
+  "releaseNotes": "Dashboard: kartu video contoh kini menampilkan thumbnail (diambil dari frame video dan disimpan di cache), video tegak tampil utuh; thumbnail juga tampil saat preview video sedang dimuat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.89/flowgen-0.4.89.apk",
+  "sha256": "02512f681779d8f2f90d5f2002e2f41e878bd9c76a5008be4791be025e80f014",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.89",
+  "updatedAt": "2026-12-05T07:22:47Z"
 }
