@@ -1,11 +1,11 @@
 {
-  "versionCode": 108,
-  "versionName": "0.4.95",
+  "versionCode": 109,
+  "versionName": "0.4.96",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan video Facebook 'Can't play this video' di Generate Motion: video berformat AV1/VP9 (tidak bisa diputar & ditolak Google Flow) kini dibuang otomatis dan diganti kualitas HD 720 H.264 dengan audio; pratinjau menampilkan pesan format bila video tidak didukung.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.95/flowgen-0.4.95.apk",
-  "sha256": "cb4a12f07bf98085e9276062bf7d69dfe1ffdbf0629c2896216a165a42df2d18",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.95",
-  "updatedAt": "2026-12-05T10:54:08Z"
+  "releaseNotes": "Motion (link Facebook): bila kualitas video berformat AV1/VP9, FLOWGEN kini otomatis membuka pilihan kualitas di FvidGo (mis. 480p ▾) dan mencoba kualitas lain (720p, 360p, dst.) sampai mendapat MP4 H.264. Bila semua kualitas AV1/VP9, video dikonversi ke MP4 H.264 langsung di HP.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.4.96/flowgen-0.4.96.apk",
+  "sha256": "a21d7dcc0e3813ad01456921a3e00855e21e5743177e78d68b0c8ac98a8ffe93",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.4.96",
+  "updatedAt": "2026-12-05T11:15:30Z"
 }
