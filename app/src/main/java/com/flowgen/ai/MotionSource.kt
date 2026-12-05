@@ -77,7 +77,7 @@ import java.net.URL
  * Sumber video MOTION dari URL (TikTok / Facebook / link .mp4 langsung).
  *
  * TikTok  → ssstik.io   (tanpa watermark)
- * Facebook→ fvidgo.com  (HD bila ada)
+ * Facebook→ fdownloader.net (pilih 720p)
  * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
  * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
  * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
@@ -85,7 +85,7 @@ import java.net.URL
 object MotionUrlSource {
     enum class Service(val label: String, val pageUrl: String) {
         TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
-        FACEBOOK("Facebook • fvidgo.com", "https://www.fvidgo.com/id/facebook-video-download/"),
+        FACEBOOK("Facebook • fdownloader.net", "https://fdownloader.net/id1"),
         DIRECT("Link video langsung", "")
     }
 
@@ -245,7 +245,7 @@ object MotionUrlSource {
           const W = window;
           if (!W.__mgBase) {
             W.__mgBase = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
-            W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]')));
+            W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]'))); W.__mgBaseRows = new Set(Array.from(document.querySelectorAll('tr, li, .row, [class*="quality"], [class*="item"]')));
           }
           const bad = /mp3|audio|music|musik|sound|photo|foto|image|gambar|jpg|png|app ?store|google play|telegram|\bapk\b|another|lainnya|other video|unduh lagi|download another|kembali|back/;
           // ---- Pilihan kualitas (mis. FvidGo "Unduh | 480p ▾") ----
@@ -280,6 +280,43 @@ object MotionUrlSource {
           const qRank = t => { const k = qKey(t); let i = qPref.indexOf(k); if (i < 0) i = qPref.indexOf(norm(t)); return i < 0 ? 50 : i; };
           // ---- 1. Hasil: link unduhan baru setelah submit ----
           if (W.__mgSubmitted) {
+            // Tabel kualitas (mis. FDownloader: "720p (HD) | … | Unduh/Render") → ambil baris 720p.
+            const rowQ = Array.from(document.querySelectorAll('tr, li, .row, [class*="quality"], [class*="item"]'))
+              .filter(r => vis(r) && !(W.__mgBaseRows && W.__mgBaseRows.has(r)) && r.querySelector('a[href], button') && !r.querySelector('tr, li'))
+              .map(r => {
+                const t = norm(r.innerText || r.textContent || '');
+                const m = /(\d{3,4})p/.exec(t);
+                const q = m ? +m[1] : (/\bhd\b/.test(t) ? 720 : /\bsd\b/.test(t) ? 360 : 0);
+                return {r, t, q};
+              })
+              .filter(x => x.q > 0 && x.t.length < 200 && !/mp3|audio|musik|kbps|tanpa suara|no audio|no sound|without audio/.test(x.t));
+            if (rowQ.length) {
+              const qOrder = q => q === 720 ? 0 : q === 540 ? 1 : q === 480 ? 2 : q === 360 ? 3 : q === 1080 ? 4 : 5 + Math.abs(q - 720) / 1000;
+              rowQ.sort((a, b) => qOrder(a.q) - qOrder(b.q));
+              for (const x of rowQ) {
+                const a = Array.from(x.r.querySelectorAll('a[href]')).find(a => vis(a) && !/^javascript:|#$/i.test(a.getAttribute('href') || '#') && a.href !== location.href && !bad.test(labelOf(a)));
+                if (a) {
+                  if (EXC.includes(a.href)) continue;
+                  if (/^blob:/i.test(a.href)) return 'BLOB|' + a.href;
+                  return 'LINK|' + a.href;
+                }
+                // Hanya tombol (mis. "Render"/"Unduh") → klik sekali, tunggu link muncul.
+                const b = Array.from(x.r.querySelectorAll('button, a, [role="button"]')).find(b => vis(b) && !b.disabled && /render|unduh|download|convert|konversi|get|ambil/.test(labelOf(b)));
+                if (b && b.getAttribute('data-mg-clicked') !== '1') {
+                  b.setAttribute('data-mg-clicked', '1');
+                  W.__mgRowWaitAt = Date.now();
+                  try { b.click(); } catch (e) {}
+                  return 'CLICKED|' + (x.q + 'p ') + labelOf(b).slice(0, 20);
+                }
+                if (b && Date.now() - (W.__mgRowWaitAt || 0) < 60000) {
+                  // Hasil render bisa muncul di luar tabel (mis. jendela/modal "Unduh").
+                  const out = Array.from(document.querySelectorAll('a[href]')).find(a => vis(a) && !rowQ.some(y => y.r.contains(a))
+                    && !W.__mgBase.includes(a.href) && !EXC.includes(a.href) && /snapcdn|download|\.mp4|token|cdn|fbcdn/i.test(a.href) && !bad.test(labelOf(a)));
+                  if (out) return (/^blob:/i.test(out.href) ? 'BLOB|' : 'LINK|') + out.href;
+                  return 'WAIT|memproses ' + x.q + 'p';
+                }
+              }
+            }
             const fresh = Array.from(document.querySelectorAll('a[href]')).filter(a => vis(a) && !W.__mgBase.includes(a.href));
             const scored = fresh.map(a => {
               const href = a.href, t = labelOf(a) + ' ' + norm(a.className);
@@ -458,7 +495,7 @@ object MotionUrlSource {
             .filter(x => !/tempel|paste|clear|hapus|bersihkan|menu|close|tutup|language|bahasa/.test(x.t));
           const btn = (cands.find(x => /download|unduh|save|simpan|submit|go|start|mulai|cari|search/.test(x.t)) || cands.find(x => x.b.type === 'submit') || {}).b;
           W.__mgBase = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
-          W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]')));
+          W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]'))); W.__mgBaseRows = new Set(Array.from(document.querySelectorAll('tr, li, .row, [class*="quality"], [class*="item"]')));
           W.__mgSubmitted = Date.now();
           if (btn) { try { btn.click(); } catch (e) {} return 'SUBMITTED'; }
           if (form) { try { form.requestSubmit ? form.requestSubmit() : form.submit(); } catch (e) {} return 'SUBMITTED'; }
