@@ -311,7 +311,7 @@ private fun fmtSec(ms: Long): String {
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
+fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val target = remember(url) { MotionUrlSource.extractUrl(url) }
     val service = remember(target) { MotionUrlSource.detect(target) }
@@ -413,14 +413,109 @@ fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel
                 Unit
             }
         }
-        if (!finished && failed == null && !downloading) failed = "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
+        if (!finished && failed == null && !downloading) failed = if (showBrowser)
+            "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
+        else "Video tidak bisa diambil. Pastikan video bersifat publik lalu coba lagi, atau pilih file video dari galeri."
     }
 
     DisposableEffect(Unit) {
         onDispose { webRef[0]?.let { runCatching { it.stopLoading(); it.destroy() } }; webRef[0] = null }
     }
 
+    // WebView layanan (dipakai di mode terlihat maupun di balik layar).
+    val servicePageUrl = service?.pageUrl.orEmpty()
+    val webFactory: (android.content.Context) -> WebView = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportMultipleWindows(false)
+                settings.mediaPlaybackRequiresUserGesture = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                addJavascriptInterface(bridge, "FlowGenMotionBridge")
+                val serviceHost = Uri.parse(servicePageUrl).host.orEmpty()
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val u = request.url.toString()
+                        val host = request.url.host.orEmpty()
+                        val base = serviceHost.removePrefix("www.")
+                        if (host == serviceHost || host == base || host.endsWith(".$base")) return false
+                        // Link file video (CDN) → unduh native; domain lain (iklan) diblokir.
+                        if (Regex("\\.mp4|video|cdn|download|/dl|tikcdn|snapcdn|fbcdn|token", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
+                            if (tried.add(u)) startDownload(u, view.url.orEmpty())
+                        } else {
+                            if (showBrowser) status = "Halaman lain/iklan diblokir: $host"
+                        }
+                        return true
+                    }
+                }
+                setDownloadListener { dl, _, _, _, _ ->
+                    if (!dl.startsWith("blob:") && tried.add(dl)) startDownload(dl, webRef[0]?.url.orEmpty())
+                }
+                webRef[0] = this
+                loadUrl(servicePageUrl)
+            }
+    }
+    val needsWeb = service != null && service != MotionUrlSource.Service.DIRECT
+
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        if (!showBrowser) {
+            // ===== Mode di balik layar: halaman layanan TIDAK pernah terlihat, hanya proses loading. =====
+            Box(Modifier.fillMaxSize()) {
+                if (needsWeb) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx -> webFactory(ctx).apply { alpha = 0f; isFocusable = false; setOnTouchListener { _, _ -> true } } }
+                    )
+                }
+                Box(
+                    Modifier.fillMaxSize().background(Color(0xF20E0E12)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        Modifier.padding(24.dp).fillMaxWidth()
+                            .background(Color(0xFF1A1A20), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("MENGAMBIL VIDEO GERAKAN", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when (service) {
+                                MotionUrlSource.Service.TIKTOK -> "TikTok"
+                                MotionUrlSource.Service.FACEBOOK -> "Facebook"
+                                else -> "Link video"
+                            },
+                            color = Color(0xFF8A8A94), fontSize = 9.sp
+                        )
+                        if (failed == null) {
+                            if (progress >= 0f) {
+                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFF39FF88))
+                                Text("Mengunduh video… " + (progress * 100).toInt() + "%", color = Color(0xFF39FF88), fontSize = 9.sp)
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFF39FF88))
+                                Text(
+                                    when {
+                                        downloading -> "Mengunduh video…"
+                                        status.startsWith("Link dikirim") || status.startsWith("Menekan") || status.startsWith("Menunggu") -> "Memproses link…"
+                                        else -> "Menyiapkan…"
+                                    },
+                                    color = Color(0xFF39FF88), fontSize = 9.sp
+                                )
+                            }
+                        } else {
+                            Text(failed ?: "", color = Color(0xFFFF7779), fontSize = 9.sp, textAlign = TextAlign.Center)
+                        }
+                        TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)) {
+                            Text(if (failed != null) "TUTUP" else "BATAL", color = Color(0xFFFF3038), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else {
         Column(Modifier.fillMaxSize().background(Color(0xFF0E0E12))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -440,41 +535,7 @@ fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel
             if (service != null && service != MotionUrlSource.Service.DIRECT) {
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.javaScriptCanOpenWindowsAutomatically = false
-                            settings.setSupportMultipleWindows(false)
-                            settings.mediaPlaybackRequiresUserGesture = true
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            addJavascriptInterface(bridge, "FlowGenMotionBridge")
-                            val serviceHost = Uri.parse(service.pageUrl).host.orEmpty()
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                    val u = request.url.toString()
-                                    val host = request.url.host.orEmpty()
-                                    val base = serviceHost.removePrefix("www.")
-                                    if (host == serviceHost || host == base || host.endsWith(".$base")) return false
-                                    // Link file video (CDN) → unduh native; domain lain (iklan) diblokir.
-                                    if (Regex("\\.mp4|video|cdn|download|/dl|tikcdn|snapcdn|fbcdn|token", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
-                                        if (tried.add(u)) startDownload(u, view.url.orEmpty())
-                                    } else {
-                                        status = "Halaman lain/iklan diblokir: $host"
-                                    }
-                                    return true
-                                }
-                            }
-                            setDownloadListener { dl, _, _, _, _ ->
-                                if (!dl.startsWith("blob:") && tried.add(dl)) startDownload(dl, webRef[0]?.url.orEmpty())
-                            }
-                            webRef[0] = this
-                            loadUrl(service.pageUrl)
-                        }
-                    }
+                    factory = { ctx -> webFactory(ctx) }
                 )
             } else {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -484,6 +545,7 @@ fun MotionUrlDownloadDialog(url: String, onDone: (Uri, String) -> Unit, onCancel
                     )
                 }
             }
+        }
         }
     }
 }

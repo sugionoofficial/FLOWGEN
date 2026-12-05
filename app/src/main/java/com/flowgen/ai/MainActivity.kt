@@ -1604,55 +1604,87 @@ private fun HomeScreen(padding: PaddingValues, config: RemoteFeatureConfig, curr
         }
     }
 
-    // Floating preview dengan autoplay saat kartu contoh video diklik
+    // Floating preview dengan autoplay saat kartu contoh video diklik.
+    // Ukuran blok mengambang mengikuti rasio video (16:9, 9:16, 1:1 …) dan
+    // dibuat sebesar mungkin di layar (maks ±92% lebar, ±74% tinggi).
     previewVideo?.let { video ->
-        Dialog(onDismissRequest = { previewVideo = null }) {
-            Column(
-                Modifier.fillMaxWidth().background(Panel).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        Dialog(
+            onDismissRequest = { previewVideo = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            var playerState by remember(video.id) { mutableStateOf(if (video.url.isBlank()) "error" else "loading") }
+            var ratio by remember(video.id) { mutableStateOf(9f / 16f) }
+            val noRipple = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.fillMaxSize()
+                    .background(Color(0xB3000000))
+                    .clickable(interactionSource = noRipple, indication = null) { previewVideo = null },
+                contentAlignment = Alignment.Center
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(video.title.ifBlank { "Tanpa judul" }, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { previewVideo = null }) {
-                        Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted)
-                    }
-                }
-                var playerState by remember(video.id) { mutableStateOf(if (video.url.isBlank()) "error" else "loading") }
-                Box(
+                val pad = 10.dp
+                val maxW = maxWidth * 0.92f - pad * 2
+                val maxH = maxHeight * 0.74f
+                val w = if (maxH * ratio < maxW) maxH * ratio else maxW
+                val h = w / ratio
+                Column(
                     Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
+                        .width(w + pad * 2)
+                        .background(Panel, RoundedCornerShape(16.dp))
+                        .clickable(interactionSource = noRipple, indication = null) { }
+                        .padding(pad),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (video.url.isNotBlank()) {
-                        AndroidView(
-                            factory = { context ->
-                                VideoView(context).apply {
-                                    setVideoURI(Uri.parse(video.url))
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = true
-                                        playerState = "playing"
-                                        mp.start() // autoplay
-                                    }
-                                    setOnErrorListener { _, _, _ ->
-                                        playerState = "error"
-                                        true // jangan tampilkan dialog error sistem
-                                    }
-                                }
-                            },
-                            onRelease = { it.stopPlayback() },
-                            modifier = Modifier.fillMaxSize()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            video.title.ifBlank { "Tanpa judul" }, color = Color.White, fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                         )
+                        Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                            Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
+                        IconButton(onClick = { previewVideo = null }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted)
+                        }
                     }
-                    when (playerState) {
-                        "loading" -> CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                        "error" -> Text("Video tidak dapat diputar.", color = Muted, fontSize = 12.sp)
+                    Box(
+                        Modifier
+                            .size(width = w, height = h)
+                            .background(Color.Black, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (video.url.isNotBlank()) {
+                            AndroidView(
+                                factory = { context ->
+                                    VideoView(context).apply {
+                                        setVideoURI(Uri.parse(video.url))
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = true
+                                            if (mp.videoWidth > 0 && mp.videoHeight > 0) {
+                                                ratio = mp.videoWidth.toFloat() / mp.videoHeight.toFloat()
+                                            }
+                                            mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                                if (vw > 0 && vh > 0) { ratio = vw.toFloat() / vh.toFloat() }
+                                            }
+                                            playerState = "playing"
+                                            mp.start() // autoplay
+                                        }
+                                        setOnErrorListener { _, _, _ ->
+                                            playerState = "error"
+                                            true // jangan tampilkan dialog error sistem
+                                        }
+                                    }
+                                },
+                                onRelease = { it.stopPlayback() },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        when (playerState) {
+                            "loading" -> CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                            "error" -> Text("Video tidak dapat diputar.", color = Muted, fontSize = 12.sp)
+                        }
                     }
-                }
-                Surface(color = Accent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
-                    Text(video.category.uppercase(), color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
             }
         }

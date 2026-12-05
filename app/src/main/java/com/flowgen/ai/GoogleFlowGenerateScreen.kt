@@ -812,6 +812,9 @@ private fun GoogleFlowGenerateContent(
                         motionUrlDownloading?.let { u ->
                             MotionUrlDownloadDialog(
                                 url = u,
+                                // Browser layanan hanya terlihat untuk Admin/Owner dengan mode inspeksi ON;
+                                // selain itu seluruh proses di balik layar (hanya loading).
+                                showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
                                 onDone = { uri, name ->
                                     motionUri = uri
                                     motionName = name
