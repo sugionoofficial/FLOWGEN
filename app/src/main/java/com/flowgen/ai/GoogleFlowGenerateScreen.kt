@@ -38,6 +38,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -323,6 +325,8 @@ private fun GoogleFlowGenerateContent(
     var motionUri by remember { mutableStateOf<Uri?>(null) }
     var motionName by remember { mutableStateOf("") }
     var motionKeepAudio by remember { mutableStateOf(true) }
+    // Lokasi/latar hasil Motion: dari video gerakan atau dari foto karakter.
+    var motionLocation by remember { mutableStateOf(FlowMotion.Location.VIDEO) }
     var motionPreparing by remember { mutableStateOf(false) }
     // Video gerakan dari URL (TikTok/Facebook) + potongan (mulai, panjang) sebelum generate.
     var motionUrl by remember { mutableStateOf("") }
@@ -838,9 +842,31 @@ private fun GoogleFlowGenerateContent(
                                 }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
                             }
                         }
+                        val hasMotionImage = motionImages.isNotEmpty()
+                        val effectiveLocation = if (hasMotionImage) motionLocation else FlowMotion.Location.VIDEO
+                        Text("LOKASI / LATAR HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        MotionLocationCheck(
+                            checked = effectiveLocation == FlowMotion.Location.VIDEO,
+                            enabled = true,
+                            title = "Lokasi dari VIDEO",
+                            desc = "Karakter dipindah ke latar, lingkungan & cahaya video gerakan",
+                            onCheck = { motionLocation = FlowMotion.Location.VIDEO }
+                        )
+                        MotionLocationCheck(
+                            checked = effectiveLocation == FlowMotion.Location.IMAGE,
+                            enabled = hasMotionImage,
+                            title = "Lokasi dari GAMBAR",
+                            desc = if (hasMotionImage) "Latar foto karakter (@image1) dipertahankan, hanya gerakan dari video"
+                                else "Tambahkan FOTO KARAKTER dulu untuk memakai latar dari gambar",
+                            onCheck = { motionLocation = FlowMotion.Location.IMAGE }
+                        )
+                        var showMotionPrompt by remember { mutableStateOf(false) }
+                        val autoPrompt = FlowMotion.motionDirective(motionImages.indices.map { "@image${it + 1}" }, effectiveLocation)
                         Text(
-                            "Prompt otomatis ditambah: " + FlowMotion.motionDirective(motionImages.indices.map { "@image${it + 1}" }),
-                            color = GenerateMuted, fontSize = 7.sp, maxLines = 3, overflow = TextOverflow.Ellipsis
+                            "Prompt otomatis ditambahkan (" + (if (showMotionPrompt) "ketuk untuk ringkas" else "ketuk untuk lihat lengkap") + "): " + autoPrompt,
+                            color = GenerateMuted, fontSize = 7.sp,
+                            maxLines = if (showMotionPrompt) 20 else 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { showMotionPrompt = !showMotionPrompt }
                         )
                     } else if (framesMode) {
                         FrameSlotRow(
@@ -975,7 +1001,8 @@ private fun GoogleFlowGenerateContent(
                         val imgIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
                         val imgUris = imgIdx.map { references[it] }
                         val imgNames = imgIdx.map { referenceNames[it] }
-                        val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" })
+                        val location = if (imgIdx.isNotEmpty()) motionLocation else FlowMotion.Location.VIDEO
+                        val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
                         val finalPrompt = (prompt.trim() + " " + directive).trim()
                         val keepAudio = motionKeepAudio
                         motionPreparing = true
@@ -995,7 +1022,7 @@ private fun GoogleFlowGenerateContent(
                                 onStartGoogleFlowGeneration(
                                     accountRef,
                                     buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "",
-                                        FlowMotion.safePrompt(imgIdx.indices.map { "@image${it + 1}" }))
+                                        FlowMotion.safePrompt(imgIdx.indices.map { "@image${it + 1}" }, location))
                                 )
                             }.onFailure { e ->
                                 android.widget.Toast.makeText(context, "Gagal menyiapkan video gerakan: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
@@ -1122,6 +1149,32 @@ private fun FrameSlotRow(label: String, required: Boolean, name: String, onPick:
         }
         TextButton(onClick = onPick, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
             Text(if (name.isBlank()) "PILIH" else "GANTI", color = GenerateAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun MotionLocationCheck(checked: Boolean, enabled: Boolean, title: String, desc: String, onCheck: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (checked) Color(0xFF3A1A1D) else Color(0xFF1F1F25), RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled) { onCheck() }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = { if (it) onCheck() },
+                enabled = enabled,
+                modifier = Modifier.size(28.dp),
+                colors = CheckboxDefaults.colors(checkedColor = GenerateAccent, checkmarkColor = Color.White)
+            )
+        }
+        Spacer(Modifier.size(4.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) Color.White else GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(desc, color = GenerateMuted, fontSize = 7.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

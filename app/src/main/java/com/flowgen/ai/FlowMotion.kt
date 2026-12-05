@@ -262,19 +262,48 @@ object FlowMotion {
         }
     }
 
+    /** Sumber lokasi/latar hasil Motion. */
+    enum class Location { VIDEO, IMAGE }
+
     /**
-     * Instruksi gerakan yang ditambahkan ke prompt: @video1 hanya sumber gerakan.
-     * Kalimat sengaja netral (tanpa kata "person/face/identity/voice/lip sync")
-     * karena kata-kata itu memicu filter kebijakan Google Flow.
-     * [imageTags] = penanda foto karakter (opsional).
+     * Prompt Motion berkualitas (bahasa Inggris, netral kebijakan — tanpa kata
+     * person/face/identity/voice/lip sync). Gerakan & kamera SELALU dari @video1;
+     * lokasi/latar dari @video1 atau dari foto karakter sesuai [location].
      */
-    fun motionDirective(imageTags: List<String>): String =
-        if (imageTags.isEmpty())
-            "Follow the exact movement, timing and camera motion of @video1."
-        else
-            imageTags.joinToString(" and ") + " performs the exact same movement, timing and camera motion as in @video1."
+    fun motionDirective(imageTags: List<String>, location: Location = Location.VIDEO): String {
+        val motion = "Replicate the exact body movement, gestures, pose changes, rhythm and timing of @video1, " +
+            "including its camera movement, camera angle, framing and perspective, frame by frame."
+        val quality = "Smooth, fluid and natural motion with realistic weight and physics, consistent details in every frame, " +
+            "sharp focus, high detail, realistic textures, natural lighting with soft shadows, cinematic 4K quality, " +
+            "stable shot, no flicker, no warping, no distortion, no extra limbs, no text or watermark."
+        if (imageTags.isEmpty()) {
+            return "$motion Keep the same subject, outfit, setting, background and lighting as @video1. $quality"
+        }
+        val subjects = imageTags.joinToString(" and ")
+        val subjectLine = "The main character is exactly $subjects: keep the same appearance, hairstyle, outfit, colors, " +
+            "accessories and body proportions as in $subjects throughout the whole clip."
+        val place = when (location) {
+            Location.VIDEO ->
+                "Place the character inside the setting of @video1: use the same location, background, environment, " +
+                    "props and lighting as @video1, so the character blends naturally into that scene with matching light, " +
+                    "shadows and color grading."
+            Location.IMAGE ->
+                "Keep the location, background, environment and lighting exactly as shown in ${imageTags.first()}; " +
+                    "do not use any scenery or background from @video1 — take only the movement and camera motion from @video1. " +
+                    "The character moves naturally within the ${imageTags.first()} scene with consistent perspective and shadows."
+        }
+        return "Animate $subjects. $motion $subjectLine $place $quality"
+    }
 
     /** Prompt cadangan paling aman bila Flow menolak prompt pengguna (dicoba otomatis 1x). */
-    fun safePrompt(imageTags: List<String>): String =
-        motionDirective(imageTags) + " Smooth natural motion, cinematic lighting."
+    fun safePrompt(imageTags: List<String>, location: Location = Location.VIDEO): String {
+        val base = if (imageTags.isEmpty()) "Follow the exact movement, timing and camera motion of @video1."
+        else imageTags.joinToString(" and ") + " moves with the exact same movement, timing and camera motion as in @video1."
+        val place = when {
+            imageTags.isEmpty() -> ""
+            location == Location.VIDEO -> " Use the background and setting of @video1."
+            else -> " Keep the background and setting of ${imageTags.first()}."
+        }
+        return "$base$place Smooth natural motion, high detail, cinematic lighting."
+    }
 }
