@@ -1,11 +1,11 @@
 {
-  "versionCode": 129,
-  "versionName": "0.5.16",
+  "versionCode": 130,
+  "versionName": "0.5.17",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Generate Gambar, Generate Video, dan Bulk Flow kini hanya menerima foto sebagai referensi. Video/MP4 khusus untuk Generate Motion.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.16/flowgen-0.5.16.apk",
-  "sha256": "0daadfdc9dcf08217b7c6d7083ebe70c69762497dbf67fba0c5363ddc666d35d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.16",
-  "updatedAt": "2026-12-06T15:30:42Z"
+  "releaseNotes": "Fitur baru Freebeat Music: halaman generate musik premium di menu Generate (pilih model Lyria/Suno/MiniMax/Mureka, gaya, lirik atau instrumental, durasi), hasil tersimpan di History → MUSIK dengan pemutar & unduhan, serta Admin Center → Provider → Freebeat untuk login banyak akun Freebeat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.17/flowgen-0.5.17.apk",
+  "sha256": "04d3baedffe5b8411094c29dcc75c1d1ad3259276fa399232fa5146877280f47",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.17",
+  "updatedAt": "2026-12-06T16:07:41Z"
 }
