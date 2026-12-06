@@ -1,11 +1,11 @@
 {
-  "versionCode": 121,
-  "versionName": "0.5.8",
+  "versionCode": 122,
+  "versionName": "0.5.9",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Character Sheet: hasil kini wajib 16:9 (pemilihan rasio di Google Flow diperbaiki, tidak lagi jatuh ke 9:16). Halaman lebih ringkas — susunan 10 sudut & prompt berjalan di balik layar, pemilihan akun berupa dropdown.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.8/flowgen-0.5.8.apk",
-  "sha256": "41c4e7f4695e500188740aba1048642ce3ee084faebfe7021b3a92a61f33cf40",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.8",
-  "updatedAt": "2026-12-06T08:48:35Z"
+  "releaseNotes": "Perbaikan upload referensi: foto bernama ganda ekstensi (mis. .jpg.jpg) kini terdeteksi berhasil diunggah lalu langsung dimasukkan ke prompt — tidak lagi upload berulang 3x lalu gagal. Bila Generate sudah terjadi saat proses upload, hasilnya tetap dipantau & diunduh (tidak dilaporkan gagal).",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.9/flowgen-0.5.9.apk",
+  "sha256": "075d82313c6e9f964b39fd92ad369b208bc591400c04c9eccb7ae5ec46151bcb",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.9",
+  "updatedAt": "2026-12-06T11:19:59Z"
 }
