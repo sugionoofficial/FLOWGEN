@@ -94,7 +94,8 @@ fun GoogleFlowGenerateScreen(
     updateAvailable: Boolean = false,
     onUpdateClick: () -> Unit = {},
     hasActiveSubscription: Boolean = true,
-    onRequireSubscription: () -> Unit = {}
+    onRequireSubscription: () -> Unit = {},
+    onOpenFreebeat: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val generateStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
@@ -123,7 +124,8 @@ fun GoogleFlowGenerateScreen(
             updateAvailable = updateAvailable,
             onUpdateClick = onUpdateClick,
             hasActiveSubscription = hasActiveSubscription,
-            onRequireSubscription = onRequireSubscription
+            onRequireSubscription = onRequireSubscription,
+            onOpenFreebeat = onOpenFreebeat
         )
         FlowGenerateStatusOverlay(
             status = generateStatus,
@@ -240,7 +242,8 @@ private fun GoogleFlowGenerateContent(
     updateAvailable: Boolean,
     onUpdateClick: () -> Unit,
     hasActiveSubscription: Boolean,
-    onRequireSubscription: () -> Unit
+    onRequireSubscription: () -> Unit,
+    onOpenFreebeat: () -> Unit
 ) {
     // Tombol USE di History langsung membuka workspace Google Flow.
     var showFlowWorkspace by remember { mutableStateOf(FlowReuse.pending != null) }
@@ -276,7 +279,7 @@ private fun GoogleFlowGenerateContent(
                     )
                 }
             }
-            Text("Pilih jenis generasi Google Flow.", color = GenerateMuted, fontSize = 11.sp)
+            Text("Pilih jenis generasi: Google Flow atau Freebeat Music.", color = GenerateMuted, fontSize = 11.sp)
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
@@ -292,6 +295,7 @@ private fun GoogleFlowGenerateContent(
                     Text("BUKA  ›", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            FreebeatEntryCard(onClick = onOpenFreebeat)
         }
         return
     }

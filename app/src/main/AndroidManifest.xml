@@ -32,6 +32,7 @@
         </activity>
 
         <activity android:name=".ChatGptLoginActivity" android:process=":chatgpt_login" android:exported="false" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity android:name=".FreebeatLoginActivity" android:process=":freebeat_login" android:exported="false" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <activity android:name=".GoogleFlowBrowserSlot0Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_0" android:exported="false" android:hardwareAccelerated="true" />
         <activity android:name=".GoogleFlowBrowserSlot1Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_1" android:exported="false" android:hardwareAccelerated="true" />
         <activity android:name=".GoogleFlowBrowserSlot2Activity" android:theme="@style/FlowGenAutomationOverlay" android:process=":flow_account_2" android:exported="false" android:hardwareAccelerated="true" />
