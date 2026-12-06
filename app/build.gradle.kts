@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 130
-        versionName = "0.5.17"
+        versionCode = 131
+        versionName = "0.5.18"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -82,6 +82,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // JavaMail Android (Admin Center → Mail): file lisensi ganda.
+            excludes += "/META-INF/{LICENSE.md,NOTICE.md,LICENSE.txt,NOTICE.txt}"
         }
     }
 }
@@ -119,6 +121,10 @@ dependencies {
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
     implementation("io.github.jan-tennert.supabase:auth-kt")
     implementation("io.ktor:ktor-client-android:3.6.0")
+
+    // Admin Center → Mail (port Tempmail-MCP): IMAP Gmail di perangkat.
+    implementation("com.sun.mail:android-mail:1.6.7")
+    implementation("com.sun.mail:android-activation:1.6.7")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
