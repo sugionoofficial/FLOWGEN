@@ -1,11 +1,11 @@
 {
-  "versionCode": 127,
-  "versionName": "0.5.14",
+  "versionCode": 128,
+  "versionName": "0.5.15",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Chat AI kini langsung menampilkan halaman ChatGPT asli (akun dari Admin Center, dipakai bergiliran). Mendukung lampiran file dan tombol kembali.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.14/flowgen-0.5.14.apk",
-  "sha256": "5cb7429fbf4ddfd9d7974e620caf1c8d28cc8c2b921b348ef57f512ee123554b",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.14",
-  "updatedAt": "2026-12-06T14:36:55Z"
+  "releaseNotes": "Chat AI: menu Log out di profil ChatGPT disembunyikan dan tidak bisa diklik (termasuk log out semua perangkat), permintaan logout juga diblokir.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.15/flowgen-0.5.15.apk",
+  "sha256": "14555db098168c2def325bb1e767e11fb448e7a41b172ec7615ed0bc81cd42a9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.15",
+  "updatedAt": "2026-12-06T15:06:15Z"
 }
