@@ -1112,7 +1112,8 @@ private fun FlowGenApp(
                         planName = subscription?.planName,
                         maxBulkAccounts = subscription?.maxBulkAccounts,
                         hasActiveSubscription = hasActiveSubscription,
-                        onRequireSubscription = { showSubscriptionGate = true }
+                        onRequireSubscription = { showSubscriptionGate = true },
+                        onStartGoogleFlowGeneration = onStartGoogleFlowGeneration
                     )
                     Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
                     Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
