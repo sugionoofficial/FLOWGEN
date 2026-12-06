@@ -1,11 +1,11 @@
 {
-  "versionCode": 131,
-  "versionName": "0.5.18",
+  "versionCode": 132,
+  "versionName": "0.5.19",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Fitur baru Admin Center → Mail (GENERATE MAIL by Sugiono Official): generate alias Tag+ (Gmail) atau SimpleLogin, tunggu pesan masuk dengan KODE verifikasi otomatis, cek inbox asli (Inbox/Spam/Sampah/All Mail), hapus alias satu/semua, serta data akun Gmail & API key SimpleLogin terenkripsi di perangkat.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.18/flowgen-0.5.18.apk",
-  "sha256": "f4d403060b3a5b056799e663ee72014762e06a28642bef85593a8b215914a057",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.18",
-  "updatedAt": "2026-12-06T18:31:38Z"
+  "releaseNotes": "Motion Control (dulu Motion): potong video TikTok/FB kini tepat sesuai rentang (mis. 5–15 detik benar 5–15), audio asli ikut dipotong dari detik yang sama, tombol POTONG VIDEO + pratinjau hasil potongan yang dikirim ke Google Flow.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.19/flowgen-0.5.19.apk",
+  "sha256": "e911933ef9c8a19a56b62566a790517cf8e5154f8c183bc34479f456abc54317",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.19",
+  "updatedAt": "2026-12-06T21:44:09Z"
 }
