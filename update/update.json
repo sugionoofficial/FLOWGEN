@@ -1,11 +1,11 @@
 {
-  "versionCode": 125,
-  "versionName": "0.5.12",
+  "versionCode": 126,
+  "versionName": "0.5.13",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Character Sheet kini punya pilihan jenis sheet: 10 Sudut (grid 2×5), Full Body 1+9 (1 tampilan besar + 9 kecil), dan Wajah 6 + Body 4 (mata & alis, bibir, rambut, wajah full, profil kiri, profil kanan, dada, tangan, pinggul, full body). Semua dalam 1 gambar 16:9.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.12/flowgen-0.5.12.apk",
-  "sha256": "1f549fb8f261a884a17f5b6095f55f7afcd4d20627ed8d26609d41bac272b41d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.12",
-  "updatedAt": "2026-12-06T13:30:17Z"
+  "releaseNotes": "Chat AI kini memakai ChatGPT dengan tampilan FLOWGEN sendiri (status online, saran, jawaban rapi + blok kode, salin, stop, chat baru). Admin Center → Provider: blok ChatGPT baru, tambah banyak akun lewat login Google seperti biasa; akun dipakai bergiliran.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.13/flowgen-0.5.13.apk",
+  "sha256": "095ac0443b0e07c4553ebbbce68b07c4e31f9b07678ca87002a7097617bee978",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.13",
+  "updatedAt": "2026-12-06T14:14:22Z"
 }
