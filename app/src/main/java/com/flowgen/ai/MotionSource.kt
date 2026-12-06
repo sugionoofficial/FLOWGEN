@@ -948,7 +948,16 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
  * dibatasi [maxLengthMs] (durasi generate). Memanggil [onChange] (startMs, lengthMs).
  */
 @Composable
-fun MotionTrimPanel(uri: Uri?, maxLengthMs: Long, onPick: () -> Unit, onChange: (Long, Long) -> Unit) {
+fun MotionTrimPanel(
+    uri: Uri?,
+    maxLengthMs: Long,
+    onPick: () -> Unit,
+    cut: FlowMotion.Prepared? = null,
+    cutting: Boolean = false,
+    cutProgress: Float = 0f,
+    onCut: (() -> Unit)? = null,
+    onChange: (Long, Long) -> Unit
+) {
     if (uri == null) {
         Column(
             Modifier.fillMaxWidth().background(Color(0xFF1A1A20), RoundedCornerShape(8.dp)).padding(7.dp),
@@ -972,12 +981,20 @@ fun MotionTrimPanel(uri: Uri?, maxLengthMs: Long, onPick: () -> Unit, onChange: 
         return
     }
     // key(uri): VideoView & status dibuat ulang setiap kali video diganti.
-    key(uri) { MotionTrimEditor(uri, maxLengthMs, onChange) }
+    key(uri) { MotionTrimEditor(uri, maxLengthMs, cut, cutting, cutProgress, onCut, onChange) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long) -> Unit) {
+private fun MotionTrimEditor(
+    uri: Uri,
+    maxLengthMs: Long,
+    cut: FlowMotion.Prepared?,
+    cutting: Boolean,
+    cutProgress: Float,
+    onCut: (() -> Unit)?,
+    onChange: (Long, Long) -> Unit
+) {
     val context = LocalContext.current
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
     var thumb by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
@@ -1105,7 +1122,107 @@ private fun MotionTrimEditor(uri: Uri, maxLengthMs: Long, onChange: (Long, Long)
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)
             ) { Text(if (playing) "JEDA" else "PUTAR POTONGAN", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
         }
+        if (onCut != null) {
+            // Potongan yang sudah dibuat masih sesuai rentang slider?
+            val curStart = start.toLong()
+            val curLen = (end - start).toLong().coerceAtLeast(1000L)
+            val valid = cut != null && cut.source == uri &&
+                kotlin.math.abs(cut.requestedStartMs - curStart) < 50L && kotlin.math.abs(cut.requestedLengthMs - curLen) < 50L
+            androidx.compose.material3.Button(
+                onClick = { if (playing) { runCatching { videoView?.pause() }; playing = false }; onCut() },
+                enabled = !cutting,
+                modifier = Modifier.fillMaxWidth().height(30.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = if (valid) Color(0xFF26322B) else Color(0xFFFF3038),
+                    disabledContainerColor = Color(0xFF3A2A2C)
+                ),
+                shape = RoundedCornerShape(7.dp)
+            ) {
+                Text(
+                    when {
+                        cutting -> "MEMOTONG VIDEO… " + (cutProgress.coerceIn(0f, 1f) * 100).toInt() + "%"
+                        valid -> "POTONG ULANG"
+                        else -> "POTONG VIDEO " + fmtSec(curStart) + " – " + fmtSec(curStart + curLen)
+                    },
+                    color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold
+                )
+            }
+            if (cutting) {
+                LinearProgressIndicator(
+                    progress = { cutProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(2.dp), color = Color(0xFF39FF88)
+                )
+            }
+            if (valid && cut != null && !cutting) MotionCutResult(cut)
         }
+        }
+    }
+}
+
+/** Hasil potongan: file yang BENAR-BENAR dikirim ke Google Flow (+ audio asli potongan yang sama). */
+@Composable
+private fun MotionCutResult(cut: FlowMotion.Prepared) {
+    var player by remember(cut.videoUri) { mutableStateOf<VideoView?>(null) }
+    var playing by remember(cut.videoUri) { mutableStateOf(false) }
+    val audio = remember(cut.audioPath) { arrayOfNulls<android.media.MediaPlayer>(1) }
+    DisposableEffect(cut.videoUri) {
+        onDispose {
+            runCatching { audio[0]?.release() }
+            audio[0] = null
+            runCatching { player?.stopPlayback() }
+        }
+    }
+    fun stop() {
+        runCatching { player?.pause() }
+        runCatching { audio[0]?.pause() }
+        playing = false
+    }
+    val lenMs = if (cut.durationMs > 0L) cut.durationMs else cut.requestedLengthMs
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF14231A), RoundedCornerShape(7.dp)).padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            "✓ DIKIRIM KE GOOGLE FLOW: " + fmtSec(cut.actualStartMs) + " – " + fmtSec(cut.actualStartMs + lenMs) +
+                " • " + "%.1f".format(lenMs / 1000f) + " dtk" + (if (cut.audioPath.isNotBlank()) " • audio ikut" else ""),
+            color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold
+        )
+        if (!cut.exact) Text("Potongan tepat gagal di HP ini — dimulai dari keyframe terdekat.", color = Color(0xFFFFB454), fontSize = 8.sp)
+        Box(Modifier.fillMaxWidth().height(130.dp).background(Color.Black, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        setOnErrorListener { _, _, _ -> playing = false; true }
+                        setOnCompletionListener { runCatching { audio[0]?.pause() }; playing = false }
+                        setVideoURI(cut.videoUri)
+                        setOnPreparedListener { mp -> mp.setVolume(0f, 0f); seekTo(1) }
+                        player = this
+                    }
+                },
+                update = { v -> if (player !== v) player = v }
+            )
+        }
+        TextButton(
+            onClick = {
+                val v = player ?: return@TextButton
+                if (playing) { stop(); return@TextButton }
+                runCatching { v.seekTo(0); v.start() }
+                if (cut.audioPath.isNotBlank()) runCatching {
+                    val mp = audio[0] ?: android.media.MediaPlayer().also { m ->
+                        m.setDataSource(cut.audioPath)
+                        m.prepare()
+                        audio[0] = m
+                    }
+                    mp.seekTo(0)
+                    mp.start()
+                }
+                playing = true
+            },
+            modifier = Modifier.align(Alignment.End).height(24.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+        ) { Text(if (playing) "JEDA" else "PUTAR HASIL POTONGAN", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
     }
 }
 
