@@ -10,6 +10,10 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.graphics.Bitmap
+import java.io.ByteArrayInputStream
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,7 +95,34 @@ object ChatGptEngine {
                 mediaPlaybackRequiresUserGesture = true
                 userAgentString = chatGptUserAgent(context)
             }
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    view?.evaluateJavascript(NO_LOGOUT_JS, null)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    view?.evaluateJavascript(NO_LOGOUT_JS, null)
+                }
+
+                // Navigasi ke halaman logout diblokir.
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                    BLOCKED_URL_RE.containsMatchIn(request?.url?.toString().orEmpty())
+
+                // Request logout (next-auth signout, logout semua perangkat, hapus akun) diblokir di jaringan.
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val u = request?.url?.toString().orEmpty()
+                    if (!BLOCKED_URL_RE.containsMatchIn(u)) return null
+                    return WebResourceResponse(
+                        "application/json", "utf-8", 403, "Forbidden",
+                        mapOf(
+                            "Access-Control-Allow-Origin" to CHATGPT_ORIGIN,
+                            "Access-Control-Allow-Credentials" to "true",
+                            "Cache-Control" to "no-store"
+                        ),
+                        ByteArrayInputStream("{\"error\":\"Logout dinonaktifkan oleh FLOWGEN\"}".toByteArray())
+                    )
+                }
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
                     webView: WebView?,
@@ -432,6 +463,61 @@ object ChatGptEngine {
             "limit (for|of) |message cap|you've hit|try again (later|after|in)|batas)",
         RegexOption.IGNORE_CASE
     )
+
+    /** URL logout / hapus akun ChatGPT yang tidak boleh diakses pengguna Chat AI. */
+    private val BLOCKED_URL_RE = Regex(
+        "(/api/auth/signout|/auth/logout|/backend-api/accounts/logout|logout_all|/backend-api/accounts/deactivate|" +
+            "auth\\.openai\\.com/(logout|oidc/logout)|/accounts/delete)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Sembunyikan & matikan menu "Log out" (menu profil, Settings → "Log out of
+     * all devices", dll). Diinjeksi tiap halaman; aman dipanggil berulang.
+     */
+    private val NO_LOGOUT_JS = """
+        (function(){
+          if (window.__fgNoLogout) return 'ON';
+          window.__fgNoLogout = true;
+          var RE = /^(log ?out|sign ?out|logout|keluar|log out of all devices|log out on this device|keluar dari semua perangkat)(\s|$)/i;
+          function addCss(){
+            if (document.getElementById('fg-no-logout')) return;
+            var st = document.createElement('style');
+            st.id = 'fg-no-logout';
+            st.textContent = '[data-testid*="log-out"],[data-testid*="logout"],[data-fg-blocked]{display:none !important;pointer-events:none !important}';
+            (document.head || document.documentElement).appendChild(st);
+          }
+          function isLogout(el){
+            if (!el || !el.getAttribute) return false;
+            if (el.getAttribute('data-fg-blocked')) return true;
+            if (/log-?out/i.test(el.getAttribute('data-testid') || '')) return true;
+            var tag = el.tagName, role = el.getAttribute('role') || '';
+            if (tag !== 'BUTTON' && tag !== 'A' && role.indexOf('menuitem') !== 0 && role !== 'option') return false;
+            var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            return t.length > 0 && t.length < 45 && RE.test(t);
+          }
+          function scan(){
+            addCss();
+            var list = document.querySelectorAll('button, a, [role^="menuitem"], [role="option"], [data-testid*="log"]');
+            for (var i = 0; i < list.length; i++) if (isLogout(list[i])) list[i].setAttribute('data-fg-blocked', '1');
+          }
+          var timer = null;
+          new MutationObserver(function(){
+            if (timer) return;
+            timer = setTimeout(function(){ timer = null; scan(); }, 120);
+          }).observe(document.documentElement, {childList: true, subtree: true});
+          ['click', 'pointerdown', 'mousedown', 'touchstart', 'keydown'].forEach(function(type){
+            document.addEventListener(type, function(e){
+              if (type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+              for (var el = e.target; el && el !== document; el = el.parentNode) {
+                if (isLogout(el)) { e.preventDefault(); e.stopImmediatePropagation(); el.setAttribute('data-fg-blocked', '1'); return; }
+              }
+            }, true);
+          });
+          scan();
+          return 'ON';
+        })();
+    """.trimIndent()
 
     private val READY_JS = """
         (function(){
