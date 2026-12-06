@@ -718,6 +718,32 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               }));
             } catch (e) {}
           };
+          // Snapshot "sebelum Generate" ketika Generate ternyata sudah terjadi (mis.
+          // ditekan manual oleh pengguna): media di tile hasil baru TIDAK masuk baseline
+          // sehingga inspeksi hasil tetap menghitung & mengunduhnya.
+          window.__fgGenSnapshotExcept = function(roots) {
+            window.__fgGenSnapshot();
+            const drop = new Set();
+            (roots || []).forEach(r => {
+              try {
+                Array.from(r.querySelectorAll('img,video')).forEach(el => {
+                  gKeys(el).forEach(k => drop.add(k));
+                  el.removeAttribute('data-fg-base');
+                });
+              } catch (e) {}
+            });
+            const keys = (window.__flowgenBaselineMedia || []).filter(k => !drop.has(k));
+            window.__flowgenBaselineMedia = keys;
+            window.__flowgenGenerateAt = Date.now() - 60000;
+            try {
+              localStorage.setItem('flowgen:baselineMedia', JSON.stringify(keys.slice(-1500)));
+              localStorage.setItem('flowgen:baselineMeta', JSON.stringify({
+                p: window.__flowgenBaselineProgress, r: window.__flowgenRetryBaselineAtSubmit, t: window.__flowgenGenerateAt,
+                pc: window.__flowgenPolicyBaseline
+              }));
+            } catch (e) {}
+            return drop.size;
+          };
           // What is happening after Generate? running / new results / failures.
           window.__fgGenState = function(expected) {
             if (!window.__flowgenBaselineMedia) {
@@ -2936,7 +2962,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             // otherwise the already-uploaded photo gets uploaded again.
             webView.evaluateJavascript(
                 "window.__flowgenDlgCloseDone=false;window.__flowgenDlgCloseTries=0;window.__flowgenAssetPickStart=0;window.__flowgenUploadStart=0;" +
-                    "window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;" +
+                    "window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenPromptTileBase=null;" +
                     "window.__flowgenInsertTaps=0;window.__flowgenAddTaps=0;window.__flowgenInsertLastTap=0;" +
                     "window.__flowgenInsertEverTapped=false;window.__flowgenBlurred=false;window.__flowgenDialogEmptyPolls=0;" +
                     "window.__flowgenRefsFed=false;window.__flowgenPromptUploadOptionClicked=false;" +
@@ -3269,6 +3295,44 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // start, longer while a spinner shows) → press the PROMPT "+" → in the
               // "Tambahkan aset ke project" dialog tap the uploaded photo → Flow puts
               // it into the prompt. Repeats + → photo until the chip is confirmed.
+              // Generate sudah terjadi selama fase upload (mis. pengguna menekan Generate
+              // sendiri): tile hasil baru berjudul prompt muncul → jangan upload ulang /
+              // lapor gagal, langsung pantau & unduh hasilnya.
+              {
+                const pKey = norm(expectedPrompt).slice(0, 24);
+                if (pKey.length >= 12) {
+                  const pTiles = Array.from(document.querySelectorAll('.footer-title')).filter(el => {
+                    const t = norm(el.textContent || '').replace(/(…|\.\.\.)$/, '').trim();
+                    return t.length >= 12 && (t.startsWith(pKey) || pKey.startsWith(t));
+                  });
+                  const base = window.__flowgenPromptTileBase;
+                  if (!base || base.p !== location.pathname) {
+                    pTiles.forEach(el => el.setAttribute('data-fg-prompt-old', '1'));
+                    window.__flowgenPromptTileBase = {p: location.pathname, n: pTiles.length};
+                  } else {
+                    const fresh = pTiles.filter(el => el.getAttribute('data-fg-prompt-old') !== '1');
+                    if (fresh.length && !window.__flowgenAutoGenerateClicked) {
+                      const roots = fresh.map(el => {
+                        let n = el;
+                        for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+                          if (n.querySelectorAll && n.querySelectorAll('.footer-title').length > 1) break;
+                          if (n.querySelector && n.querySelector('img,video')) return n;
+                        }
+                        return null;
+                      }).filter(Boolean);
+                      window.__flowgenRefNames = expected.slice();
+                      try { localStorage.setItem('flowgen:refNames', JSON.stringify(expected)); } catch (e) {}
+                      window.__fgGenSnapshotExcept(roots);
+                      try { sessionStorage.removeItem('flowgen:openedKeys'); } catch (e) {}
+                      window.__flowgenOpenIndex = 0;
+                      try { if (window.__flowgenArmFailureWatch) window.__flowgenArmFailureWatch(); } catch (e) {}
+                      window.__flowgenAutoGenerateClicked = true;
+                      window.__flowgenInsertPhase = false;
+                      return 'MANUAL_GENERATED';
+                    }
+                  }
+                }
+              }
               if (window.__flowgenInsertPhase) {
                 const now = Date.now();
                 if (!window.__flowgenUploadStart) window.__flowgenUploadStart = now;
@@ -3292,7 +3356,16 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const esc = stem.replace(/[.*+?^${'$'}{}()|[\]\\]/g, '\\${'$'}&');
                   return new RegExp('(^| )' + esc + '( (video|image|gambar|foto|videocam))?${'$'}');
                 };
-                const nameIn = (text, name) => {
+                // Flow kadang menampilkan nama ganda ekstensi apa adanya ("x.jpg.jpg"),
+                // kadang dipendekkan ("x.jpg") → cocokkan semua varian nama.
+                const nameVars = name => {
+                  const n0 = String(name || '');
+                  const c = n0.replace(/(\.[A-Za-z0-9]{2,5})\1$/, '$1');
+                  const m = c.match(/\.[A-Za-z0-9]{2,5}$/);
+                  return Array.from(new Set([n0, c, m ? c + m[0] : c])).filter(Boolean);
+                };
+                const nameIn = (text, name) => nameVars(name).some(v => nameIn1(text, v));
+                const nameIn1 = (text, name) => {
                   const t = norm(text);
                   if ((' ' + t + ' ').includes(' ' + norm(name) + ' ')) return true;
                   const re = stemRe(name);
@@ -3306,7 +3379,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   const t = el && el.querySelector ? el.querySelector('.asset-title,.footer-title,[class*="asset-title"]') : null;
                   return t ? norm(t.textContent || '') : '';
                 };
-                const hasName = (el, name) => {
+                const hasName = (el, name) => nameVars(name).some(v => hasName1(el, v));
+                const hasName1 = (el, name) => {
                   const tt = titleOf(el);
                   if (tt && (tt === norm(name) || tt === stemOf(name))) return true;
                   return nameIn(labelOf(el), name)
@@ -3410,7 +3484,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   '[class*="tile-title"],[class*="asset-title"],[class*="name"],[class*="filename"]'
                 ));
                 const busyRe = /(^| )(uploading|mengunggah|processing|memproses|\d{1,3} ?%)( |$)/;
-                const tilesFor = name => titleEls.filter(el => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(name) + ' ')
+                const tilesFor = name => titleEls.filter(el => nameVars(name).some(v => (' ' + norm(el.textContent || '') + ' ').includes(' ' + norm(v) + ' '))
                   || nameIn(el.textContent || '', name))
                   .map(tileRootOf).filter(Boolean)
                   .filter(t => !uploadFailedIn(t));
@@ -3800,6 +3874,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                         handler.postDelayed({ uploadFlowReferences(0) }, 300L)
                     } else {
                         setTaskStatus("Persetujuan belum diberikan", "Batas waktu persetujuan tercapai. Setujui kartu pada halaman Flow lalu jalankan generate kembali.", false)
+                    }
+                }
+                "MANUAL_GENERATED" -> {
+                    if (!generationSubmitted) {
+                        generationSubmitted = true
+                        persistTaskState()
+                        taskResumeUploadView?.visibility = View.GONE
+                        setTaskStatus("Generate terdeteksi", "Hasil generate baru untuk prompt ini muncul di project Google Flow — upload dihentikan, memantau & mengunduh hasil…")
+                        monitorGenerationCompletion()
                     }
                 }
                 "REFERENCES_VERIFIED" -> {
