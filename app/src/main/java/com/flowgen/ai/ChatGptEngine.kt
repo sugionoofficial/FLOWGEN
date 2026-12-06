@@ -3,7 +3,9 @@ package com.flowgen.ai
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.net.Uri
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -90,15 +92,48 @@ object ChatGptEngine {
                 userAgentString = chatGptUserAgent(context)
             }
             webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
-            isFocusable = false
-            isFocusableInTouchMode = false
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    val cb = filePathCallback ?: return false
+                    val handler = fileChooser
+                    if (handler == null) { cb.onReceiveValue(null); return true }
+                    pendingFileCallback?.onReceiveValue(null)
+                    pendingFileCallback = cb
+                    handler(fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                    return true
+                }
+            }
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         webView = wv
         return wv
     }
+
+    /** Pemilih file (lampiran ChatGPT) yang disediakan layar Chat AI; argumen = boleh banyak file. */
+    var fileChooser: ((Boolean) -> Unit)? = null
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+
+    /** Hasil pemilih file dari layar Chat AI (null = batal). */
+    fun deliverFiles(uris: List<Uri>?) {
+        pendingFileCallback?.onReceiveValue(uris?.takeIf { it.isNotEmpty() }?.toTypedArray())
+        pendingFileCallback = null
+    }
+
+    /** Tombol kembali: mundur di halaman ChatGPT bila bisa. */
+    fun goBack(): Boolean {
+        val wv = webView ?: return false
+        if (state == State.Ready && wv.canGoBack()) { wv.goBack(); return true }
+        return false
+    }
+
+    fun reloadPage() { webView?.reload() }
 
     /** Layar Chat AI ditutup: jangan tahan Activity. */
     fun detach(context: Context) {
