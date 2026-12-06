@@ -343,29 +343,33 @@ private fun GoogleFlowGenerateContent(
             motionLengthMs = 0L
         }
     }
-    val imageReferencePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    // Generate Gambar / Video hanya menerima FOTO. Video (mp4) khusus Generate Motion
+    // (dipilih lewat VIDEO GERAKAN), jadi file video yang terpilih ditolak.
+    fun addImageReferences(uris: List<Uri>) {
+        var rejected = 0
         uris.forEach { uri ->
-            if (!references.contains(uri)) {
-                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                references.add(uri)
-                referenceNames.add(resolveReferenceDisplayName(context, uri))
-            }
+            if (references.contains(uri)) return@forEach
+            val name = resolveReferenceDisplayName(context, uri)
+            if (FlowReferenceTags.isVideo(context, uri, name)) { rejected++; return@forEach }
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            references.add(uri)
+            referenceNames.add(name)
+        }
+        if (rejected > 0) {
+            android.widget.Toast.makeText(
+                context,
+                "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Generate Motion.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
     }
+    val imageReferencePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> addImageReferences(uris) }
 
     val referencePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        uris.forEach { uri ->
-            if (!references.contains(uri)) {
-                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                references.add(uri)
-                referenceNames.add(resolveReferenceDisplayName(context, uri))
-            }
-        }
-    }
+    ) { uris -> addImageReferences(uris) }
 
     val frameStartPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -420,7 +424,9 @@ private fun GoogleFlowGenerateContent(
             readable.getOrNull(0)?.let { (u, n) -> frameStartUri = u; frameStartName = n }
             readable.getOrNull(1)?.let { (u, n) -> frameEndUri = u; frameEndName = n }
         } else {
-            readable.forEach { (u, n) -> references.add(u); referenceNames.add(n) }
+            // Referensi video (mp4) tidak dipakai di Generate Gambar / Video.
+            readable.filterNot { (u, n) -> FlowReferenceTags.isVideo(context, u, n) }
+                .forEach { (u, n) -> references.add(u); referenceNames.add(n) }
         }
         val dropped = maxOf(req.references.size, req.referenceNames.size) - readable.size
         val msg = buildString {
@@ -900,7 +906,7 @@ private fun GoogleFlowGenerateContent(
                         )
                     } else {
                     Button(
-                        onClick = { referencePicker.launch(arrayOf("image/*", "video/*")) },
+                        onClick = { referencePicker.launch(arrayOf("image/*")) },
                         modifier = Modifier.fillMaxWidth().height(32.dp),
                         contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
@@ -908,7 +914,7 @@ private fun GoogleFlowGenerateContent(
                     ) {
                         Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.size(5.dp))
-                        Text("UPLOAD IMAGE / VIDEO REFERENSI", fontSize = 9.sp)
+                        Text("UPLOAD IMAGE REFERENSI", fontSize = 9.sp)
                     }
                     if (referenceNames.isNotEmpty()) {
                         referenceNames.forEachIndexed { index, name ->
@@ -1045,10 +1051,12 @@ private fun GoogleFlowGenerateContent(
                         }
                         return@Button
                     }
-                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else references.toList()
+                    // Hanya foto: video (mp4) khusus Generate Motion.
+                    val imageRefIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else imageRefIdx.map { references[it] }
                     val taskRefNames: List<String> = if (framesMode) {
                         listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
-                    } else referenceNames.toList()
+                    } else imageRefIdx.map { referenceNames[it] }
                     onStartGoogleFlowGeneration(accountRef, buildTask(taskRefs, taskRefNames, prompt.trim(), ""))
                 },
                 enabled = selectedAccounts.isNotEmpty() && !motionPreparing &&
