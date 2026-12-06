@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,13 +112,100 @@ internal val CS_VIEWS = listOf(
     "three-quarter back-right view", "right side profile view", "three-quarter front-right view",
     "high-angle view from above", "low-angle view from below"
 )
-/** Susun prompt character sheet 10 sudut dalam SATU gambar (bukan 5+5). */
-internal fun buildCharacterSheetPrompt(refCount: Int, description: String, style: CsStyle, extra: String): String {
+/** Jenis tata letak character sheet (semua 10 panel dalam SATU gambar 16:9). */
+internal enum class CsLayout(val label: String, val desc: String, val skill: String, val panels: List<String>) {
+    TURNAROUND(
+        "10 Sudut", "Grid 2×5 full body", "character_sheet_10",
+        listOf("Depan", "3/4 kiri", "Profil kiri", "3/4 blk kiri", "Belakang", "3/4 blk kanan", "Profil kanan", "3/4 kanan", "Atas", "Bawah")
+    ),
+    HERO(
+        "Full Body 1+9", "1 besar + 9 kecil", "character_sheet_hero",
+        listOf("UTAMA (besar)", "3/4 kiri", "Profil kiri", "3/4 blk kiri", "Belakang", "3/4 blk kanan", "Profil kanan", "3/4 kanan", "Atas", "Bawah")
+    ),
+    DETAIL(
+        "Wajah 6 + Body 4", "Fokus detail area", "character_sheet_detail",
+        listOf("Mata & alis", "Bibir", "Rambut", "Wajah full", "Profil kiri", "Profil kanan", "Dada", "Tangan", "Pinggul", "Full body")
+    )
+}
+
+/** 9 sudut kecil untuk layout HERO (selain tampilan utama depan). */
+private val CS_HERO_SMALL = CS_VIEWS.drop(1)
+
+/** Subjek prompt dari foto referensi / deskripsi. */
+private fun csSubject(refCount: Int, description: String): String {
     val desc = description.trim().trimEnd('.')
-    val subject = if (refCount > 0) {
+    return if (refCount > 0) {
         val tags = (1..refCount).joinToString(" and ") { "@image$it" }
         "the character shown in $tags" + if (desc.isNotEmpty()) " ($desc)" else ""
     } else desc.ifEmpty { "an original character" }
+}
+
+private fun StringBuilder.csTail(style: CsStyle, extra: String) {
+    append(style.prompt)
+    val e = extra.trim()
+    if (e.isNotEmpty()) append(" Additional details: ").append(e.trimEnd('.')).append('.')
+}
+
+/** Prompt sesuai layout terpilih. */
+internal fun buildCharacterSheetPrompt(layout: CsLayout, refCount: Int, description: String, style: CsStyle, extra: String): String =
+    when (layout) {
+        CsLayout.TURNAROUND -> buildCharacterSheetPrompt(refCount, description, style, extra)
+        CsLayout.HERO -> buildHeroSheetPrompt(refCount, description, style, extra)
+        CsLayout.DETAIL -> buildDetailSheetPrompt(refCount, description, style, extra)
+    }
+
+/** Layout 1 tampilan full body besar + 9 tampilan kecil dalam satu gambar 16:9. */
+internal fun buildHeroSheetPrompt(refCount: Int, description: String, style: CsStyle, extra: String): String {
+    val subject = csSubject(refCount, description)
+    val small = CS_HERO_SMALL.mapIndexed { i, v -> "${i + 2}. $v" }.joinToString(", ")
+    return buildString {
+        append("Character design reference sheet of $subject. ")
+        append("Wide horizontal 16:9 landscape image. ")
+        append("ONE single image with exactly 10 views of the same character on a ${style.background}: ")
+        append("on the left side, ONE LARGE hero panel taking about 40 percent of the image width and the full image height, ")
+        append("showing the character in a full-body front view from head to feet, standing in a confident neutral pose, labeled 1. ")
+        append("On the right side, 9 SMALL panels arranged in a neat grid of 3 rows and 3 columns with equal spacing, ")
+        append("each showing the whole body from head to feet, left to right and top to bottom: $small. ")
+        append("Same neutral standing pose in the small views, arms relaxed slightly away from the body. ")
+        append("Exactly the same character in all 10 views: identical outfit, colors, hairstyle, body proportions, accessories and details. ")
+        append("Even lighting, clean thin gaps between panels, a small number label 1 to 10 for each view, no other text, no duplicated or missing views. ")
+        csTail(style, extra)
+    }
+}
+
+/** Layout 6 fokus detail kepala + 4 fokus area tubuh dalam satu gambar 16:9. */
+internal fun buildDetailSheetPrompt(refCount: Int, description: String, style: CsStyle, extra: String): String {
+    val subject = csSubject(refCount, description)
+    val head = listOf(
+        "extreme close-up of the eyes and eyebrows",
+        "extreme close-up of the lips and mouth",
+        "close-up of the hair and hairstyle seen from behind at a slight angle",
+        "front head-and-shoulders portrait close-up",
+        "left side profile head close-up",
+        "right side profile head close-up"
+    ).mapIndexed { i, v -> "${i + 1}. $v" }.joinToString(", ")
+    val body = listOf(
+        "close-up of the chest and upper torso area wearing the same outfit",
+        "close-up of both hands and fingers",
+        "close-up of the waist and hips area wearing the same outfit",
+        "full-body front view from head to feet"
+    ).mapIndexed { i, v -> "${i + 7}. $v" }.joinToString(", ")
+    return buildString {
+        append("Character detail reference sheet of $subject. ")
+        append("Wide horizontal 16:9 landscape image. ")
+        append("ONE single image containing exactly 10 panels of the same character on a ${style.background}, arranged in 2 rows: ")
+        append("Top row: 6 equal square detail panels focused on the head, left to right: $head. ")
+        append("Bottom row: 4 equal wider panels focused on the body, left to right: $body. ")
+        append("Exactly the same character in every panel: identical skin tone, eye color, eyebrow shape, lip shape, hair color and hairstyle, outfit, colors and accessories. ")
+        append("Fully clothed, tasteful and non-revealing, neutral relaxed expression and pose, sharp focus on the detail of each panel. ")
+        append("Even lighting, clean thin gaps between panels, a small number label 1 to 10 for each panel, no other text, no duplicated or missing panels. ")
+        csTail(style, extra)
+    }
+}
+
+/** Susun prompt character sheet 10 sudut dalam SATU gambar (bukan 5+5). */
+internal fun buildCharacterSheetPrompt(refCount: Int, description: String, style: CsStyle, extra: String): String {
+    val subject = csSubject(refCount, description)
     val top = CS_VIEWS.take(5).mapIndexed { i, v -> "${i + 1}. $v" }.joinToString(", ")
     val bottom = CS_VIEWS.drop(5).mapIndexed { i, v -> "${i + 6}. $v" }.joinToString(", ")
     return buildString {
@@ -130,9 +218,7 @@ internal fun buildCharacterSheetPrompt(refCount: Int, description: String, style
         append("Same neutral standing pose in every view, arms relaxed slightly away from the body, the whole body visible from head to feet in each view. ")
         append("Exactly the same character in all 10 views: identical outfit, colors, hairstyle, body proportions, accessories and details. ")
         append("Consistent scale and height across all views, even lighting, a small number label 1 to 10 under each view, no other text, no duplicated or missing views. ")
-        append(style.prompt)
-        val e = extra.trim()
-        if (e.isNotEmpty()) append(" Additional details: ").append(e.trimEnd('.')).append('.')
+        csTail(style, extra)
     }
 }
 
@@ -164,6 +250,7 @@ fun CharacterSheetScreen(
     var description by remember { mutableStateOf("") }
     var extra by remember { mutableStateOf("") }
     var style by remember { mutableStateOf(CsStyle.REALISTIC) }
+    var layout by remember { mutableStateOf(CsLayout.TURNAROUND) }
     var model by remember { mutableStateOf(CS_MODELS.first()) }
     var output by remember { mutableStateOf(1) }
     var accountMenu by remember { mutableStateOf(false) }
@@ -201,7 +288,7 @@ fun CharacterSheetScreen(
         }
     }
 
-    val prompt = buildCharacterSheetPrompt(refs.size, description, style, extra)
+    val prompt = buildCharacterSheetPrompt(layout, refs.size, description, style, extra)
     val canGenerate = slot != null && (refs.isNotEmpty() || description.isNotBlank())
 
     fun generate() {
@@ -230,7 +317,7 @@ fun CharacterSheetScreen(
             .put("credits", 0)
             .put("frameRoles", JSONArray())
             .put("prompt", prompt)
-            .put("skill", "character_sheet_10")
+            .put("skill", layout.skill)
             .put("strictRatio", true)
             .put("account", account.email.ifBlank { "Akun #${account.slot + 1}" })
             .put("accountSlot", account.slot)
@@ -238,9 +325,10 @@ fun CharacterSheetScreen(
             .put("referenceNames", JSONArray(refNames.toList()))
             .toString()
         onStartGoogleFlowGeneration("slot:${account.slot}", task)
-        CsActiveTask.save(context, newTaskId, style.label)
+        val taskLabel = "${layout.label} • ${style.label}"
+        CsActiveTask.save(context, newTaskId, taskLabel)
         activeTask = newTaskId
-        activeStyle = style.label
+        activeStyle = taskLabel
         activeAt = System.currentTimeMillis()
         loadingHidden = false
     }
@@ -251,8 +339,8 @@ fun CharacterSheetScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text("Character Sheet 10 Sudut", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("10 sudut pandang dalam 1 gambar · Google Flow", color = CsMuted, fontSize = 9.sp)
+                    Text("Character Sheet", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("${layout.label} · 10 panel dalam 1 gambar 16:9 · Google Flow", color = CsMuted, fontSize = 9.sp)
                 }
             }
             Column(
@@ -335,7 +423,7 @@ fun CharacterSheetScreen(
                         }
                     }
                     Text(
-                        if (refs.isEmpty()) "Tanpa foto, karakter dibuat dari deskripsi." else "Karakter di foto dijadikan acuan untuk ke-10 sudut.",
+                        if (refs.isEmpty()) "Tanpa foto, karakter dibuat dari deskripsi." else "Karakter di foto dijadikan acuan untuk ke-10 panel.",
                         color = CsMuted, fontSize = 9.sp
                     )
                 }
@@ -345,6 +433,35 @@ fun CharacterSheetScreen(
                     CsField(description, { description = it.take(600) }, "Contoh: wanita muda, rambut hitam sebahu, jaket kulit merah, celana jeans, sepatu boots", 3)
                     Text("Tambahan (opsional)", color = CsMuted, fontSize = 10.sp)
                     CsField(extra, { extra = it.take(300) }, "Contoh: membawa ransel, ekspresi tersenyum", 2)
+                }
+
+                // Jenis sheet
+                CsSection("JENIS SHEET") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CsLayout.entries.forEach { l ->
+                            Surface(
+                                onClick = { layout = l },
+                                color = if (layout == l) CsAccent else CsPanelAlt,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.weight(1f).height(78.dp)
+                            ) {
+                                Column(
+                                    Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    CsLayoutPreview(l, if (layout == l) Color.White else CsMuted)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(l.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(l.desc, color = Color.White.copy(alpha = 0.75f), fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        layout.panels.mapIndexed { i, p -> "${i + 1}. $p" }.joinToString(" · "),
+                        color = CsMuted, fontSize = 8.sp, lineHeight = 11.sp
+                    )
                 }
 
                 // Gaya
@@ -375,7 +492,7 @@ fun CharacterSheetScreen(
                         Text("Output", color = CsMuted, fontSize = 10.sp)
                         (1..4).forEach { n -> CsChip("$n", output == n) { output = n } }
                     }
-                    Text("Nano banana pro disarankan agar 10 sudut tersusun rapi & konsisten.", color = CsMuted, fontSize = 9.sp)
+                    Text("Nano banana pro disarankan agar 10 panel tersusun rapi & konsisten.", color = CsMuted, fontSize = 9.sp)
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -402,7 +519,7 @@ fun CharacterSheetScreen(
                     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("GENERATE CHARACTER SHEET · ${style.label.uppercase()}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("GENERATE · ${layout.label.uppercase()} · ${style.label.uppercase()}", maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -467,5 +584,44 @@ private fun CsField(value: String, onChange: (String) -> Unit, placeholder: Stri
             cursorBrush = SolidColor(CsAccent),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+/** Miniatur tata letak 16:9 untuk tombol pilihan jenis sheet. */
+@Composable
+private fun CsLayoutPreview(layout: CsLayout, tint: Color) {
+    val cell = tint.copy(alpha = 0.55f)
+    val gap = 1.5.dp
+    Box(
+        Modifier.width(48.dp).height(27.dp).clip(RoundedCornerShape(3.dp))
+            .border(1.dp, tint.copy(alpha = 0.7f), RoundedCornerShape(3.dp)).padding(2.dp)
+    ) {
+        when (layout) {
+            CsLayout.TURNAROUND -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                repeat(2) {
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        repeat(5) { Box(Modifier.weight(1f).fillMaxHeight().background(cell, RoundedCornerShape(1.dp))) }
+                    }
+                }
+            }
+            CsLayout.HERO -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                Box(Modifier.weight(0.4f).fillMaxHeight().background(tint.copy(alpha = 0.85f), RoundedCornerShape(1.dp)))
+                Column(Modifier.weight(0.6f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(3) {
+                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().background(cell, RoundedCornerShape(1.dp))) }
+                        }
+                    }
+                }
+            }
+            CsLayout.DETAIL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(6) { Box(Modifier.weight(1f).fillMaxHeight().background(tint.copy(alpha = 0.8f), RoundedCornerShape(1.dp))) }
+                }
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().background(cell, RoundedCornerShape(1.dp))) }
+                }
+            }
+        }
     }
 }

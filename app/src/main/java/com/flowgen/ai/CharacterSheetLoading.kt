@@ -183,7 +183,7 @@ internal fun CharacterSheetLoadingOverlay(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("CHARACTER SHEET", color = LdGold, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("10 sudut • $styleLabel • 16:9", color = LdMuted, fontSize = 10.sp)
+                    Text("$styleLabel • 16:9", color = LdMuted, fontSize = 10.sp)
                 }
                 val el = ((if (finished) (mine?.updatedAt ?: now) else now) - (mine?.startedAt ?: startedAt)).coerceAtLeast(0L) / 1000L
                 Surface(color = LdPanel, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))) {
