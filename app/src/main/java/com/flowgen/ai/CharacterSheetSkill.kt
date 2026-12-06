@@ -32,11 +32,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -108,11 +109,6 @@ internal val CS_VIEWS = listOf(
     "three-quarter back-right view", "right side profile view", "three-quarter front-right view",
     "high-angle view from above", "low-angle view from below"
 )
-private val CS_VIEW_LABELS = listOf(
-    "Depan", "3/4 depan kiri", "Samping kiri", "3/4 belakang kiri", "Belakang",
-    "3/4 belakang kanan", "Samping kanan", "3/4 depan kanan", "Dari atas", "Dari bawah"
-)
-
 /** Susun prompt character sheet 10 sudut dalam SATU gambar (bukan 5+5). */
 internal fun buildCharacterSheetPrompt(refCount: Int, description: String, style: CsStyle, extra: String): String {
     val desc = description.trim().trimEnd('.')
@@ -124,6 +120,7 @@ internal fun buildCharacterSheetPrompt(refCount: Int, description: String, style
     val bottom = CS_VIEWS.drop(5).mapIndexed { i, v -> "${i + 6}. $v" }.joinToString(", ")
     return buildString {
         append("Character turnaround reference sheet of $subject. ")
+        append("Wide horizontal 16:9 landscape image. ")
         append("ONE single image containing exactly 10 full-body views of the same character, arranged in a neat grid of ")
         append("2 rows and 5 columns with equal spacing, on a ${style.background}. ")
         append("Top row, left to right: $top. ")
@@ -167,7 +164,7 @@ fun CharacterSheetScreen(
     var style by remember { mutableStateOf(CsStyle.REALISTIC) }
     var model by remember { mutableStateOf(CS_MODELS.first()) }
     var output by remember { mutableStateOf(1) }
-    var showPrompt by remember { mutableStateOf(false) }
+    var accountMenu by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
@@ -213,6 +210,7 @@ fun CharacterSheetScreen(
             .put("frameRoles", JSONArray())
             .put("prompt", prompt)
             .put("skill", "character_sheet_10")
+            .put("strictRatio", true)
             .put("account", account.email.ifBlank { "Akun #${account.slot + 1}" })
             .put("accountSlot", account.slot)
             .put("references", JSONArray(refs.map { it.toString() }))
@@ -240,9 +238,38 @@ fun CharacterSheetScreen(
                     if (accounts.isEmpty()) {
                         Text("Belum ada akun. Tambahkan akun Google Flow di menu Akun.", color = CsMuted, fontSize = 10.sp)
                     } else {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            accounts.forEach { a ->
-                                CsChip(a.email.ifBlank { "Akun #${a.slot + 1}" }, slot == a.slot) { slot = a.slot }
+                        val cur = accounts.firstOrNull { it.slot == slot }
+                        Box {
+                            Row(
+                                Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(8.dp)).background(CsPanelAlt)
+                                    .clickable { accountMenu = true }.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        cur?.let { it.email.ifBlank { "Akun #${it.slot + 1} • belum login" } } ?: "Pilih akun",
+                                        color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (cur != null && cur.credit.isNotBlank()) Text("Credit ${cur.credit}", color = CsGreen, fontSize = 8.sp, maxLines = 1)
+                                }
+                                Icon(Icons.Default.ArrowDropDown, null, tint = CsMuted, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(
+                                expanded = accountMenu,
+                                onDismissRequest = { accountMenu = false },
+                                modifier = Modifier.background(CsPanelAlt)
+                            ) {
+                                accounts.forEach { a ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(a.email.ifBlank { "Akun #${a.slot + 1} • belum login" }, color = if (a.slot == slot) CsAccent else Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (a.credit.isNotBlank()) Text("Credit ${a.credit}", color = CsMuted, fontSize = 8.sp)
+                                            }
+                                        },
+                                        onClick = { slot = a.slot; accountMenu = false }
+                                    )
+                                }
                             }
                         }
                     }
@@ -313,23 +340,6 @@ fun CharacterSheetScreen(
                     }
                 }
 
-                // Susunan sudut
-                CsSection("10 SUDUT · 1 GAMBAR 16:9") {
-                    listOf(0, 5).forEach { start ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            (start until start + 5).forEach { i ->
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(CsPanelAlt).padding(vertical = 5.dp, horizontal = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text("${i + 1}", color = CsGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    Text(CS_VIEW_LABELS[i], color = Color.White, fontSize = 7.sp, maxLines = 2, lineHeight = 9.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Model & output
                 CsSection("MODEL & JUMLAH") {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -342,14 +352,6 @@ fun CharacterSheetScreen(
                     Text("Nano banana pro disarankan agar 10 sudut tersusun rapi & konsisten.", color = CsMuted, fontSize = 9.sp)
                 }
 
-                // Prompt
-                CsSection("PROMPT") {
-                    Row(Modifier.fillMaxWidth().clickable { showPrompt = !showPrompt }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (showPrompt) "Sembunyikan prompt" else "Lihat prompt yang dikirim", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        Icon(if (showPrompt) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = CsMuted, modifier = Modifier.size(18.dp))
-                    }
-                    if (showPrompt) Text(prompt, color = CsMuted, fontSize = 9.sp, lineHeight = 12.sp)
-                }
                 Spacer(Modifier.height(6.dp))
             }
 
