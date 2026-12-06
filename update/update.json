@@ -1,11 +1,11 @@
 {
-  "versionCode": 124,
-  "versionName": "0.5.11",
+  "versionCode": 125,
+  "versionName": "0.5.12",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Character Sheet kini punya animasi loading premium: cincin progres bergradien, persen progres langsung dari Google Flow, grid 10 sudut yang menyala bertahap, tahapan proses, waktu berjalan, tombol Batal & Sembunyikan (bilah mini progres).",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.11/flowgen-0.5.11.apk",
-  "sha256": "048a18ef6f1d04fd05c9cee1e56c0123920686459d5f2181bdedf9ac3f017a50",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.11",
-  "updatedAt": "2026-12-06T12:59:47Z"
+  "releaseNotes": "Character Sheet kini punya pilihan jenis sheet: 10 Sudut (grid 2×5), Full Body 1+9 (1 tampilan besar + 9 kecil), dan Wajah 6 + Body 4 (mata & alis, bibir, rambut, wajah full, profil kiri, profil kanan, dada, tangan, pinggul, full body). Semua dalam 1 gambar 16:9.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.12/flowgen-0.5.12.apk",
+  "sha256": "1f549fb8f261a884a17f5b6095f55f7afcd4d20627ed8d26609d41bac272b41d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.12",
+  "updatedAt": "2026-12-06T13:30:17Z"
 }
