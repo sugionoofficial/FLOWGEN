@@ -1,11 +1,11 @@
 {
-  "versionCode": 126,
-  "versionName": "0.5.13",
+  "versionCode": 127,
+  "versionName": "0.5.14",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Chat AI kini memakai ChatGPT dengan tampilan FLOWGEN sendiri (status online, saran, jawaban rapi + blok kode, salin, stop, chat baru). Admin Center → Provider: blok ChatGPT baru, tambah banyak akun lewat login Google seperti biasa; akun dipakai bergiliran.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.13/flowgen-0.5.13.apk",
-  "sha256": "095ac0443b0e07c4553ebbbce68b07c4e31f9b07678ca87002a7097617bee978",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.13",
-  "updatedAt": "2026-12-06T14:14:22Z"
+  "releaseNotes": "Chat AI kini langsung menampilkan halaman ChatGPT asli (akun dari Admin Center, dipakai bergiliran). Mendukung lampiran file dan tombol kembali.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.14/flowgen-0.5.14.apk",
+  "sha256": "5cb7429fbf4ddfd9d7974e620caf1c8d28cc8c2b921b348ef57f512ee123554b",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.14",
+  "updatedAt": "2026-12-06T14:36:55Z"
 }
