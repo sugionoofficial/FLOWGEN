@@ -1085,7 +1085,8 @@ private fun FlowGenApp(
                         updateAvailable = updateAvailable,
                         onUpdateClick = onUpdateClick,
                         hasActiveSubscription = hasActiveSubscription,
-                        onRequireSubscription = { showSubscriptionGate = true }
+                        onRequireSubscription = { showSubscriptionGate = true },
+                        onOpenHistory = { selectedTab = Tab.History }
                     )
                     Tab.ChatAI -> if (!hasActiveSubscription) {
                         // Chat AI requires an active subscription — show the gate.
@@ -1889,8 +1890,22 @@ private fun CreateScreen(
     updateAvailable: Boolean = false,
     onUpdateClick: () -> Unit = {},
     hasActiveSubscription: Boolean = true,
-    onRequireSubscription: () -> Unit = {}
+    onRequireSubscription: () -> Unit = {},
+    onOpenHistory: () -> Unit = {}
 ) {
+    // Generate → Freebeat Music (halaman premium generate musik).
+    var showFreebeat by remember { mutableStateOf(FreebeatUiState.open) }
+    val musicAllowed = hasActiveSubscription || FlowGenSession.isStaff
+    if (showFreebeat) {
+        FreebeatMusicScreen(
+            padding = padding,
+            onBack = { FreebeatUiState.open = false; showFreebeat = false },
+            hasActiveSubscription = musicAllowed,
+            onRequireSubscription = onRequireSubscription,
+            onOpenHistory = onOpenHistory
+        )
+        return
+    }
     GoogleFlowGenerateScreen(
         padding = padding,
         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
@@ -1898,7 +1913,10 @@ private fun CreateScreen(
         updateAvailable = updateAvailable,
         onUpdateClick = onUpdateClick,
         hasActiveSubscription = hasActiveSubscription,
-        onRequireSubscription = onRequireSubscription
+        onRequireSubscription = onRequireSubscription,
+        onOpenFreebeat = {
+            if (musicAllowed) { FreebeatUiState.open = true; showFreebeat = true } else onRequireSubscription()
+        }
     )
 }
 

@@ -68,6 +68,7 @@ import io.ktor.http.contentType
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
@@ -102,7 +103,13 @@ private data class HistoryEntry(
     val resolution: String = "",
     val videoMode: String = "",
     val references: List<String> = emptyList(),
-    val referenceNames: List<String> = emptyList()
+    val referenceNames: List<String> = emptyList(),
+    /** Freebeat Music: judul, sampul, durasi & mode. */
+    val musicTitle: String = "",
+    val musicCover: String = "",
+    val musicDurationMs: Long = 0L,
+    val musicInstrumental: Boolean = false,
+    val musicError: String = ""
 )
 
 /** Ambil parameter generate dari metadata riwayat. */
@@ -111,8 +118,14 @@ private fun HistoryEntry.withParams(meta: org.json.JSONObject?): HistoryEntry {
     fun strings(key: String) = meta.optJSONArray(key)?.let { a ->
         (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { it.isNotBlank() && it != "null" } }
     }.orEmpty()
+    fun str(key: String) = meta.optString(key).takeUnless { it == "null" }.orEmpty()
     return copy(
-        model = meta.optString("model"),
+        model = meta.optString("model").takeUnless { it.isBlank() || it == "null" } ?: str("model_name"),
+        musicTitle = str("title"),
+        musicCover = str("cover_url").takeIf { it.startsWith("https://") }.orEmpty(),
+        musicDurationMs = meta.optLong("duration_ms", 0L),
+        musicInstrumental = meta.optBoolean("instrumental", false),
+        musicError = str("error"),
         ratio = meta.optString("ratio"),
         output = meta.optInt("output_count", 1).coerceAtLeast(1),
         duration = meta.optString("duration").filter(Char::isDigit).take(3).toIntOrNull() ?: 0,
@@ -406,7 +419,7 @@ fun GenerationHistoryScreen(
     /** Dipanggil setelah USE: buka halaman Generate. */
     onReuse: () -> Unit = {}
 ) {
-    var category by remember { mutableStateOf("image") }
+    var category by remember { mutableStateOf(if (MusicHistoryNav.consume()) "music" else "image") }
     var pageSize by remember { mutableIntStateOf(50) }
     var page by remember { mutableIntStateOf(1) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -568,7 +581,9 @@ fun GenerationHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
-                    if (item.isBulk) {
+                    if (item.type.equals("music", true)) {
+                        MusicHistoryCard(item, offsetLabel(page, pageSize, index), onCopy = { copyPrompt(item) })
+                    } else if (item.isBulk) {
                         BulkHistoryCard(
                             item, offsetLabel(page, pageSize, index),
                             onCopy = { copyPrompt(item) }, onUse = { reuse(item) }
@@ -925,6 +940,135 @@ private fun HistoryAutoRefreshToggle(on: Boolean, onToggle: () -> Unit) {
                 color = if (on) green else HistoryMuted,
                 fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp
             )
+        }
+    }
+}
+
+/**
+ * Kartu riwayat Freebeat Music: sampul, judul, model, pemutar play/pause + unduh.
+ * Baris yang masih diproses dipantau langsung lewat Freebeat (status), dan URL
+ * audio yang kedaluwarsa bisa diperbarui (refresh).
+ */
+@Composable
+private fun MusicHistoryCard(item: HistoryEntry, number: Int, onCopy: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var live by remember(item.id) { mutableStateOf<com.flowgen.ai.account.FreebeatMusic?>(null) }
+    var refreshing by remember(item.id) { mutableStateOf(false) }
+    val rawStatus = (live?.status ?: item.status).lowercase()
+    val processing = rawStatus == "processing" || rawStatus == "queued"
+    val display = when {
+        live == null -> item.displayStatus
+        processing -> "PROCESSING"
+        rawStatus == "success" -> "SUCCESS"
+        rawStatus == "cancelled" -> "CANCELLED"
+        rawStatus == "expired" -> "EXPIRED"
+        else -> "FAILED"
+    }
+    // Pantau baris yang masih diproses (juga yang "terhenti" karena aplikasi ditutup).
+    LaunchedEffect(item.id, processing) {
+        if (!processing) return@LaunchedEffect
+        var failures = 0
+        while (failures < 6) {
+            runCatching { com.flowgen.ai.account.FreebeatRepository.status(item.id) }
+                .onSuccess { live = it; failures = 0; if (it.done) return@LaunchedEffect }
+                .onFailure { failures++ }
+            kotlinx.coroutines.delay(6_000L)
+        }
+    }
+    val urls = live?.audioUrls?.takeIf { it.isNotEmpty() } ?: item.resultUrls
+    val title = live?.title?.ifBlank { null } ?: item.musicTitle
+    val cover = live?.coverUrl?.ifBlank { null } ?: item.musicCover
+    val model = live?.modelName?.ifBlank { null } ?: item.model
+    val duration = live?.durationMs?.takeIf { it > 0 } ?: item.musicDurationMs
+    val errorText = live?.error?.ifBlank { null } ?: item.musicError
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HistoryPanel),
+        shape = RoundedCornerShape(13.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("#$number", color = FreebeatPink, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.size(6.dp))
+                Text("FREEBEAT", color = FreebeatCyan, fontSize = 8.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                HistoryStatusPill(display)
+            }
+            Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
+            val parts = listOfNotNull(
+                model.takeIf { it.isNotBlank() },
+                if (item.musicInstrumental) "Instrumental" else "Vokal",
+                duration.takeIf { it > 0 }?.let { formatTime(it) }
+            )
+            Text(parts.joinToString(" • "), color = HistoryMuted, fontSize = 9.sp, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                if (rawStatus == "success") {
+                    Surface(
+                        onClick = {
+                            if (!refreshing) scope.launch {
+                                refreshing = true
+                                runCatching { com.flowgen.ai.account.FreebeatRepository.refresh(item.id) }
+                                    .onSuccess {
+                                        live = it
+                                        android.widget.Toast.makeText(context, "URL audio diperbarui.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure {
+                                        android.widget.Toast.makeText(context, it.message ?: "Gagal memperbarui URL.", android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                refreshing = false
+                            }
+                        },
+                        color = Color(0xFF26262E), shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Text(
+                            if (refreshing) "MEMPERBARUI…" else "REFRESH URL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(Modifier.size(5.dp))
+                }
+                Surface(onClick = onCopy, color = Color(0xFF26262E), shape = RoundedCornerShape(7.dp)) {
+                    Text(
+                        "COPY", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            when {
+                rawStatus == "success" && urls.isNotEmpty() -> urls.forEachIndexed { i, url ->
+                    androidx.compose.runtime.key(url) {
+                        MusicPlayerCard(
+                            key = item.id + "#" + i,
+                            url = url,
+                            title = title.ifBlank { "Freebeat Music" } + if (urls.size > 1) " (${i + 1})" else "",
+                            subtitle = model.ifBlank { "Freebeat" },
+                            coverUrl = cover,
+                            durationHintMs = duration,
+                            onRefreshUrl = {
+                                val fresh = com.flowgen.ai.account.FreebeatRepository.refresh(item.id)
+                                live = fresh
+                                fresh.audioUrls.getOrNull(i)
+                            }
+                        )
+                    }
+                }
+                processing -> Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF1C1626), RoundedCornerShape(10.dp)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MusicCover(cover, spinning = true, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.size(10.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Musik sedang dibuat Freebeat…", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        MusicEqualizer(active = true, modifier = Modifier.fillMaxWidth().height(14.dp), bars = 22, color = FreebeatCyan)
+                    }
+                }
+                rawStatus != "success" && errorText.isNotBlank() ->
+                    Text(errorText, color = HistoryRed, fontSize = 10.sp, maxLines = 3)
+            }
         }
     }
 }
