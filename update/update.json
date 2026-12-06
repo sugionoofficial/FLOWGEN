@@ -1,11 +1,11 @@
 {
-  "versionCode": 120,
-  "versionName": "0.5.7",
+  "versionCode": 121,
+  "versionName": "0.5.8",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Skill baru: Character Sheet 10 Sudut — 10 sudut pandang dalam 1 gambar (grid 2×5, bukan 5+5), pilihan gaya Realistis / Anime / Sketsa, foto referensi opsional + deskripsi, langsung generate di Google Flow.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.7/flowgen-0.5.7.apk",
-  "sha256": "bc0e3c1c3cb7b08eb73c2f92119521d560804e9ce6a60eb9121dd047cb04221d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.7",
-  "updatedAt": "2026-12-06T08:19:04Z"
+  "releaseNotes": "Character Sheet: hasil kini wajib 16:9 (pemilihan rasio di Google Flow diperbaiki, tidak lagi jatuh ke 9:16). Halaman lebih ringkas — susunan 10 sudut & prompt berjalan di balik layar, pemilihan akun berupa dropdown.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.8/flowgen-0.5.8.apk",
+  "sha256": "41c4e7f4695e500188740aba1048642ce3ee084faebfe7021b3a92a61f33cf40",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.8",
+  "updatedAt": "2026-12-06T08:48:35Z"
 }
