@@ -1,11 +1,11 @@
 {
-  "versionCode": 128,
-  "versionName": "0.5.15",
+  "versionCode": 129,
+  "versionName": "0.5.16",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Chat AI: menu Log out di profil ChatGPT disembunyikan dan tidak bisa diklik (termasuk log out semua perangkat), permintaan logout juga diblokir.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.15/flowgen-0.5.15.apk",
-  "sha256": "14555db098168c2def325bb1e767e11fb448e7a41b172ec7615ed0bc81cd42a9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.15",
-  "updatedAt": "2026-12-06T15:06:15Z"
+  "releaseNotes": "Generate Gambar, Generate Video, dan Bulk Flow kini hanya menerima foto sebagai referensi. Video/MP4 khusus untuk Generate Motion.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.16/flowgen-0.5.16.apk",
+  "sha256": "0daadfdc9dcf08217b7c6d7083ebe70c69762497dbf67fba0c5363ddc666d35d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.16",
+  "updatedAt": "2026-12-06T15:30:42Z"
 }
