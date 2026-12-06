@@ -1094,7 +1094,7 @@ private fun FlowGenApp(
                             onOpenSubscription = { selectedTab = Tab.Langganan }
                         )
                     } else {
-                        PlaceholderScreen(padding, "Chat AI", "Asisten chat AI untuk membantu membuat prompt dan perencanaan. Fitur ini sedang dalam tahap pengembangan.")
+                        ChatAiScreen(padding)
                     }
                     Tab.History -> if (remoteConfig.history) {
                         GenerationHistoryScreen(padding, onReuse = { selectedTab = Tab.Generate })

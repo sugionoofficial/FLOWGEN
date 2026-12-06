@@ -181,6 +181,8 @@ internal fun AdminProviderSection() {
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            // Provider ChatGPT (login Google, banyak akun) — blok ringkas, ditekan → muncul ke bawah.
+            item(key = "chatgpt_provider") { ChatGptProviderBlock() }
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PvPanel).padding(10.dp),
