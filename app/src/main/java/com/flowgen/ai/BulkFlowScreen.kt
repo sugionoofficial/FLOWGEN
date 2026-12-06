@@ -652,7 +652,16 @@ fun BulkFlowScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             val cur = item.value
-            val newOnes = uris.filterNot { cur.references.contains(it) }
+            // Hanya foto: video (mp4) khusus Generate Motion.
+            val picked = uris.filterNot { cur.references.contains(it) }
+            val newOnes = picked.filterNot { FlowReferenceTags.isVideo(context, it, resolveReferenceDisplayName(context, it)) }
+            if (newOnes.size < picked.size) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Generate Motion.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
             // Izin baca permanen agar referensi bisa dipakai ulang dari History (USE).
             newOnes.forEach { uri ->
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -994,7 +1003,7 @@ fun BulkFlowScreen(
                 creditCap = creditCap,
                 onChange = ::updateItem,
                 onAddReference = {
-                    refPicker.launch(arrayOf("image/*", "video/*"))
+                    refPicker.launch(arrayOf("image/*"))
                 }
             )
         }
@@ -1674,7 +1683,7 @@ private fun BulkReferenceSection(
         ) {
             Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp), tint = BulkAccent)
             Spacer(Modifier.size(5.dp))
-            Text(if (framesMode) "UPLOAD FRAME AWAL (lalu frame akhir, opsional)" else "UPLOAD REFERENSI (dari mana saja)", fontSize = 9.sp)
+            Text(if (framesMode) "UPLOAD FRAME AWAL (lalu frame akhir, opsional)" else "UPLOAD FOTO REFERENSI", fontSize = 9.sp)
         }
         return
     }
@@ -1801,8 +1810,12 @@ private fun buildBulkTaskIntent(context: Context, slot: Int, chunk: List<BulkBat
     val duration = if (isVideo) item.videoDuration().toString() else ""
     val framesMode = isVideo && item.videoMode == FlowVideoMode.FRAMES
     // Mode Frames: foto 1 = frame awal, foto 2 = frame akhir.
-    val refs = if (framesMode) item.references.take(2) else item.references
-    val refNames = if (framesMode) item.referenceNames.take(2) else item.referenceNames
+    // Hanya foto: video (mp4) khusus Generate Motion.
+    val imgIdx = item.references.indices.filter { !FlowReferenceTags.isVideo(context, item.references[it], item.referenceNames.getOrNull(it).orEmpty()) }
+    val imgRefs = imgIdx.map { item.references[it] }
+    val imgNames = imgIdx.map { item.referenceNames.getOrNull(it).orEmpty() }
+    val refs = if (framesMode) imgRefs.take(2) else imgRefs
+    val refNames = if (framesMode) imgNames.take(2) else imgNames
     val taskJson = JSONObject()
         .put("taskId", UUID.randomUUID().toString())
         .put("bulkId", BulkFlowController.bulkId)
