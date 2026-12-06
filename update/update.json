@@ -1,11 +1,11 @@
 {
-  "versionCode": 119,
-  "versionName": "0.5.6",
+  "versionCode": 120,
+  "versionName": "0.5.7",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Upscale foto: hasil AI kini mulus tanpa garis-garis kotak.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.6/flowgen-0.5.6.apk",
-  "sha256": "5bd9141eb001ce460a22987a2cea1038d56d04fe21d22bd7aa76ef8335a0216c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.6",
-  "updatedAt": "2026-12-05T17:06:01Z"
+  "releaseNotes": "Skill baru: Character Sheet 10 Sudut — 10 sudut pandang dalam 1 gambar (grid 2×5, bukan 5+5), pilihan gaya Realistis / Anime / Sketsa, foto referensi opsional + deskripsi, langsung generate di Google Flow.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.7/flowgen-0.5.7.apk",
+  "sha256": "bc0e3c1c3cb7b08eb73c2f92119521d560804e9ce6a60eb9121dd047cb04221d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.7",
+  "updatedAt": "2026-12-06T08:19:04Z"
 }
