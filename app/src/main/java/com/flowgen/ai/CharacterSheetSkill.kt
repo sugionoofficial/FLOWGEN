@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -165,6 +167,24 @@ fun CharacterSheetScreen(
     var model by remember { mutableStateOf(CS_MODELS.first()) }
     var output by remember { mutableStateOf(1) }
     var accountMenu by remember { mutableStateOf(false) }
+    // Tugas aktif untuk loading premium (dipulihkan saat halaman dibuka ulang).
+    val savedTask = remember { CsActiveTask.load(context) }
+    var activeTask by remember { mutableStateOf(savedTask?.first) }
+    var activeStyle by remember { mutableStateOf(savedTask?.second.orEmpty()) }
+    var activeAt by remember { mutableStateOf(savedTask?.third ?: 0L) }
+    var loadingHidden by remember { mutableStateOf(false) }
+    val genStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { FlowGenerateStatusStore.read(context) }
+            delay(700L)
+        }
+    }
+    LaunchedEffect(savedTask) {
+        // Tugas lama yang sudah selesai > 30 menit lalu tidak ditampilkan lagi.
+        if (savedTask != null && System.currentTimeMillis() - savedTask.third > 30 * 60_000L) {
+            CsActiveTask.clear(context); activeTask = null
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
@@ -194,8 +214,9 @@ fun CharacterSheetScreen(
             Toast.makeText(context, "Generate di akun ini masih berjalan. Tunggu hingga selesai atau batalkan dulu.", Toast.LENGTH_LONG).show()
             return
         }
+        val newTaskId = java.util.UUID.randomUUID().toString()
         val task = JSONObject()
-            .put("taskId", java.util.UUID.randomUUID().toString())
+            .put("taskId", newTaskId)
             .put("type", "IMAGE")
             .put("motion", false)
             .put("motionAudio", "")
@@ -217,10 +238,15 @@ fun CharacterSheetScreen(
             .put("referenceNames", JSONArray(refNames.toList()))
             .toString()
         onStartGoogleFlowGeneration("slot:${account.slot}", task)
-        Toast.makeText(context, "Character sheet sedang dibuat. Pantau progres di Generate / History.", Toast.LENGTH_LONG).show()
+        CsActiveTask.save(context, newTaskId, style.label)
+        activeTask = newTaskId
+        activeStyle = style.label
+        activeAt = System.currentTimeMillis()
+        loadingHidden = false
     }
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+      Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(CsBg).padding(padding)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali", tint = Color.White) }
@@ -356,6 +382,11 @@ fun CharacterSheetScreen(
             }
 
             Column(Modifier.fillMaxWidth().background(CsPanel).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                val miniTask = activeTask
+                if (miniTask != null && loadingHidden) {
+                    CharacterSheetMiniProgress(genStatus, miniTask) { loadingHidden = false }
+                    Spacer(Modifier.height(6.dp))
+                }
                 if (!canGenerate) {
                     Text(
                         if (slot == null) "Tambahkan / pilih akun Google Flow." else "Tambahkan foto karakter atau isi deskripsi.",
@@ -376,6 +407,20 @@ fun CharacterSheetScreen(
                 }
             }
         }
+        val overlayTask = activeTask
+        if (overlayTask != null && !loadingHidden) {
+            CharacterSheetLoadingOverlay(
+                padding = padding,
+                taskId = overlayTask,
+                styleLabel = activeStyle.ifBlank { style.label },
+                startedAt = activeAt,
+                status = genStatus,
+                onCancel = { FlowGenerateStatusStore.requestCancel(context, overlayTask) },
+                onHide = { loadingHidden = true },
+                onClose = { CsActiveTask.clear(context); activeTask = null; loadingHidden = false }
+            )
+        }
+      }
     }
 }
 
