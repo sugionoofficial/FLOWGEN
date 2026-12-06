@@ -4427,6 +4427,23 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 } catch (err) { return false; }
               };
               const panelUp = !!familyBtn || radios.length > 0;
+              // Flow baru: rasio = tombol "Aspect ratio: 9:16" (.aspect-ratio-menu-trigger)
+              // di panel setelan → menu .aspect-ratio-menu-panel berisi menuitemradio
+              // ("16:9 Widescreen", label di span.label). Ikon berupa SVG, bukan crop_*.
+              const wantRatioN = norm(wantedRatio);
+              const arTrigger = Array.from(document.querySelectorAll(
+                'button.aspect-ratio-menu-trigger,button[aria-label^="Aspect ratio"],button[aria-label^="Rasio aspek"]'
+              )).filter(visible)[0] || null;
+              const arCur = arTrigger
+                ? ((norm((arTrigger.querySelector('.aspect-ratio-menu-trigger-label') || {}).textContent || '')
+                    || norm(arTrigger.getAttribute('aria-label') || '')).match(/[0-9]{1,2}:[0-9]{1,2}/) || [''])[0]
+                : '';
+              const arLab = i => norm(((i.querySelector('.label') || i).textContent) || '');
+              const arPanel = Array.from(document.querySelectorAll('.aspect-ratio-menu-panel')).filter(visible).pop()
+                || Array.from(document.querySelectorAll('[role="menu"],.mat-mdc-menu-panel')).filter(visible).find(m => {
+                  const its = Array.from(m.querySelectorAll('[role^="menuitem"]'));
+                  return its.length >= 3 && its.every(i => /^[0-9]{1,2}:[0-9]{1,2}/.test(arLab(i)));
+                }) || null;
               const expectStep = (k, label, ms, el) => {
                 document.querySelectorAll('[data-flowgen-expect]').forEach(x => x.removeAttribute('data-flowgen-expect'));
                 if (el) { try { el.setAttribute('data-flowgen-expect', '1'); } catch (err) {} }
@@ -4440,6 +4457,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   : ex.k === 'model' ? (!modelMenuEl && !!familyKey)
                   : ex.k === 'opt' ? (!mark || isChecked(mark))
                   : ex.k === 'type' ? (!!typeRadio && selected(typeRadio))
+                  : ex.k === 'armenu' ? !!arPanel
+                  : ex.k === 'arset' ? (!arPanel && arCur === wantRatioN)
                   : ex.k === 'closed' ? (!panelUp && !backdrop)
                   : true;
                 if (!met && Date.now() - ex.at < ex.ms) return 'STEP_WAIT|' + ex.label;
@@ -4502,6 +4521,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     // rasio Flow dipakai. Dulu rasio salah (mis. crop_16_9) ikut tercatat
                     // sebagai "terverifikasi" sehingga Generate jalan dengan rasio salah.
                     ratioToken: sumRatioOk ? (curRatioTok || '')
+                      : S.ratioByTrigger ? ''
                       : ((S.ratioAccepted === norm(ratioTokenInline) && curRatioTok) ? norm(ratioTokenInline) : curRatioTok),
                     outputToken: curOut ? ('x' + curOut) : '',
                     duration: curDur,
@@ -4612,6 +4632,39 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     }
                   }
                   return 'MODEL_CONTROL_WAIT';
+                }
+                if (!sumRatioOk && !S.ratioAccepted && (arTrigger || arPanel)) {
+                  // Step: tombol rasio → menu rasio terbuka → pilih "16:9" → label tombol 16:9.
+                  S.ratioTries++;
+                  if (!arPanel && arCur === wantRatioN) {
+                    S.ratioAccepted = norm(ratioTokenInline);
+                    S.ratioByTrigger = true;
+                    return 'RATIO_SET';
+                  }
+                  if (arPanel) {
+                    const items = Array.from(arPanel.querySelectorAll('[role^="menuitem"]')).filter(visible);
+                    const item = items.find(i => arLab(i) === wantRatioN) || items.find(i => arLab(i).split(' ')[0] === wantRatioN);
+                    if (item && (S.arItemClicks || 0) < 5) {
+                      if (!window.__fgClickEl(item, 'rasio ' + wantedRatio)) return 'INSPECTING';
+                      S.arItemClicks = (S.arItemClicks || 0) + 1;
+                      expectStep('arset', 'rasio ' + wantedRatio + ' terpasang di tombol rasio', 3000);
+                      return 'RATIO_SET';
+                    }
+                    if (!item && S.ratioTries <= 14) return 'RATIO_CONTROL_WAIT';
+                    S.ratioAccepted = curRatioTok || 'flow';
+                    window.__flowgenSettingsNote = 'Rasio ' + wantedRatio + (item ? ' tidak terpasang setelah 5× dipilih' : ' tidak ada di menu rasio (opsi: ' + items.map(arLab).slice(0, 16).join(' | ') + ')') + '; memakai rasio Flow ' + (arCur || curRatioTok || '?') + '.';
+                    closeMenus();
+                    return 'INLINE_RATIO_ACCEPTED';
+                  }
+                  if ((S.arOpenClicks || 0) < 6) {
+                    if (!window.__fgClickEl(arTrigger, 'tombol rasio (' + (arCur || '?') + ')')) return 'INSPECTING';
+                    S.arOpenClicks = (S.arOpenClicks || 0) + 1;
+                    expectStep('armenu', 'menu rasio terbuka', 3000);
+                    return 'RATIO_CONTROL_WAIT';
+                  }
+                  S.ratioAccepted = curRatioTok || 'flow';
+                  window.__flowgenSettingsNote = 'Menu rasio tidak terbuka setelah 6× tombol rasio ditekan; memakai rasio Flow ' + (arCur || curRatioTok || '?') + '.';
+                  return 'INLINE_RATIO_ACCEPTED';
                 }
                 if (!sumRatioOk && !S.ratioAccepted) {
                   S.ratioTries++;
