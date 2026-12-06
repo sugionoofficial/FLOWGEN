@@ -68,6 +68,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskBulkId = ""
     private var taskModel = ""
     private var taskRatio = ""
+    /** Skill (mis. Character Sheet) yang WAJIB memakai rasio pilihan — jangan pakai rasio Flow. */
+    private var taskStrictRatio = false
+    private var strictRatioRetries = 0
     private var taskDuration = ""
     /** Video: "ingredients" (Material) atau "frames" (Frame awal–akhir). */
     private var taskVideoMode = ""
@@ -786,6 +789,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskBulkId = task?.optString("bulkId").orEmpty()
         taskModel = task?.optString("model").orEmpty()
         taskRatio = task?.optString("ratio").orEmpty()
+        taskStrictRatio = task?.optBoolean("strictRatio", false) ?: false
+        strictRatioRetries = 0
         taskDuration = task?.optString("duration").orEmpty()
         taskVideoMode = task?.optString("videoMode").orEmpty()
         taskResolution = task?.optString("resolution").orEmpty()
@@ -4282,6 +4287,30 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               };
               const describeOptions = () => menuOptions.map(e => (e.innerText||e.textContent||'').replace(/\s+/g, ' ').trim())
                 .filter(Boolean).slice(0, 14).join(' | ');
+              // Pilih opsi rasio yang PALING SPESIFIK: elemen pembungkus (baris/grup
+              // berisi semua rasio "16:9 4:3 1:1 3:4 9:16") dulu ikut cocok lebih dulu
+              // karena urutan DOM — klik jatuh ke tengah grup (rasio lain) atau status
+              // "checked" terbaca dari rasio lain, sehingga 16:9 tidak pernah dipilih.
+              window.__fgPickRatio = function(cands, ratio, plainFn) {
+                const want = norm(ratio);
+                const tok = 'crop_' + ratio.replace(/:/g, '_');
+                const ratioRe = /(^|[^0-9])([0-9]{1,2}:[0-9]{1,2})(?![0-9])/g;
+                const info = e => {
+                  const icons = Array.from(e.querySelectorAll('mat-icon,.mat-icon,.google-symbols')).map(i => norm(i.textContent)).filter(t => t.startsWith('crop_'));
+                  const txt = norm((plainFn ? plainFn(e) : e.textContent) + ' ' + (e.getAttribute('aria-label') || ''));
+                  const ratios = new Set();
+                  let m; ratioRe.lastIndex = 0;
+                  while ((m = ratioRe.exec(txt)) !== null) ratios.add(m[2]);
+                  icons.forEach(t => ratios.add(t.replace('crop_', '').replace(/_/g, ':')));
+                  return {icons: icons, ratios: ratios, exact: plainFn && plainFn(e) === want};
+                };
+                const matches = cands.map(e => ({e: e, i: info(e)}))
+                  .filter(x => x.i.ratios.has(want) || x.i.icons.includes(tok));
+                const leaves = matches.filter(x => !matches.some(o => o !== x && x.e.contains(o.e)));
+                const single = leaves.filter(x => x.i.ratios.size <= 1);
+                const pick = single.find(x => x.i.exact) || single[0] || leaves.find(x => x.i.exact) || null;
+                return pick ? pick.e : null;
+              };
               const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
               const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
 
@@ -4503,11 +4532,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 if (!sumRatioOk && !S.ratioAccepted) {
                   S.ratioTries++;
-                  const option = panelOpts.find(e => {
-                    const icons = Array.from(e.querySelectorAll('mat-icon,.mat-icon')).map(i => norm(i.textContent)).join(' ');
-                    return icons.split(' ').includes(norm(ratioTokenInline)) || plain(e) === norm(wantedRatio)
-                      || (' ' + optLabel(e) + ' ').includes(' ' + norm(wantedRatio) + ' ');
-                  });
+                  const option = window.__fgPickRatio(panelOpts, wantedRatio, plain);
                   if (option && optChecked(option)) {
                     S.ratioCheckedSeen = (S.ratioCheckedSeen || 0) + 1;
                     if (S.ratioCheckedSeen >= 2) { S.ratioAccepted = norm(ratioTokenInline); return 'RATIO_SET'; }
@@ -4631,9 +4656,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (!ratioOk) {
                   S.ratioTries++;
                   const wantedRatioN = norm(wantedRatio);
-                  const option = menuOptions.find(e => e !== ratioBtn && (plain(e) === wantedRatioN
-                      || inlineLabel(e).includes(norm(ratioTokenInline))
-                      || plain(e).split(' ').includes(wantedRatioN)));
+                  const option = window.__fgPickRatio(menuOptions.filter(e => e !== ratioBtn), wantedRatio, plain);
                   if (option) { if (!window.__fgClickEl(option, 'opsi rasio ' + wantedRatio)) return 'INSPECTING'; return 'INLINE_RATIO_SET'; }
                   if (S.ratioTries > 14) {
                     // Could not change it: keep Flow's ratio rather than never generating.
@@ -4728,6 +4751,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         webView.evaluateJavascript(inspectorJs + script) { raw ->
             val code = raw?.trim('"').orEmpty()
             logStep("setelan", code)
+            if (code == "INLINE_RATIO_ACCEPTED" && taskStrictRatio) {
+                // Rasio wajib (mis. Character Sheet 16:9): jangan lanjut dengan rasio Flow.
+                strictRatioRetries++
+                if (strictRatioRetries <= 2) {
+                    setTaskStatus("Memilih ulang rasio $taskRatio", "Rasio Flow belum $taskRatio — menutup panel lalu memilih ulang (percobaan $strictRatioRetries/2)…")
+                    webView.evaluateJavascript("window.__flowgenSettingsState=null;window.__flowgenSettingsNote='';'OK';", null)
+                    handler.postDelayed({ configureFlowSettings(1) }, 800L)
+                } else {
+                    setTaskStatus("Rasio $taskRatio tidak bisa dipilih", "Google Flow tidak menerima rasio $taskRatio. Generate tidak dikirim agar hasil tidak salah rasio. Tekan ANALISIS UI FLOW dan kirim hasilnya.", false)
+                }
+                return@evaluateJavascript
+            }
             if (code.startsWith("INLINE_OUTPUT_ACCEPTED") || code == "INLINE_RATIO_ACCEPTED" || code == "INLINE_DURATION_ACCEPTED" || code == "INLINE_RESOLUTION_ACCEPTED") {
                 // Flow did not let us change it: continue with Flow's value instead of
                 // never pressing Generate, and expect Flow's real output count.
