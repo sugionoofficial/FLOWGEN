@@ -7,9 +7,27 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.FileProvider
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Generate MOTION: video referensi hanya dipakai sebagai GERAKAN.
@@ -30,7 +48,15 @@ object FlowMotion {
         val videoName: String,
         /** Path audio asli (.m4a) — kosong bila video tidak punya audio yang bisa disalin. */
         val audioPath: String,
-        val durationMs: Long
+        val durationMs: Long,
+        /** Video sumber & rentang yang diminta (untuk memakai ulang potongan yang sama). */
+        val source: Uri = Uri.EMPTY,
+        val requestedStartMs: Long = 0L,
+        val requestedLengthMs: Long = 0L,
+        /** Awal potongan yang benar-benar dipakai (video & audio). */
+        val actualStartMs: Long = 0L,
+        /** true = potongan tepat di detik yang dipilih. */
+        val exact: Boolean = true
     )
 
     private fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
@@ -41,64 +67,196 @@ object FlowMotion {
         dir(context).listFiles()?.forEach { if (it.lastModified() < limit) it.delete() }
     }
 
-    /**
-     * Siapkan referensi gerakan: potongan [startMs]..[startMs]+[lengthMs] dari video
-     * sumber, TANPA audio, + audio asli potongan yang sama (terpisah).
-     * Potong lossless: awal klip mengikuti keyframe terdekat sebelum [startMs].
-     * Dijalankan di thread latar (Dispatchers.IO).
-     */
-    fun prepare(context: Context, source: Uri, startMs: Long, lengthMs: Long, taskId: String): Prepared {
-        cleanup(context)
-        val id = taskId.filter { it.isLetterOrDigit() }.take(8).ifBlank { System.currentTimeMillis().toString().takeLast(8) }
-        val startUs = startMs.coerceAtLeast(0L) * 1000L
-        val lengthUs = lengthMs.coerceAtLeast(1000L) * 1000L
-        val extractor = MediaExtractor()
+    private class Probe(
+        val formats: List<MediaFormat>,
+        val videoTrack: Int,
+        val audioTrack: Int,
+        val webm: Boolean,
+        /** Waktu keyframe video terdekat SEBELUM/di awal potongan. */
+        val keyframeUs: Long
+    )
+
+    private fun probe(context: Context, source: Uri, startUs: Long): Probe {
+        val ex = MediaExtractor()
         try {
-            extractor.setDataSource(context, source, null)
-            val formats = (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+            ex.setDataSource(context, source, null)
+            val formats = (0 until ex.trackCount).map { ex.getTrackFormat(it) }
             val videoTrack = formats.indexOfFirst { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") }
             check(videoTrack >= 0) { "File referensi gerakan tidak memiliki trek video." }
             val audioTrack = formats.indexOfFirst { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
-            val videoMime = formats[videoTrack].getString(MediaFormat.KEY_MIME).orEmpty()
-            val webm = videoMime.contains("vp8") || videoMime.contains("vp9")
-            val ext = if (webm) "webm" else "mp4"
-            val videoName = "motion-$id.$ext"
-            val videoOut = File(dir(context), videoName)
-            val rotation = runCatching {
-                val r = MediaMetadataRetriever()
+            val mime = formats[videoTrack].getString(MediaFormat.KEY_MIME).orEmpty()
+            ex.selectTrack(videoTrack)
+            ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val key = ex.sampleTime.takeIf { it >= 0 } ?: 0L
+            return Probe(formats, videoTrack, audioTrack, mime.contains("vp8") || mime.contains("vp9"), key)
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
+    private fun rotationOf(context: Context, source: Uri): Int = runCatching {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, source)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        } finally { r.release() }
+    }.getOrDefault(0)
+
+    /** Salin lossless satu trek dari [source] mulai [startUs] sepanjang [lengthUs]. */
+    private fun copyFrom(context: Context, source: Uri, track: Int, format: MediaFormat, out: File, outputFormat: Int,
+                         startUs: Long, lengthUs: Long, rotation: Int, skipBeforeUs: Long = -1L): Pair<Int, Long> {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(context, source, null)
+            return copyTrack(ex, track, format, out, outputFormat, startUs, lengthUs, rotation, skipBeforeUs)
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
+    /**
+     * Potong video TEPAT di [startMs]..[endMs] (encode ulang H.264, tanpa audio)
+     * dengan Media3 Transformer — dipakai bila awal potongan tidak jatuh di
+     * keyframe (video TikTok/FB sering hanya punya keyframe di detik 0).
+     */
+    private suspend fun transcodeClip(context: Context, source: Uri, startMs: Long, endMs: Long, out: File, onProgress: (Float) -> Unit) {
+        out.delete()
+        val item = MediaItem.Builder().setUri(source)
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .setEndPositionMs(endMs)
+                    .build()
+            ).build()
+        val edited = EditedMediaItem.Builder(item).setRemoveAudio(true).build()
+        withContext(Dispatchers.Main) {
+            coroutineScope {
+                var transformer: Transformer? = null
+                val poll = launch {
+                    val holder = ProgressHolder()
+                    while (true) {
+                        delay(300)
+                        val t = transformer ?: continue
+                        if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress / 100f)
+                    }
+                }
                 try {
-                    r.setDataSource(context, source)
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                } finally { r.release() }
-            }.getOrDefault(0)
-            val (written, videoFirstUs) = copyTrack(
-                extractor, videoTrack, formats[videoTrack], videoOut,
-                if (webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        val t = Transformer.Builder(context.applicationContext)
+                            .setVideoMimeType(MimeTypes.VIDEO_H264)
+                            .addListener(object : Transformer.Listener {
+                                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                    if (cont.isActive) cont.resume(Unit)
+                                }
+
+                                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                                    if (cont.isActive) cont.resumeWithException(
+                                        IllegalStateException("Potong video gagal (${exportException.errorCodeName})", exportException)
+                                    )
+                                }
+                            })
+                            .build()
+                        transformer = t
+                        cont.invokeOnCancellation { Handler(Looper.getMainLooper()).post { runCatching { t.cancel() } } }
+                        t.start(edited, out.absolutePath)
+                    }
+                } finally {
+                    poll.cancel()
+                }
+            }
+        }
+        check(out.isFile && out.length() > 0) { "File potongan kosong." }
+    }
+
+    /**
+     * Siapkan referensi gerakan: potongan [startMs]..[startMs]+[lengthMs] dari video
+     * sumber, TANPA audio, + audio asli potongan yang sama (terpisah, .m4a).
+     *  - Awal potongan di keyframe → salin lossless (cepat).
+     *  - Selain itu → potong TEPAT (encode ulang) agar detik 5–15 benar-benar
+     *    5–15, dan audio dipotong dari detik yang sama.
+     */
+    suspend fun prepare(
+        context: Context,
+        source: Uri,
+        startMs: Long,
+        lengthMs: Long,
+        taskId: String,
+        onProgress: (Float) -> Unit = {}
+    ): Prepared = withContext(Dispatchers.IO) {
+        cleanup(context)
+        val id = taskId.filter { it.isLetterOrDigit() }.take(8).ifBlank { System.currentTimeMillis().toString().takeLast(8) }
+            .let { it + "-" + System.currentTimeMillis().toString().takeLast(5) }
+        val safeStartMs = startMs.coerceAtLeast(0L)
+        val safeLengthMs = lengthMs.coerceAtLeast(1000L)
+        val startUs = safeStartMs * 1000L
+        val lengthUs = safeLengthMs * 1000L
+        val p = probe(context, source, startUs)
+        val rotation = rotationOf(context, source)
+        val onKeyframe = kotlin.math.abs(p.keyframeUs - startUs) <= 150_000L
+
+        var videoName: String
+        var videoOut: File
+        var actualStartUs: Long
+        var exact = true
+        fun lossless(): Pair<File, Long> {
+            val ext = if (p.webm) "webm" else "mp4"
+            val name = "motion-$id.$ext"
+            val f = File(dir(context), name)
+            val (written, first) = copyFrom(
+                context, source, p.videoTrack, p.formats[p.videoTrack], f,
+                if (p.webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
                 startUs, lengthUs, rotation
             )
             check(written > 0) { "Video referensi gerakan tidak dapat dibaca pada rentang yang dipilih." }
-            var audioPath = ""
-            if (audioTrack >= 0) {
-                val audioOut = File(dir(context), "motion-$id-audio.m4a")
-                val ok = runCatching {
-                    // Audio mulai di waktu keyframe video yang sama agar tetap sinkron.
-                    copyTrack(extractor, audioTrack, formats[audioTrack], audioOut, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-                        videoFirstUs.coerceAtLeast(0L), lengthUs, 0).first > 0
-                }.getOrDefault(false)
-                if (ok) audioPath = audioOut.absolutePath else audioOut.delete()
-            }
-            val durationMs = runCatching {
-                val r = MediaMetadataRetriever()
-                try {
-                    r.setDataSource(videoOut.absolutePath)
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                } finally { r.release() }
-            }.getOrDefault(0L)
-            val uri = FileProvider.getUriForFile(context, AUTHORITY, videoOut)
-            return Prepared(uri, videoName, audioPath, durationMs)
-        } finally {
-            runCatching { extractor.release() }
+            return f to first.coerceAtLeast(0L)
         }
+        if (onKeyframe) {
+            val (f, first) = lossless()
+            videoOut = f; videoName = f.name; actualStartUs = first
+            onProgress(1f)
+        } else {
+            val f = File(dir(context), "motion-$id.mp4")
+            val cut = try {
+                transcodeClip(context, source, safeStartMs, safeStartMs + safeLengthMs, f, onProgress)
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                f.delete()
+                false
+            }
+            if (cut) {
+                videoOut = f; videoName = f.name; actualStartUs = startUs
+            } else {
+                // Cadangan: salin lossless dari keyframe sebelumnya (awal bisa lebih awal).
+                val (lf, first) = lossless()
+                videoOut = lf; videoName = lf.name; actualStartUs = first; exact = false
+            }
+        }
+
+        var audioPath = ""
+        if (p.audioTrack >= 0) {
+            val audioOut = File(dir(context), "motion-$id-audio.m4a")
+            val ok = runCatching {
+                // Audio dipotong dari detik yang SAMA dengan video yang dikirim.
+                copyFrom(context, source, p.audioTrack, p.formats[p.audioTrack], audioOut,
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, actualStartUs, lengthUs, 0, actualStartUs).first > 0
+            }.getOrDefault(false)
+            if (ok) audioPath = audioOut.absolutePath else audioOut.delete()
+        }
+        val durationMs = runCatching {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(videoOut.absolutePath)
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally { r.release() }
+        }.getOrDefault(0L)
+        val uri = FileProvider.getUriForFile(context, AUTHORITY, videoOut)
+        Prepared(
+            videoUri = uri, videoName = videoName, audioPath = audioPath, durationMs = durationMs,
+            source = source, requestedStartMs = startMs, requestedLengthMs = lengthMs,
+            actualStartMs = actualStartUs / 1000L, exact = exact
+        )
     }
 
     /**
@@ -113,7 +271,9 @@ object FlowMotion {
         outputFormat: Int,
         startUs: Long,
         lengthUs: Long,
-        rotation: Int
+        rotation: Int,
+        /** >= 0: buang sampel sebelum waktu ini (audio: potong tepat, tidak ikut keyframe). */
+        skipBeforeUs: Long = -1L
     ): Pair<Int, Long> {
         out.delete()
         val muxer = MediaMuxer(out.path, outputFormat)
@@ -132,6 +292,10 @@ object FlowMotion {
             while (true) {
                 if (extractor.sampleTrackIndex < 0) break
                 val t = extractor.sampleTime
+                if (skipBeforeUs >= 0 && t < skipBeforeUs - 12_000L) {
+                    if (!extractor.advance()) break
+                    continue
+                }
                 if (offsetUs < 0) { offsetUs = t; firstUs = t }
                 if (t - offsetUs >= lengthUs) break
                 buffer.clear()

@@ -658,7 +658,7 @@ fun BulkFlowScreen(
             if (newOnes.size < picked.size) {
                 android.widget.Toast.makeText(
                     context,
-                    "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Generate Motion.",
+                    "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Motion Control.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }

@@ -337,6 +337,9 @@ private fun GoogleFlowGenerateContent(
     var motionUrlDownloading by remember { mutableStateOf<String?>(null) }
     var motionStartMs by remember { mutableStateOf(0L) }
     var motionLengthMs by remember { mutableStateOf(0L) }
+    // Hasil "POTONG VIDEO": file potongan yang dikirim ke Google Flow.
+    var motionCut by remember { mutableStateOf<FlowMotion.Prepared?>(null) }
+    var motionCutProgress by remember { mutableStateOf(0f) }
     val scope = rememberCoroutineScope()
     val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -362,7 +365,7 @@ private fun GoogleFlowGenerateContent(
         if (rejected > 0) {
             android.widget.Toast.makeText(
                 context,
-                "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Generate Motion.",
+                "Video/MP4 tidak bisa dipakai sebagai referensi. Video hanya untuk Motion Control.",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -494,7 +497,7 @@ private fun GoogleFlowGenerateContent(
     val selectedRatio = if (type == FlowGenerateType.IMAGE) imageRatio else videoRatio
     val durationInfo = when {
         type == FlowGenerateType.IMAGE -> "Output gambar • resolusi mengikuti model Google Flow"
-        isMotion -> "Motion • " + videoModel + " • $videoRes • $videoDuration detik • output 1 • rasio $videoRatio • Credit: $videoCreditTotal" +
+        isMotion -> "Motion Control • " + videoModel + " • $videoRes • $videoDuration detik • output 1 • rasio $videoRatio • Credit: $videoCreditTotal" +
             (if (activeCredit >= 0) " (akun: $activeCredit)" else "")
         else -> videoModel + (if (videoRes.isNotBlank()) " • $videoRes" else "") + " • $videoDuration detik • Credit: $videoCreditEach × $videoOutput = $videoCreditTotal" +
             (if (activeCredit >= 0) " (akun: $activeCredit)" else "")
@@ -599,7 +602,7 @@ private fun GoogleFlowGenerateContent(
                             FilterChip(
                                 selected = selected,
                                 onClick = { type = option },
-                                label = { Text(when (option) { FlowGenerateType.IMAGE -> "Generate Image"; FlowGenerateType.VIDEO -> "Generate Video"; FlowGenerateType.MOTION -> "Motion" }, fontSize = 9.sp) },
+                                label = { Text(when (option) { FlowGenerateType.IMAGE -> "Generate Image"; FlowGenerateType.VIDEO -> "Generate Video"; FlowGenerateType.MOTION -> "Motion Control" }, fontSize = 9.sp) },
                                 modifier = Modifier.height(26.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
@@ -706,7 +709,7 @@ private fun GoogleFlowGenerateContent(
                                 )
                             }
                             Text(
-                                if (isMotion) "Motion: khusus Omni • 10 detik" else if (FlowVideoParams.isVeo(videoModel)) "Veo: tanpa resolusi" else "khusus Omni",
+                                if (isMotion) "Motion Control: khusus Omni • 10 detik" else if (FlowVideoParams.isVeo(videoModel)) "Veo: tanpa resolusi" else "khusus Omni",
                                 color = GenerateMuted, fontSize = 8.sp
                             )
                         }
@@ -743,7 +746,7 @@ private fun GoogleFlowGenerateContent(
                                         " (min ${FlowVideoParams.modelsFor(isMotion).minOf { FlowVideoParams.minCredit(it, isMotion) }}).", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                 }
                                 if (isMotion) {
-                                    Text("Credit Motion (10 detik • output 1 • rasio 16:9 / 9:16):", color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    Text("Credit Motion Control (10 detik • output 1 • rasio 16:9 / 9:16):", color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                     FlowVideoParams.MOTION_MODELS.forEach { m ->
                                         FlowVideoParams.resolutionsFor(m).forEach { r ->
                                             val c = FlowVideoParams.creditPerOutput(m, r, FlowVideoParams.MOTION_DURATION, true)
@@ -826,7 +829,7 @@ private fun GoogleFlowGenerateContent(
                                     motionLengthMs = 0L
                                     motionUrlDownloading = null
                                     motionUrl = ""
-                                    android.widget.Toast.makeText(context, "Video terunduh. Atur potongan lalu tekan GENERATE MOTION.", android.widget.Toast.LENGTH_LONG).show()
+                                    android.widget.Toast.makeText(context, "Video terunduh. Atur potongan lalu tekan POTONG VIDEO / GENERATE MOTION CONTROL.", android.widget.Toast.LENGTH_LONG).show()
                                 },
                                 onCancel = { motionUrlDownloading = null }
                             )
@@ -835,7 +838,27 @@ private fun GoogleFlowGenerateContent(
                         MotionTrimPanel(
                             uri = motionUri,
                             maxLengthMs = videoDuration * 1000L,
-                            onPick = { motionPicker.launch(arrayOf("video/*")) }
+                            onPick = { motionPicker.launch(arrayOf("video/*")) },
+                            cut = motionCut,
+                            cutting = motionPreparing,
+                            cutProgress = motionCutProgress,
+                            onCut = cut@{
+                                val src = motionUri ?: return@cut
+                                if (motionPreparing) return@cut
+                                val st = motionStartMs
+                                val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                                motionPreparing = true
+                                motionCutProgress = 0f
+                                scope.launch {
+                                    val res = runCatching {
+                                        FlowMotion.prepare(context, src, st, len, "cut") { p -> motionCutProgress = p }
+                                    }
+                                    motionPreparing = false
+                                    res.onSuccess { p -> motionCut = p }.onFailure { e ->
+                                        android.widget.Toast.makeText(context, "Gagal memotong video: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         ) { s0, len ->
                             motionStartMs = s0
                             motionLengthMs = len
@@ -1020,7 +1043,7 @@ private fun GoogleFlowGenerateContent(
                     if (type == FlowGenerateType.MOTION) {
                         val source = motionUri
                         if (source == null) {
-                            android.widget.Toast.makeText(context, "Pilih VIDEO GERAKAN dulu untuk Motion.", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(context, "Pilih VIDEO GERAKAN dulu untuk Motion Control.", android.widget.Toast.LENGTH_LONG).show()
                             return@Button
                         }
                         val imgIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
@@ -1030,14 +1053,20 @@ private fun GoogleFlowGenerateContent(
                         val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
                         val finalPrompt = (prompt.trim() + " " + directive).trim()
                         val keepAudio = motionKeepAudio
+                        val cutStart = motionStartMs
+                        val cutLen = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                        // Pakai potongan dari tombol POTONG VIDEO bila rentangnya sama; selain itu potong otomatis.
+                        val ready = motionCut?.takeIf {
+                            it.source == source && kotlin.math.abs(it.requestedStartMs - cutStart) < 50L &&
+                                kotlin.math.abs(it.requestedLengthMs - cutLen) < 50L
+                        }
                         motionPreparing = true
+                        motionCutProgress = 0f
                         scope.launch {
-                            val prepared = runCatching {
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
-                                    FlowMotion.prepare(context, source, motionStartMs, len, newTaskId)
-                                }
+                            val prepared = if (ready != null) Result.success(ready) else runCatching {
+                                FlowMotion.prepare(context, source, cutStart, cutLen, newTaskId) { p -> motionCutProgress = p }
                             }
+                            prepared.onSuccess { p -> motionCut = p }
                             motionPreparing = false
                             prepared.onSuccess { p ->
                                 if (keepAudio && p.audioPath.isBlank()) {
@@ -1073,11 +1102,11 @@ private fun GoogleFlowGenerateContent(
                 if (motionPreparing) {
                     CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
                     Spacer(Modifier.size(6.dp))
-                    Text("MENGEDIT VIDEO GERAKAN…", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("MEMOTONG VIDEO GERAKAN… " + (motionCutProgress.coerceIn(0f, 1f) * 100).toInt() + "%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 } else {
                     Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION CONTROL" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
             // Ruang untuk notifikasi/progres di bagian bawah layar.
