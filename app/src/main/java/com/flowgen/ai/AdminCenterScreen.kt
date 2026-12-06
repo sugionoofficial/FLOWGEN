@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -105,6 +106,7 @@ enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphic
     User("User", Icons.Default.Person),
     Langganan("Langganan", Icons.Default.VideoLibrary),
     Provider("Provider", Icons.Default.Cloud),
+    Mail("Mail", Icons.Default.Email),
     Inspek("Inspek", Icons.Default.BugReport)
 }
 
@@ -135,10 +137,10 @@ fun AdminCenterScreen(
             Text("ADMIN CENTER", color = AdminAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             TextButton(onClick = onBack) { Text("Kembali", color = Color.White) }
         }
-        Text("Kelola Dashboard, User, Langganan, Provider & Inspek", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Kelola Dashboard, User, Langganan, Provider, Mail & Inspek", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
         // Child navigation
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             AdminSection.entries.forEach { s ->
                 val active = section == s
                 Surface(
@@ -153,7 +155,10 @@ fun AdminCenterScreen(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(s.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text(s.label, color = Color.White, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                        Text(
+                            s.label, color = Color.White, fontSize = 9.sp, maxLines = 1, softWrap = false,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
@@ -166,6 +171,7 @@ fun AdminCenterScreen(
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
             AdminSection.Langganan -> AdminLanggananSection()
             AdminSection.Provider -> AdminProviderSection()
+            AdminSection.Mail -> AdminMailSection()
             AdminSection.Inspek -> AdminInspekSection()
         }
     }
