@@ -182,7 +182,7 @@ internal fun MaxAdzSiteLoginDialog(
 
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindow = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Column(Modifier.fillMaxSize().background(SlBg)) {
             // ---- Top bar ----
