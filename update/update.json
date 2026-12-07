@@ -1,11 +1,11 @@
 {
-  "versionCode": 134,
-  "versionName": "0.5.21",
+  "versionCode": 135,
+  "versionName": "0.5.22",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Ambil Audio dari Video kini bisa simpan MP3 (128 / 192 / 320 kbps), selain M4A kualitas asli dan WAV.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.21/flowgen-0.5.21.apk",
-  "sha256": "3ba8c906de7c31cffed20e9f4ee3f41d1136c7acec75ffaf72417dd3ef126ef6",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.21",
-  "updatedAt": "2026-12-07T04:06:25Z"
+  "releaseNotes": "Notifikasi Mail di atas layar: saat login provider (ChatGPT, Freebeat, tambah akun Google), email masuk ke alias Mail langsung muncul — kode otomatis disalin + tombol SALIN, link bisa langsung KLIK LINK di halaman login yang sama tanpa keluar.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.22/flowgen-0.5.22.apk",
+  "sha256": "d2922a1d66679578f64f640e98075d5dc2a34bf23231d12237d7a398cee5a29c",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.22",
+  "updatedAt": "2026-12-07T04:29:34Z"
 }
