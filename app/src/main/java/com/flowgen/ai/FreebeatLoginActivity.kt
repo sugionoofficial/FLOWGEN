@@ -217,6 +217,8 @@ class FreebeatLoginActivity : ComponentActivity() {
                 )
             }
         }
+        // Mail masuk (kode/link verifikasi) tampil di atas layar — tidak perlu keluar dari login.
+        com.flowgen.ai.mail.MailBanner.attach(this) { url -> webView?.loadUrl(url) }
     }
 
     private fun isCallback(url: String?): Boolean =

@@ -208,6 +208,8 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        // Notifikasi mail masuk (fitur Mail) di atas layar.
+        com.flowgen.ai.mail.MailBanner.attach(this)
     }
 
     override fun onNewIntent(intent: Intent) {

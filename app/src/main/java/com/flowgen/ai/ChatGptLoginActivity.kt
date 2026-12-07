@@ -199,6 +199,8 @@ class ChatGptLoginActivity : ComponentActivity() {
                 )
             }
         }
+        // Mail masuk (kode/link verifikasi) tampil di atas layar — tidak perlu keluar dari login.
+        com.flowgen.ai.mail.MailBanner.attach(this) { url -> webView?.loadUrl(url) }
     }
 
     /** Cek /api/auth/session (2 langkah: picu fetch → baca hasil di putaran berikutnya). */

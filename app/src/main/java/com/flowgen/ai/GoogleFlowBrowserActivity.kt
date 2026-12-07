@@ -882,6 +882,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         buildBrowserUi(intent.getStringExtra(EXTRA_EMAIL).orEmpty())
         configureWebView()
         registerCancelReceiver()
+        // Tambah akun Google: mail masuk (kode/link) tampil di atas layar tanpa keluar dari login.
+        if (signinOnly) com.flowgen.ai.mail.MailBanner.attach(this) { url -> webView.loadUrl(url) }
         if (taskPrompt.isNotBlank() && batchIndex < 0 && !historyFinalized) {
             setTaskStatus("Menyiapkan sesi Google Flow", if (headless) "Generate berjalan di balik layar…" else "Membuka Google Flow…")
         }
