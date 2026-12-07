@@ -541,7 +541,7 @@ fun MaxAdzScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         listOf(rec.modelName, rec.ratio, rec.resolution,
-                                            rec.duration.takeIf { it > 0 }?.let { "$it dtk" })
+                                            rec.duration.takeIf { it > 0 }?.let { "$it dtk" } ?: "")
                                             .filter { it.isNotBlank() }.joinToString(" · "),
                                         color = MzMuted, fontSize = 9.sp
                                     )

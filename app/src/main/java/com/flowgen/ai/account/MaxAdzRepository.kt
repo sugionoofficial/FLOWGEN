@@ -112,7 +112,7 @@ data class MaxAdzOptions(
                 .ifEmpty { DEFAULT.ratios }
             val resList = resolutions.sorted().ifEmpty { DEFAULT.resolutions }
             val durList = durations.sorted().ifEmpty { DEFAULT.durations }
-            val modelList = models.values.ifEmpty { DEFAULT.models }
+            val modelList = models.values.toList().ifEmpty { DEFAULT.models }
             return MaxAdzOptions(
                 models = modelList,
                 ratios = ratioList,
