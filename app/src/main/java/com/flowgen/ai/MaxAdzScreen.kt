@@ -161,6 +161,8 @@ fun MaxAdzScreen(
     var estimate by remember { mutableStateOf<MaxAdzEstimate?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var pendingId by remember { mutableStateOf<String?>(null) }
+    /** Akun MaxAdz pemilik record — poll status harus ke akun yang sama (multi-akun). */
+    var pendingAccountId by remember { mutableStateOf<Int?>(null) }
     var current by remember { mutableStateOf<MaxAdzRecord?>(null) }
     var history by remember { mutableStateOf<List<MaxAdzRecord>>(emptyList()) }
     var historyLoading by remember { mutableStateOf(false) }
@@ -217,12 +219,13 @@ fun MaxAdzScreen(
         }.onSuccess { estimate = it }
     }
 
-    // Polling status generate yang sedang berjalan.
-    LaunchedEffect(pendingId) {
+    // Polling status generate yang sedang berjalan (ke akun pemilik record).
+    LaunchedEffect(pendingId, pendingAccountId) {
         val id = pendingId ?: return@LaunchedEffect
+        val accId = pendingAccountId
         var failures = 0
         while (true) {
-            val r = runCatching { MaxAdzRepository.status(id) }
+            val r = runCatching { MaxAdzRepository.status(id, accId) }
             r.onSuccess { rec ->
                 failures = 0
                 current = rec
@@ -234,6 +237,7 @@ fun MaxAdzScreen(
                         error = rec.errorMsg.ifBlank { "Generate gagal. Coba ubah prompt atau model." }
                     }
                     pendingId = null
+                    pendingAccountId = null
                     refreshHistory()
                     break
                 }
@@ -241,6 +245,7 @@ fun MaxAdzScreen(
             if (failures >= 6) {
                 error = r.exceptionOrNull()?.message ?: "Status generate tidak dapat diperiksa."
                 pendingId = null
+                pendingAccountId = null
                 break
             }
             delay(4_000)
@@ -289,8 +294,9 @@ fun MaxAdzScreen(
                     duration = duration,
                     refImages = refs
                 )
-            }.onSuccess { id ->
-                pendingId = id
+            }.onSuccess { submitted ->
+                pendingId = submitted.recordId
+                pendingAccountId = submitted.accountId
                 current = null
                 info = "Generate dikirim — poin dibekukan selama proses."
             }.onFailure { error = it.message ?: "Generate video gagal." }
@@ -584,7 +590,9 @@ fun MaxAdzScreen(
                     HistoryRow(item) {
                         if (item.success && item.resultUrl.isNotBlank()) current = item
                         else if (!item.done) {
-                            pendingId = item.id; current = item
+                            pendingId = item.id
+                            pendingAccountId = item.accountId.takeIf { it > 0 }
+                            current = item
                         }
                     }
                 }
