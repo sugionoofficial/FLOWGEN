@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 133
-        versionName = "0.5.20"
+        versionCode = 134
+        versionName = "0.5.21"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -114,6 +114,9 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-common:1.11.1")
+
+    // Tools → Ambil Audio: encoder MP3 (LAME versi Java murni, LGPL-2.1).
+    implementation("de.sciss:jump3r:1.0.5")
 
     // Upscale foto AI (Real-ESRGAN realesr-general-x4v3, ONNX).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")

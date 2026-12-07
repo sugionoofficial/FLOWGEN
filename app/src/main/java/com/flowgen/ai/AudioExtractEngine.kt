@@ -29,6 +29,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import de.sciss.jump3r.mp3.BitStream
+import de.sciss.jump3r.mp3.GainAnalysis
+import de.sciss.jump3r.mp3.ID3Tag
+import de.sciss.jump3r.mp3.Lame
+import de.sciss.jump3r.mp3.LameGlobalFlags
+import de.sciss.jump3r.mp3.Presets
+import de.sciss.jump3r.mp3.Quantize
+import de.sciss.jump3r.mp3.QuantizePVT
+import de.sciss.jump3r.mp3.Reservoir
+import de.sciss.jump3r.mp3.Takehiro
+import de.sciss.jump3r.mp3.VBRTag
+import de.sciss.jump3r.mp3.Version
+import de.sciss.jump3r.mpg.Common
+import de.sciss.jump3r.mpg.Interface
+import de.sciss.jump3r.mpg.MPGLib
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -40,14 +56,19 @@ import kotlin.coroutines.resumeWithException
 /**
  * Ambil audio dari video (Tools → Ambil Audio).
  *  - M4A: salin trek AAC apa adanya (kualitas asli); codec lain → encode AAC.
+ *  - MP3: decode ke PCM lalu encode LAME (jump3r) CBR 128/192/320 kbps.
  *  - WAV: decode ke PCM 16-bit (tanpa kompresi).
  * Potongan audio tepat di [startMs]..[endMs] (audio tidak terikat keyframe video).
  */
 object AudioExtractEngine {
     enum class Format(val ext: String, val mime: String, val label: String) {
-        M4A("m4a", "audio/mp4", "M4A (kualitas asli)"),
-        WAV("wav", "audio/wav", "WAV (tanpa kompresi)")
+        MP3("mp3", "audio/mpeg", "MP3"),
+        M4A("m4a", "audio/mp4", "M4A asli"),
+        WAV("wav", "audio/wav", "WAV")
     }
+
+    /** Pilihan bitrate MP3 (kbps). */
+    val MP3_BITRATES = listOf(128, 192, 320)
 
     data class SourceInfo(
         val uri: Uri,
@@ -83,7 +104,7 @@ object AudioExtractEngine {
             }
     }
 
-    data class Result(val file: File, val format: Format, val durationMs: Long, val lossless: Boolean)
+    data class Result(val file: File, val format: Format, val durationMs: Long, val lossless: Boolean, val kbps: Int = 0)
 
     fun outDir(context: Context): File = File(context.filesDir, "audio").apply { mkdirs() }
 
@@ -163,6 +184,7 @@ object AudioExtractEngine {
         startMs: Long,
         endMs: Long,
         format: Format,
+        mp3Kbps: Int = 320,
         onProgress: (Float) -> Unit
     ): Result = withContext(Dispatchers.IO) {
         cleanup(context)
@@ -172,8 +194,12 @@ object AudioExtractEngine {
         val out = File(outDir(context), outName(src.name, format))
         when (format) {
             Format.WAV -> {
-                decodeWav(context, src.uri, s * 1000L, e * 1000L, out, onProgress)
+                decodePcm(context, src.uri, s * 1000L, e * 1000L, WavSink(out), onProgress)
                 Result(out, format, e - s, true)
+            }
+            Format.MP3 -> {
+                decodePcm(context, src.uri, s * 1000L, e * 1000L, Mp3Sink(out, mp3Kbps), onProgress)
+                Result(out, format, e - s, false, mp3Kbps)
             }
             Format.M4A -> {
                 val copied = src.audioMime.contains("mp4a") && runCatching {
@@ -283,11 +309,136 @@ object AudioExtractEngine {
         onProgress(1f)
     }
 
-    /** Decode audio → WAV PCM 16-bit, dipotong tepat per sampel. */
-    private fun decodeWav(context: Context, uri: Uri, startUs: Long, endUs: Long, out: File, onProgress: (Float) -> Unit) {
+    /** Penerima PCM 16-bit little-endian hasil decode. */
+    private interface PcmSink {
+        fun begin(sampleRate: Int, channels: Int)
+        fun write(pcm: ByteArray, off: Int, len: Int)
+        fun finish()
+        fun abort()
+    }
+
+    /** WAV PCM 16-bit (tanpa kompresi). */
+    private class WavSink(private val out: File) : PcmSink {
+        private var raf: RandomAccessFile? = null
+        private var rate = 44100
+        private var ch = 2
+        private var bytes = 0L
+        override fun begin(sampleRate: Int, channels: Int) {
+            rate = sampleRate; ch = channels
+            out.delete()
+            raf = RandomAccessFile(out, "rw").also { it.setLength(0); it.write(ByteArray(44)) }
+        }
+        override fun write(pcm: ByteArray, off: Int, len: Int) { raf?.write(pcm, off, len); bytes += len }
+        override fun finish() {
+            val f = raf ?: return
+            f.seek(0)
+            f.write(AudioExtractEngine.wavHeader(bytes, rate, ch))
+            f.close()
+            raf = null
+        }
+        override fun abort() { runCatching { raf?.close() }; raf = null; out.delete() }
+    }
+
+    /** MP3 CBR dengan LAME (jump3r, Java murni). */
+    private class Mp3Sink(private val out: File, private val kbps: Int) : PcmSink {
+        private var lame: Lame? = null
+        private var gfp: LameGlobalFlags? = null
+        private var os: BufferedOutputStream? = null
+        private var inCh = 2
+        private var mp3buf = ByteArray(16 * 1024)
+        override fun begin(sampleRate: Int, channels: Int) {
+            inCh = channels.coerceAtLeast(1)
+            val l = Lame()
+            val ga = GainAnalysis()
+            val bs = BitStream()
+            val p = Presets()
+            val qupvt = QuantizePVT()
+            val qu = Quantize()
+            val vbr = VBRTag()
+            val ver = Version()
+            val id3 = ID3Tag()
+            val rv = Reservoir()
+            val tak = Takehiro()
+            val mpg = MPGLib()
+            val intf = Interface()
+            val common = Common()
+            l.setModules(ga, bs, p, qupvt, qu, vbr, ver, id3, mpg)
+            bs.setModules(ga, mpg, ver, vbr)
+            id3.setModules(bs, ver)
+            p.setModules(l)
+            qu.setModules(bs, rv, qupvt, tak)
+            qupvt.setModules(tak, rv, l.enc.psy)
+            rv.setModules(bs)
+            tak.setModules(qupvt)
+            vbr.setModules(l, bs, ver)
+            mpg.setModules(intf, common)
+            intf.setModules(vbr, common)
+            val g = l.lame_init()
+            g.num_channels = if (inCh >= 2) 2 else 1
+            g.in_samplerate = sampleRate
+            if (sampleRate > 48000) g.out_samplerate = 48000
+            g.brate = if (sampleRate < 32000) kbps.coerceAtMost(160) else kbps
+            g.quality = 5
+            id3.id3tag_init(g)
+            g.write_id3tag_automatic = false
+            g.bWriteVbrTag = false
+            val rc = l.lame_init_params(g)
+            check(rc >= 0) { "Encoder MP3 menolak format audio ini ($sampleRate Hz, $channels ch)." }
+            lame = l
+            gfp = g
+            out.delete()
+            os = BufferedOutputStream(FileOutputStream(out), 256 * 1024)
+        }
+
+        override fun write(pcm: ByteArray, off: Int, len: Int) {
+            val l = lame ?: return
+            val g = gfp ?: return
+            val bpf = inCh * 2
+            val frames = len / bpf
+            if (frames <= 0) return
+            val left = IntArray(frames)
+            val right = IntArray(frames)
+            for (i in 0 until frames) {
+                val b = off + i * bpf
+                val lv = ((pcm[b].toInt() and 0xff) or (pcm[b + 1].toInt() shl 8)).toShort().toInt()
+                val rv = if (inCh >= 2) ((pcm[b + 2].toInt() and 0xff) or (pcm[b + 3].toInt() shl 8)).toShort().toInt() else lv
+                // LAME versi Java mengharapkan sampel 16-bit di 16 bit atas.
+                left[i] = lv shl 16
+                right[i] = rv shl 16
+            }
+            val need = (frames * 5) / 4 + 7200
+            if (mp3buf.size < need) mp3buf = ByteArray(need)
+            val n = l.lame_encode_buffer_int(g, left, right, frames, mp3buf, 0, mp3buf.size)
+            check(n >= 0) { "Encode MP3 gagal ($n)." }
+            if (n > 0) os?.write(mp3buf, 0, n)
+        }
+
+        override fun finish() {
+            val l = lame ?: return
+            val g = gfp ?: return
+            if (mp3buf.size < 7200) mp3buf = ByteArray(7200)
+            val n = l.lame_encode_flush(g, mp3buf, 0, mp3buf.size)
+            if (n > 0) os?.write(mp3buf, 0, n)
+            runCatching { l.lame_close(g) }
+            os?.close()
+            os = null
+            lame = null
+        }
+
+        override fun abort() {
+            runCatching { os?.close() }
+            os = null
+            runCatching { gfp?.let { lame?.lame_close(it) } }
+            lame = null
+            out.delete()
+        }
+    }
+
+    /** Decode audio → PCM 16-bit ke [sink], dipotong tepat per sampel. */
+    private fun decodePcm(context: Context, uri: Uri, startUs: Long, endUs: Long, sink: PcmSink, onProgress: (Float) -> Unit) {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
-        var raf: RandomAccessFile? = null
+        var begun = false
         try {
             ex.setDataSource(context, uri, null)
             val track = audioTrack(ex)
@@ -299,11 +450,6 @@ object AudioExtractEngine {
             codec = c
             c.configure(format, null, null, 0)
             c.start()
-            out.delete()
-            val f = RandomAccessFile(out, "rw")
-            raf = f
-            f.setLength(0)
-            f.write(ByteArray(44))
             var sampleRate = runCatching { format.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(44100)
             var channels = runCatching { format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
             var pcmFloat = false
@@ -353,10 +499,15 @@ object AudioExtractEngine {
                             val untilEnd = if (endUs > pts) ((endUs - pts) * sampleRate / 1_000_000L).toInt() else 0
                             val keepEnd = minOf(frames, untilEnd)
                             if (keepEnd > skip) {
-                                val bytes = if (pcmFloat) floatTo16(chunk, skip * inBpf, (keepEnd - skip) * inBpf)
-                                else chunk.copyOfRange(skip * inBpf, keepEnd * inBpf)
-                                f.write(bytes)
-                                dataBytes += bytes.size
+                                if (!begun) { sink.begin(sampleRate, channels); begun = true }
+                                if (pcmFloat) {
+                                    val bytes = floatTo16(chunk, skip * inBpf, (keepEnd - skip) * inBpf)
+                                    sink.write(bytes, 0, bytes.size)
+                                    dataBytes += bytes.size
+                                } else {
+                                    sink.write(chunk, skip * inBpf, (keepEnd - skip) * inBpf)
+                                    dataBytes += (keepEnd - skip) * inBpf
+                                }
                             }
                             if (pts + frames * 1_000_000L / sampleRate.coerceAtLeast(1) >= endUs) outputDone = true
                             if (pts - lastReport > 250_000L) {
@@ -370,16 +521,12 @@ object AudioExtractEngine {
                 }
             }
             check(dataBytes > 0) { "Tidak ada audio pada rentang yang dipilih." }
-            f.seek(0)
-            f.write(wavHeader(dataBytes, sampleRate, channels))
+            sink.finish()
             onProgress(1f)
         } catch (e: Exception) {
-            runCatching { raf?.close() }
-            raf = null
-            out.delete()
+            sink.abort()
             throw e
         } finally {
-            runCatching { raf?.close() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { ex.release() }

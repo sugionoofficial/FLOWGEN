@@ -1458,7 +1458,7 @@ private fun ToolsScreen(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Ambil Audio dari Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Upload video atau tempel link TikTok / Facebook, pilih bagian, simpan audio M4A (kualitas asli) atau WAV.",
+                        "Upload video atau tempel link TikTok / Facebook, pilih bagian, simpan audio MP3, M4A (kualitas asli) atau WAV.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
