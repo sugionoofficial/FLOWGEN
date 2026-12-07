@@ -11,6 +11,10 @@
 //                                     OTP lalu login (untuk akun lupa password)
 //     send_code {email,purpose}     → kirim kode OTP email MaxAdz
 //                                     (purpose: register | reset) → {ok}
+//     save_session {label,email,access_token,refresh_token?}
+//                                   → simpan sesi hasil login lewat WebView
+//                                     situs resmi MaxAdz (token divalidasi
+//                                     dulu ke /points/balance) → {id, points}
 //     set_active {id, active}       → ON/OFF akun
 //     delete {id}                   → hapus akun
 //     balance {id?}                 → cek poin MaxAdz (satu / semua akun)
@@ -358,6 +362,59 @@ async function adminSendCode(body: Record<string, unknown>): Promise<unknown> {
   return { ok: true, purpose };
 }
 
+/**
+ * Simpan sesi MaxAdz hasil login di situs resmi (WebView admin).
+ * Token divalidasi dulu ke MaxAdz; email sama → update token (upsert),
+ * selain itu → buat baris baru. password dikosongkan (tak diketahui);
+ * perpanjangan sesi memakai refresh_token.
+ */
+async function adminSaveSession(body: Record<string, unknown>): Promise<unknown> {
+  const label = requireStr(body.label, "Label akun", 80);
+  const email = requireStr(body.email, "Email", 320);
+  const accessToken = requireStr(body.access_token, "access_token", 8192);
+  const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token.slice(0, 4096) : "";
+
+  let bal: unknown;
+  try {
+    bal = await mxCall("/points/balance", { token: accessToken, timeoutMs: 30_000 });
+  } catch (e) {
+    if (e instanceof HttpError && (e.message === "__AUTH__" || e.status === 401)) {
+      throw new HttpError("Token dari situs MaxAdz tidak valid atau kedaluwarsa. Login ulang, lalu simpan lagi.", 401);
+    }
+    throw e;
+  }
+  const b = typeof bal === "object" && bal !== null ? (bal as Record<string, unknown>) : {};
+  const raw = b.balance;
+  const points = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : null;
+  const validPoints = points !== null && Number.isFinite(points) ? points : undefined;
+  // Kedaluwarsa konservatif — perpanjangan lewat refresh_token saat dipakai.
+  const tokenExpires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  const existing = await restJson<Array<{ id: number }>>(
+    `maxadz_accounts?select=id&email=eq.${encodeURIComponent(email)}&limit=1`,
+  );
+  if (existing?.length) {
+    const id = existing[0].id;
+    await patch("maxadz_accounts", `id=eq.${id}`, {
+      label, access_token: accessToken, refresh_token: refreshToken,
+      token_expires_at: tokenExpires,
+      ...(validPoints !== undefined ? { points: validPoints } : {}),
+      status: "active", last_error: null, updated_at: nowIso(),
+    });
+    return { id, points: validPoints ?? null, updated: true };
+  }
+  const rows = await insert<MxAccount>("maxadz_accounts", {
+    label, email, password: "",
+    access_token: accessToken, refresh_token: refreshToken,
+    token_expires_at: tokenExpires,
+    ...(validPoints !== undefined ? { points: validPoints } : {}),
+    status: "active", is_active: true,
+  });
+  const acc = rows?.[0];
+  if (!acc) throw new HttpError("Gagal menyimpan sesi MaxAdz.", 500);
+  return { id: acc.id, points: validPoints ?? null, updated: false };
+}
+
 async function adminBalance(id?: number): Promise<unknown> {
   const rows = id
     ? await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${id}&limit=1`)
@@ -585,6 +642,10 @@ async function handle(req: Request): Promise<Response> {
       case "send_code": {
         if (!caller.staff) return json({ error: "Hanya admin." }, 403);
         return json(await adminSendCode(body));
+      }
+      case "save_session": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        return json(await adminSaveSession(body));
       }
       case "set_active": {
         if (!caller.staff) return json({ error: "Hanya admin." }, 403);

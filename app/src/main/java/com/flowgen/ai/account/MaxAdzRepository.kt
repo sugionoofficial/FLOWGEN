@@ -210,6 +210,24 @@ object MaxAdzRepository {
         ); Unit
     }
 
+    /**
+     * Simpan sesi hasil login lewat situs resmi MaxAdz (WebView).
+     * Server memvalidasi token ke MaxAdz lalu menyimpan/memperbarui baris akun.
+     */
+    suspend fun saveSession(
+        label: String,
+        email: String,
+        accessToken: String,
+        refreshToken: String
+    ): Int = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("action", "save_session")
+            .put("label", label).put("email", email)
+            .put("access_token", accessToken)
+        if (refreshToken.isNotBlank()) body.put("refresh_token", refreshToken)
+        call(body, timeoutMs = 60_000)
+            .optInt("id").also { require(it > 0) { "Server tidak mengembalikan ID akun." } }
+    }
+
     suspend fun setActive(id: Int, active: Boolean) = withContext(Dispatchers.IO) {
         call(JSONObject().put("action", "set_active").put("id", id).put("active", active)); Unit
     }
