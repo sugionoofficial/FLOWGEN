@@ -45,6 +45,9 @@ const MAX_PROVIDER_CREDITS = Number(Deno.env.get("FREEBEAT_MUSIC_MAX_PROVIDER_CR
 const BUILTIN_MODELS = [
   { model_id: 129, name: "Lyria 3 Pro" },
   { model_id: 194, name: "Suno v6" },
+  { model_id: 195, name: "Suno v6 Wild" },
+  { model_id: 196, name: "Suno v6 Mini" },
+  { model_id: 193, name: "Lyria 3.5" },
   { model_id: 130, name: "MiniMax Music 3" },
   { model_id: 185, name: "Mureka V9.5" },
 ];

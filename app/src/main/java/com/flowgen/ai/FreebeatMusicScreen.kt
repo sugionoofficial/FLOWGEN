@@ -272,8 +272,14 @@ fun FreebeatMusicScreen(
                         Text("Memuat model Freebeat…", color = FreebeatMuted, fontSize = 10.sp)
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    models.forEach { m -> ModelChip(m, m.id == modelId) { modelId = m.id } }
+                // Grid 2 kolom: semua model terlihat tanpa geser (v0.5.23: Suno v6 Wild/Mini, Lyria 3.5).
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    models.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            pair.forEach { m -> ModelChip(m, m.id == modelId, Modifier.weight(1f)) { modelId = m.id } }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
                 selected?.let { m ->
                     val caps = buildList {
@@ -490,16 +496,28 @@ private fun SectionCard(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     }
 }
 
+/** Model Freebeat yang baru muncul di katalog MCP (ditandai "BARU"). */
+private val FREEBEAT_NEW_MODELS = setOf(193, 195, 196)
+
 @Composable
-private fun ModelChip(model: FreebeatModel, selected: Boolean, onClick: () -> Unit) {
+private fun ModelChip(model: FreebeatModel, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        Modifier.width(118.dp).clip(RoundedCornerShape(12.dp))
+        modifier.clip(RoundedCornerShape(12.dp))
             .background(if (selected) Brush.linearGradient(listOf(FreebeatPurple.copy(alpha = 0.55f), FreebeatPink.copy(alpha = 0.45f))) else Brush.linearGradient(listOf(FmField, FmField)))
             .border(1.dp, if (selected) FreebeatPink else Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .clickable { onClick() }.padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Text(model.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(model.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (model.id in FREEBEAT_NEW_MODELS) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "BARU", color = Color.Black, fontSize = 7.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF39FF88)).padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
         Text(
             model.credits?.let { "${formatCredits(it)} kredit" } ?: "Model #${model.id}",
             color = if (selected) Color.White.copy(alpha = 0.85f) else FreebeatMuted, fontSize = 8.sp
