@@ -110,7 +110,8 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
     var loadError by remember { mutableStateOf<String?>(null) }
     var start by remember { mutableFloatStateOf(0f) }
     var end by remember { mutableFloatStateOf(0f) }
-    var format by remember { mutableStateOf(AudioExtractEngine.Format.M4A) }
+    var format by remember { mutableStateOf(AudioExtractEngine.Format.MP3) }
+    var mp3Kbps by remember { mutableStateOf(320) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var result by remember { mutableStateOf<AudioExtractEngine.Result?>(null) }
@@ -196,7 +197,7 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
             }
             Text("Ambil audio dari video", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Upload video atau tempel link TikTok / Facebook, pilih bagiannya, lalu simpan audionya.",
+                "Upload video atau tempel link TikTok / Facebook, pilih bagiannya, lalu simpan audionya (MP3 / M4A / WAV).",
                 color = AtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
 
@@ -320,18 +321,38 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
                                     )
                                 }
                             }
+                            if (format == AudioExtractEngine.Format.MP3) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("KUALITAS", color = AtMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    AudioExtractEngine.MP3_BITRATES.forEach { k ->
+                                        FilterChip(
+                                            selected = mp3Kbps == k,
+                                            onClick = { mp3Kbps = k },
+                                            enabled = !busy,
+                                            label = { Text("$k kbps", fontSize = 9.sp) },
+                                            modifier = Modifier.height(24.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = AtCyan.copy(alpha = 0.22f),
+                                                selectedLabelColor = Color.White,
+                                                labelColor = AtMuted
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = {
                                     val s = start.toLong()
                                     val e = end.toLong()
                                     val fmt = format
+                                    val kbps = mp3Kbps
                                     stopResult()
                                     runCatching { videoView?.pause() }
                                     previewPlaying = false
                                     busy = true; progress = 0f; result = null; savedAt = null; errorText = null
                                     scope.launch {
                                         val res = runCatching {
-                                            AudioExtractEngine.extract(context, current, s, e, fmt) { p -> progress = p }
+                                            AudioExtractEngine.extract(context, current, s, e, fmt, kbps) { p -> progress = p }
                                         }
                                         busy = false
                                         res.onSuccess { result = it }
@@ -393,7 +414,11 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
                                 Text(r.file.name, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     atTime(r.durationMs) + " • " + r.format.ext.uppercase() + " • " + atSize(r.file.length()) +
-                                        if (r.format == AudioExtractEngine.Format.M4A) (if (r.lossless) " • kualitas asli" else " • AAC") else "",
+                                        when (r.format) {
+                                            AudioExtractEngine.Format.M4A -> if (r.lossless) " • kualitas asli" else " • AAC"
+                                            AudioExtractEngine.Format.MP3 -> " • ${r.kbps} kbps"
+                                            AudioExtractEngine.Format.WAV -> ""
+                                        },
                                     color = AtMuted, fontSize = 8.sp
                                 )
                             }
