@@ -147,6 +147,8 @@ fun FreebeatMusicScreen(
     var activeId by remember { mutableStateOf(prefs.getString(KEY_ACTIVE, null)) }
     var music by remember { mutableStateOf<FreebeatMusic?>(null) }
     var startedAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    /** Jumlah karakter lirik yang diterima Freebeat (task dibuat) — tampil di bawah tombol. */
+    var sentLyricsLen by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) { onDispose { FreebeatPlayer.stop() } }
@@ -195,7 +197,12 @@ fun FreebeatMusicScreen(
     LaunchedEffect(selected?.id) {
         if (selected != null) {
             if (!instrumentalAllowed) instrumental = false
-            if (!lyricsAllowed && !selected.requiresLyrics) instrumental = instrumentalAllowed
+            if (!lyricsAllowed && !selected.requiresLyrics) {
+                instrumental = instrumentalAllowed
+                // Model tanpa lirik → kolom lirik disembunyikan; buang teks lirik yang
+                // tersisa agar tidak diam-diam terkirim / terlupakan (paritas BLEA).
+                if (instrumental) lyrics = ""
+            }
             if (selected.requiresLyrics) instrumental = false
         }
     }
@@ -205,26 +212,35 @@ fun FreebeatMusicScreen(
         if (!hasActiveSubscription) { onRequireSubscription(); return }
         val p = prompt.trim()
         when {
+            // Mode Instrumental menyembunyikan kolom lirik — jangan kirim lirik tersembunyi diam-diam.
+            instrumental && lyrics.isNotBlank() -> {
+                error = "Mode Instrumental aktif — lirik (${lyrics.trim().length} karakter) tidak dikirim. Pilih \"Dengan lirik\" untuk memakai lirik."
+                return
+            }
             p.isEmpty() -> { error = "Tulis gaya / deskripsi musik dulu."; return }
             p.length > 2000 -> { error = "Prompt maksimal 2000 karakter."; return }
             !instrumental && lyrics.length > 12000 -> { error = "Lirik maksimal 12000 karakter."; return }
             selected?.requiresLyrics == true && lyrics.isBlank() -> { error = "Model ${selected?.name.orEmpty()} wajib memakai lirik."; return }
             generating -> { error = "Tunggu musik yang sedang dibuat selesai."; return }
         }
+        // Sekali tangkap: lirik hanya dikirim pada mode vokal; jumlahnya dikonfirmasi ke
+        // pengguna setelah task diterima Freebeat (bukti lirik benar-benar diteruskan).
+        val lyricsToSend = if (instrumental) null else lyrics.trim().ifBlank { null }
         scope.launch {
-            submitting = true; error = ""
+            submitting = true; error = ""; sentLyricsLen = 0
             FreebeatPlayer.stop()
             runCatching {
                 FreebeatRepository.generate(
                     modelId = modelId,
                     prompt = p,
-                    lyrics = if (instrumental) null else lyrics.trim().ifBlank { null },
+                    lyrics = lyricsToSend,
                     instrumental = instrumental,
                     durationSeconds = if (useDuration && selected?.supportsDuration == true) duration.toInt() else null
                 )
             }.onSuccess { id ->
                 prefs.edit().putString(KEY_ACTIVE, id).apply()
                 startedAt = System.currentTimeMillis()
+                sentLyricsLen = lyricsToSend?.length ?: 0
                 music = null
                 activeId = id
             }.onFailure { error = it.message ?: "Generate musik gagal." }
@@ -317,7 +333,12 @@ fun FreebeatMusicScreen(
             SectionCard(icon = Icons.Default.Mic, title = "VOKAL") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     ModeButton("Dengan lirik", Icons.Default.Mic, !instrumental, enabled = lyricsAllowed || selected?.requiresLyrics == true, modifier = Modifier.weight(1f)) { instrumental = false }
-                    ModeButton("Instrumental", Icons.Default.Audiotrack, instrumental, enabled = instrumentalAllowed && selected?.requiresLyrics != true, modifier = Modifier.weight(1f)) { instrumental = true }
+                    ModeButton("Instrumental", Icons.Default.Audiotrack, instrumental, enabled = instrumentalAllowed && selected?.requiresLyrics != true, modifier = Modifier.weight(1f)) {
+                        // Pilih instrumental → kolom lirik disembunyikan; buang lirik agar
+                        // tidak diam-diam terkirim pada mode instrumental (paritas BLEA).
+                        instrumental = true
+                        lyrics = ""
+                    }
                 }
                 AnimatedVisibility(!instrumental) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -364,6 +385,12 @@ fun FreebeatMusicScreen(
                 sub = selected?.let { m -> m.name + (m.credits?.let { " · ${formatCredits(it)} kredit Freebeat" } ?: "") } ?: "",
                 onClick = { generate() }
             )
+            if (sentLyricsLen > 0) {
+                Text(
+                    "✓ $sentLyricsLen karakter lirik diteruskan ke Freebeat",
+                    color = FreebeatCyan, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp)
+                )
+            }
 
             // ---- Hasil / proses ----------------------------------------------
             val current = music
