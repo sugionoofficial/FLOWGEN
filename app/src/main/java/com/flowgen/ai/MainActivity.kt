@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MovieFilter
@@ -1376,6 +1377,10 @@ private fun ToolsScreen(
         EditVideoScreen(padding = padding, onBack = { openTool = null })
         return
     }
+    if (openTool == "audio") {
+        AudioToolScreen(padding = padding, onBack = { openTool = null })
+        return
+    }
     if (openTool == "upscale") {
         UpscaleToolScreen(padding = padding, onBack = { openTool = null })
         return
@@ -1428,7 +1433,32 @@ private fun ToolsScreen(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Potong Video & Ambil Gambar", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Potong bagian video tanpa menurunkan kualitas, dan simpan gambar (JPG/PNG) dari detik manapun.",
+                        "Upload atau link TikTok / Facebook. Potong video tanpa menurunkan kualitas, dan simpan gambar (JPG/PNG) dari detik manapun.",
+                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
+        // Ambil Audio: audio dari video (upload / link TikTok / Facebook).
+        Surface(
+            onClick = { if (canUse) openTool = "audio" else onRequireSubscription() },
+            color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Audiotrack, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Ambil Audio dari Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Upload video atau tempel link TikTok / Facebook, pilih bagian, simpan audio M4A (kualitas asli) atau WAV.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
