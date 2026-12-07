@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -109,7 +110,9 @@ private data class HistoryEntry(
     val musicCover: String = "",
     val musicDurationMs: Long = 0L,
     val musicInstrumental: Boolean = false,
-    val musicError: String = ""
+    val musicError: String = "",
+    /** Freebeat Music: lirik yang dikirim (tersimpan di metadata edge function). */
+    val musicLyrics: String = ""
 )
 
 /** Ambil parameter generate dari metadata riwayat. */
@@ -126,6 +129,7 @@ private fun HistoryEntry.withParams(meta: org.json.JSONObject?): HistoryEntry {
         musicDurationMs = meta.optLong("duration_ms", 0L),
         musicInstrumental = meta.optBoolean("instrumental", false),
         musicError = str("error"),
+        musicLyrics = str("lyrics"),
         ratio = meta.optString("ratio"),
         output = meta.optInt("output_count", 1).coerceAtLeast(1),
         duration = meta.optString("duration").filter(Char::isDigit).take(3).toIntOrNull() ?: 0,
@@ -997,6 +1001,17 @@ private fun MusicHistoryCard(item: HistoryEntry, number: Int, onCopy: () -> Unit
                 HistoryStatusPill(display)
             }
             Text(item.prompt.ifBlank { "Tanpa prompt" }, color = Color.White, fontSize = 12.sp, maxLines = 3)
+            if (item.musicLyrics.isNotBlank()) {
+                Text(
+                    "LIRIK TERKIRIM · ${item.musicLyrics.length} KARAKTER",
+                    color = FreebeatCyan, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
+                )
+                Text(
+                    item.musicLyrics,
+                    color = HistoryMuted, fontSize = 10.sp, lineHeight = 13.sp,
+                    maxLines = 6, overflow = TextOverflow.Ellipsis
+                )
+            }
             val parts = listOfNotNull(
                 model.takeIf { it.isNotBlank() },
                 if (item.musicInstrumental) "Instrumental" else "Vokal",
