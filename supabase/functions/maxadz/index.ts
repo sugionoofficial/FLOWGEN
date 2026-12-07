@@ -4,7 +4,13 @@
 // POST JSON { action, ... } (Authorization: Bearer <JWT user FLOWGEN>):
 //   Staff (owner/admin) — Admin Center → Provider → MaxAdz:
 //     accounts                      → daftar akun (tanpa password/token)
-//     create {label,email,password} → uji login MaxAdz, simpan akun → {id}
+//     create {label,email,password,verification_code?,purpose?}
+//                                   → tanpa kode: uji login lalu simpan akun;
+//                                     purpose=register + kode: daftar via OTP;
+//                                     purpose=reset + kode: reset password via
+//                                     OTP lalu login (untuk akun lupa password)
+//     send_code {email,purpose}     → kirim kode OTP email MaxAdz
+//                                     (purpose: register | reset) → {ok}
 //     set_active {id, active}       → ON/OFF akun
 //     delete {id}                   → hapus akun
 //     balance {id?}                 → cek poin MaxAdz (satu / semua akun)
@@ -175,12 +181,24 @@ async function mxCall(
   }
 }
 
+/**
+ * mxCall untuk aksi autentikasi MaxAdz (login/register/reset/kirim kode):
+ * 401 di sini berarti kredensial/kode salah — bukan sesi FlowGEN kedaluwarsa,
+ * jadi jangan diteruskan sebagai __AUTH__.
+ */
+async function mxCred(path: string, body: unknown, timeoutMs = 30_000): Promise<unknown> {
+  try {
+    return await mxCall(path, { method: "POST", body, timeoutMs });
+  } catch (e) {
+    if (e instanceof HttpError && e.message === "__AUTH__") {
+      throw new HttpError("Email/password atau kode OTP salah. Periksa lalu coba lagi.", 401);
+    }
+    throw e;
+  }
+}
+
 async function mxLogin(email: string, password: string): Promise<Record<string, unknown>> {
-  const data = await mxCall("/auth/email/login", {
-    method: "POST",
-    body: { email, password },
-    timeoutMs: 30_000,
-  }) as Record<string, unknown> | null;
+  const data = await mxCred("/auth/email/login", { email, password }) as Record<string, unknown> | null;
   if (!data || typeof data !== "object" || typeof data.accessToken !== "string") {
     throw new HttpError("Login MaxAdz gagal. Periksa email & password akun MaxAdz.", 401);
   }
@@ -285,16 +303,39 @@ async function adminAccounts(): Promise<unknown> {
   };
 }
 
+/**
+ * Tambah akun MaxAdz.
+ * - Tanpa kode: login email+password dulu (uji) — gagal = tidak disimpan.
+ * - purpose=register + kode: daftar via OTP /auth/email/register → langsung token.
+ * - purpose=reset + kode: reset password via OTP lalu login (akun lupa password).
+ */
 async function adminCreate(body: Record<string, unknown>): Promise<unknown> {
   const label = requireStr(body.label, "Label akun", 80);
   const email = requireStr(body.email, "Email", 320);
   const password = requireStr(body.password, "Password", 200);
-  const login = await mxLogin(email, password); // uji dulu — gagal = tidak disimpan
+  const code = typeof body.verification_code === "string" ? body.verification_code.trim() : "";
+  const purpose = body.purpose === "register" ? "register" : "reset";
+
+  let login: Record<string, unknown>;
+  if (code) {
+    if (purpose === "register") {
+      login = await mxCred("/auth/email/register", { email, password, verificationCode: code }, 60_000) as Record<string, unknown>;
+    } else {
+      await mxCred("/auth/email/password/reset", { email, verificationCode: code, newPassword: password }, 60_000);
+      login = await mxLogin(email, password);
+    }
+    if (!login || typeof login.accessToken !== "string") {
+      throw new HttpError("Verifikasi OTP berhasil tetapi login MaxAdz gagal. Coba lagi.", 401);
+    }
+  } else {
+    login = await mxLogin(email, password); // uji dulu — gagal = tidak disimpan
+  }
+  const expiresIn = typeof login.expiresIn === "number" ? login.expiresIn : 0;
   const rows = await insert<MxAccount>("maxadz_accounts", {
     label, email, password, status: "active", is_active: true,
     access_token: String(login.accessToken ?? ""),
     refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
-    token_expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+    token_expires_at: new Date(Date.now() + (expiresIn > 0 ? expiresIn * 1000 : 20 * 60 * 1000)).toISOString(),
   });
   const acc = rows?.[0];
   if (!acc) throw new HttpError("Gagal menyimpan akun MaxAdz.", 500);
@@ -304,6 +345,15 @@ async function adminCreate(body: Record<string, unknown>): Promise<unknown> {
     await touchPoints(acc.id, bal);
   } catch { /* saldo menyusul */ }
   return { id: acc.id };
+}
+
+/** Kirim kode OTP email MaxAdz: register (akun baru) atau reset (lupa password). */
+async function adminSendCode(body: Record<string, unknown>): Promise<unknown> {
+  const email = requireStr(body.email, "Email", 320);
+  const purpose = body.purpose === "register" ? "register" : "reset";
+  const path = purpose === "register" ? "/auth/email/send-code" : "/auth/email/password/send-code";
+  await mxCred(path, { email }, 120_000);
+  return { ok: true, purpose };
 }
 
 async function adminBalance(id?: number): Promise<unknown> {
@@ -494,6 +544,10 @@ async function handle(req: Request): Promise<Response> {
       case "create": {
         if (!caller.staff) return json({ error: "Hanya admin." }, 403);
         return json(await adminCreate(body));
+      }
+      case "send_code": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        return json(await adminSendCode(body));
       }
       case "set_active": {
         if (!caller.staff) return json({ error: "Hanya admin." }, 403);

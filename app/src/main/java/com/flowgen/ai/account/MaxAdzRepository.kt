@@ -177,12 +177,32 @@ object MaxAdzRepository {
         }
     }
 
-    suspend fun create(label: String, email: String, password: String): Int = withContext(Dispatchers.IO) {
+    /**
+     * Tambah akun MaxAdz. Tanpa [verificationCode] → uji login email+password.
+     * Dengan kode: [purpose] "register" (daftar akun baru via OTP) atau
+     * "reset" (lupa password → reset via OTP lalu login).
+     */
+    suspend fun create(
+        label: String,
+        email: String,
+        password: String,
+        verificationCode: String? = null,
+        purpose: String? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("action", "create").put("label", label)
+            .put("email", email).put("password", password)
+        if (!verificationCode.isNullOrBlank()) body.put("verification_code", verificationCode.trim())
+        if (!purpose.isNullOrBlank()) body.put("purpose", purpose)
+        call(body, timeoutMs = 90_000)
+            .optInt("id").also { require(it > 0) { "Server tidak mengembalikan ID akun." } }
+    }
+
+    /** Kirim kode OTP email MaxAdz: purpose "register" (akun baru) atau "reset" (lupa password). */
+    suspend fun sendCode(email: String, purpose: String) = withContext(Dispatchers.IO) {
         call(
-            JSONObject().put("action", "create").put("label", label)
-                .put("email", email).put("password", password),
-            timeoutMs = 60_000
-        ).optInt("id").also { require(it > 0) { "Server tidak mengembalikan ID akun." } }
+            JSONObject().put("action", "send_code").put("email", email).put("purpose", purpose),
+            timeoutMs = 120_000
+        ); Unit
     }
 
     suspend fun setActive(id: Int, active: Boolean) = withContext(Dispatchers.IO) {
