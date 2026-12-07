@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,9 @@ fun MaxAdzProviderBlock() {
     var code by remember { mutableStateOf("") }
     var cooldown by remember { mutableStateOf(0) }
     var sendingCode by remember { mutableStateOf(false) }
+    // Kartu login situs resmi MaxAdz (WebView) + status penyimpanan sesi.
+    var showSiteLogin by remember { mutableStateOf(false) }
+    var savingSession by remember { mutableStateOf(false) }
 
     // Hitung mundur anti-spam setelah kirim kode OTP.
     LaunchedEffect(cooldown) {
@@ -241,7 +245,37 @@ fun MaxAdzProviderBlock() {
             }
 
             Spacer(Modifier.height(14.dp))
-            // Pilih cara tambah akun.
+            // Cara utama: login langsung di situs resmi MaxAdz lewat WebView,
+            // token hasil login disimpan ke Supabase (tanpa password).
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (email.isNotBlank()) MzOrange.copy(alpha = 0.12f) else MzFieldDark)
+                    .border(1.dp, if (email.isNotBlank()) MzOrange else MzOutlineDark, RoundedCornerShape(10.dp))
+                    .clickable(enabled = email.isNotBlank() && !savingSession) { showSiteLogin = true }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Language, null,
+                        tint = if (email.isNotBlank()) MzOrange else MzMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (email.isNotBlank()) "LOGIN LEWAT SITUS RESMI MAXADZ"
+                        else "ISI EMAIL DULU, LALU LOGIN DI SITUS",
+                        color = if (email.isNotBlank()) MzOrange else MzMuted,
+                        fontSize = 11.sp, fontWeight = FontWeight.Black
+                    )
+                }
+            }
+            Text(
+                "Cara paling andal: isi email di bawah, buka situs resmi, login seperti biasa, lalu tekan SIMPAN SESI — token divalidasi server lalu disimpan ke Supabase.",
+                color = MzMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            // Alternatif: login server-side (password / OTP email).
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MzChip("Password", mode == "password") { mode = "password"; code = "" }
                 MzChip("OTP email", mode == "otp") { mode = "otp" }
@@ -404,6 +438,35 @@ fun MaxAdzProviderBlock() {
                 )
             }
         }
+    }
+
+    // Kartu login situs resmi MaxAdz (WebView penuh).
+    if (showSiteLogin && email.isNotBlank()) {
+        MaxAdzSiteLoginDialog(
+            saving = savingSession,
+            onDismiss = { showSiteLogin = false },
+            onSave = { accessToken, refreshToken ->
+                scope.launch {
+                    savingSession = true
+                    runCatching {
+                        MaxAdzRepository.saveSession(
+                            label = label.ifBlank { email.substringBefore('@') },
+                            email = email.trim(),
+                            accessToken = accessToken,
+                            refreshToken = refreshToken
+                        )
+                    }.onSuccess {
+                        Toast.makeText(context, "Sesi MaxAdz tersimpan ✓", Toast.LENGTH_SHORT).show()
+                        showSiteLogin = false
+                        label = ""; email = ""; password = ""; code = ""
+                        load()
+                    }.onFailure {
+                        Toast.makeText(context, it.message ?: "Gagal menyimpan sesi MaxAdz.", Toast.LENGTH_LONG).show()
+                    }
+                    savingSession = false
+                }
+            }
+        )
     }
 }
 
