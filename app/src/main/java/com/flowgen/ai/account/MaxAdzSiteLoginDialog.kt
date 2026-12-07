@@ -50,7 +50,7 @@ private val SlOk = Color(0xFF39FF88)
 private val SlRed = Color(0xFFFF5A47)
 
 /**
- * Kait JS: rekam setiap respons fetch/XHR ke /auth/* yang memuat accessToken
+ * Kait JS: rekam setiap respons fetch/XHR ke /auth/ yang memuat accessToken
  * (respons login/register/refresh situs MaxAdz) ke window.__mxTokens.
  * Dipasang di setiap onPageStarted sehingga ikut berlaku di route mana pun.
  */
@@ -140,7 +140,7 @@ internal fun parseMaxAdzTokens(raw: String): Pair<String, String>? {
 
 /**
  * Kartu login ASLI MaxAdz: WebView membuka situs resmi, admin login seperti
- * biasa, sesi (token) ditangkap dari respons /auth/* lalu disimpan ke
+ * biasa, sesi (token) ditangkap dari respons /auth/ lalu disimpan ke
  * Supabase lewat [onSave].
  */
 @SuppressLint("SetJavaScriptEnabled")
