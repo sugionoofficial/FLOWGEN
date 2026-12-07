@@ -1,0 +1,554 @@
+// MaxAdz Video untuk FLOWGEN — generate video iklan AI via web app MaxAdz
+// (https://maxadz.com) yang dijalankan di balik layar oleh server.
+//
+// POST JSON { action, ... } (Authorization: Bearer <JWT user FLOWGEN>):
+//   Staff (owner/admin) — Admin Center → Provider → MaxAdz:
+//     accounts                      → daftar akun (tanpa password/token)
+//     create {label,email,password} → uji login MaxAdz, simpan akun → {id}
+//     set_active {id, active}       → ON/OFF akun
+//     delete {id}                   → hapus akun
+//     balance {id?}                 → cek poin MaxAdz (satu / semua akun)
+//   Pelanggan aktif / staff — halaman Generate → MaxAdz Video:
+//     options                       → konfigurasi generate (model/rasio/durasi)
+//     estimate {mode?,model_id?,ratio?,resolution?,duration?,ref_image_count?}
+//                                   → estimasi poin
+//     submit {prompt,model_id?,ratio?,resolution?,duration?,ref_images?}
+//                                   → {record_id, task_id} (poin dibekukan)
+//     status {record_id}            → detail record (0=berjalan 1=sukses 2=gagal)
+//     list {page_num?,page_size?,status?}
+//                                   → riwayat创作 (type=video)
+//     upload {image_base64,mime?}   → upload gambar referensi → {url}
+//     points                        → saldo poin akun terpilih
+//
+// API MaxAdz (dibongkar dari frontend + OpenAPI /api/v3/api-docs):
+//   base https://maxadz.com/api · envelope {code:0|200 = sukses, msg, data}
+//   header: Authorization: Bearer <accessToken>, X-Region: GLOBAL,
+//           Accept-Language: id-ID
+//   POST /auth/email/login {email,password} → {accessToken,refreshToken,...}
+//   POST /auth/refresh {refreshToken} → token baru
+//   GET  /creation/options · POST /creation/points/calculate
+//   POST /creation/submit → {recordId,taskId} · GET /creation/{recordId}
+//   POST /creation/list · POST /file/upload (multipart) · GET /points/balance
+//
+// Kredensial & token MaxAdz hanya ada di tabel maxadz_accounts (RLS tertutup,
+// service role) dan tidak pernah dikirim ke HP.
+
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
+const serviceKey: string = secretKeys.default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const anonKey: string = publishableKeys.default ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+
+const MX_BASE = "https://maxadz.com/api";
+const MX_REGION = "GLOBAL";
+const MX_LANG = "id-ID";
+// Poin tidak cukup (multibahasa: zh/en/id) → pesan ramah di aplikasi.
+const INSUFFICIENT_RE =
+  /积分不足|credit\s*insufficient|insufficient\s+(credits?|points?|poin)|(credits?|points?|poin)\s+insufficient|kredit tidak cukup|poin tidak (?:cukup|mencukupi)|not enough (credits?|points?|poin)/i;
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+class HttpError extends Error {
+  status: number;
+  constructor(message: string, status = 502) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+// ---------------------------------------------------------------- database --
+function serviceHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", ...extra };
+}
+async function restJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(SUPABASE_URL + "/rest/v1/" + path, {
+    ...init,
+    headers: { ...serviceHeaders(), ...(init.headers as Record<string, string> ?? {}) },
+  });
+  const text = await res.text();
+  if (!res.ok) throw new HttpError(`Database ${res.status}: ${text.slice(0, 200)}`, 500);
+  return (text ? JSON.parse(text) : null) as T;
+}
+async function patch(table: string, filter: string, body: Record<string, unknown>, returnRows = false) {
+  return await restJson<unknown[]>(`${table}?${filter}`, {
+    method: "PATCH",
+    headers: { Prefer: returnRows ? "return=representation" : "return=minimal" },
+    body: JSON.stringify(body),
+  });
+}
+async function insert<T>(table: string, body: Record<string, unknown>): Promise<T[]> {
+  return await restJson<T[]>(table, {
+    method: "POST",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify(body),
+  });
+}
+const nowIso = () => new Date().toISOString();
+
+// -------------------------------------------------------------------- auth --
+type Caller = { id: string; staff: boolean; subscriber: boolean };
+async function requireUser(req: Request): Promise<Caller | Response> {
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!auth.toLowerCase().startsWith("bearer ")) return json({ error: "Login diperlukan." }, 401);
+  const userRes = await fetch(SUPABASE_URL + "/auth/v1/user", {
+    headers: { apikey: anonKey || serviceKey, Authorization: auth },
+  });
+  if (!userRes.ok) return json({ error: "Sesi login tidak valid. Silakan login kembali." }, 401);
+  const user = await userRes.json() as { id?: string };
+  if (!user?.id) return json({ error: "Sesi login tidak valid." }, 401);
+  const uid = encodeURIComponent(user.id);
+  const [roles, subs] = await Promise.all([
+    restJson<Array<{ role: string }>>(`user_roles?select=role&user_id=eq.${uid}&role=in.(admin,owner)&limit=1`),
+    restJson<Array<{ id: string }>>(
+      `subscriptions?select=id&user_id=eq.${uid}&status=eq.active&expires_at=gt.${encodeURIComponent(nowIso())}&limit=1`,
+    ),
+  ]);
+  return { id: user.id, staff: (roles?.length ?? 0) > 0, subscriber: (subs?.length ?? 0) > 0 };
+}
+
+// -------------------------------------------------------------- MaxAdz API --
+type MxAccount = {
+  id: number; label: string; email: string; password: string;
+  access_token: string | null; refresh_token: string | null;
+  token_expires_at: string | null;
+  points: number | null; status: string; is_active: boolean;
+  last_error: string | null; use_count: number | null; last_used_at: string | null;
+};
+
+function mxHeaders(token?: string): Record<string, string> {
+  const h: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Region": MX_REGION,
+    "Accept-Language": MX_LANG,
+    "Accept": "application/json",
+  };
+  if (token) h["Authorization"] = `Bearer ${token}`;
+  return h;
+}
+
+/** Bungkus respons MaxAdz: envelope {code:0|200 = sukses}. */
+async function mxCall(
+  path: string,
+  opts: { method?: string; body?: unknown; token?: string; form?: FormData; timeoutMs?: number } = {},
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 60_000);
+  try {
+    const res = await fetch(MX_BASE + path, {
+      method: opts.method ?? (opts.form ? "POST" : "GET"),
+      headers: opts.form
+        ? { ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}), "X-Region": MX_REGION, "Accept-Language": MX_LANG }
+        : mxHeaders(opts.token),
+      body: opts.form ? opts.form : (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> | null = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+    const code = typeof parsed?.code === "number" ? (parsed.code as number) : null;
+    const msg = String(parsed?.msg ?? parsed?.message ?? parsed?.desc ?? "");
+    if (res.ok && (code === 0 || code === 200)) return parsed?.data;
+    if (res.ok && code === null && parsed && !("code" in parsed)) return parsed;
+    if (INSUFFICIENT_RE.test(msg) || code === 3037) {
+      throw new HttpError("Poin MaxAdz tidak cukup untuk generate ini. Isi ulang poin di maxadz.com.", 402);
+    }
+    if (code === 3038) throw new HttpError("Gambar referensi terlalu banyak (maksimal 10).", 400);
+    if (res.status === 401 || code === 1007 || code === 401) throw new HttpError("__AUTH__", 401);
+    throw new HttpError(msg || `MaxAdz menolak permintaan (${res.status}).`, res.status >= 400 && res.status < 600 ? res.status : 502);
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    if ((e as Error).name === "AbortError") throw new HttpError("MaxAdz tidak merespon (timeout).", 504);
+    throw new HttpError(`Gagal menghubungi MaxAdz: ${(e as Error).message}`, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function mxLogin(email: string, password: string): Promise<Record<string, unknown>> {
+  const data = await mxCall("/auth/email/login", {
+    method: "POST",
+    body: { email, password },
+    timeoutMs: 30_000,
+  }) as Record<string, unknown> | null;
+  if (!data || typeof data !== "object" || typeof data.accessToken !== "string") {
+    throw new HttpError("Login MaxAdz gagal. Periksa email & password akun MaxAdz.", 401);
+  }
+  return data;
+}
+
+async function saveTokens(id: number, login: Record<string, unknown>): Promise<void> {
+  const expiresIn = typeof login.expiresIn === "number" ? login.expiresIn : 0;
+  // expiresIn = detik (OAuth standar); tanpa info → 20 menit, refresh saat 401.
+  const ttlMs = expiresIn > 0 ? expiresIn * 1000 : 20 * 60 * 1000;
+  await patch("maxadz_accounts", `id=eq.${id}`, {
+    access_token: String(login.accessToken ?? ""),
+    refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
+    token_expires_at: new Date(Date.now() + ttlMs).toISOString(),
+    status: "active", last_error: null, updated_at: nowIso(),
+  });
+}
+
+/**
+ * Token valid untuk akun; refresh (lalu login ulang) bila kedaluwarsa/401.
+ * `forceRefresh` dipakai saat API menjawab 401 meski token masih kelihatan sah.
+ */
+async function ensureToken(acc: MxAccount, forceRefresh = false): Promise<string> {
+  const fresh = await restJson<MxAccount[]>(
+    `maxadz_accounts?select=*&id=eq.${acc.id}&limit=1`,
+  ).then((r) => r?.[0] ?? acc);
+
+  if (!forceRefresh && fresh.access_token) {
+    const exp = Date.parse(fresh.token_expires_at ?? "") || 0;
+    if (exp > Date.now() + 60_000) return fresh.access_token;
+  }
+  if (fresh.refresh_token) {
+    try {
+      const data = await mxCall("/auth/refresh", {
+        method: "POST", body: { refreshToken: fresh.refresh_token }, timeoutMs: 30_000,
+      }) as Record<string, unknown>;
+      if (data && typeof data.accessToken === "string") {
+        await saveTokens(fresh.id, data);
+        return String(data.accessToken);
+      }
+    } catch { /* jatuh ke login email di bawah */ }
+  }
+  const login = await mxLogin(fresh.email, fresh.password);
+  await saveTokens(fresh.id, login);
+  return String(login.accessToken);
+}
+
+/** Jalankan panggilan MaxAdz dengan token akun; retry sekali saat sesi kedaluwarsa. */
+async function withToken<T>(
+  acc: MxAccount,
+  fn: (token: string) => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn(await ensureToken(acc));
+  } catch (e) {
+    if (e instanceof HttpError && e.message === "__AUTH__") {
+      return await fn(await ensureToken(acc, true));
+    }
+    throw e;
+  }
+}
+
+/** Akun aktif paling lama tidak dipakai (dipakai bergiliran). */
+async function pickAccount(): Promise<MxAccount> {
+  const rows = await restJson<MxAccount[]>(
+    "maxadz_accounts?select=*&is_active=eq.true&status=eq.active&order=last_used_at.asc.nulls.first&limit=1",
+  );
+  const acc = rows?.[0];
+  if (!acc) throw new HttpError("Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider.", 409);
+  await patch("maxadz_accounts", `id=eq.${acc.id}`, {
+    last_used_at: nowIso(), use_count: (acc.use_count ?? 0) + 1, updated_at: nowIso(),
+  });
+  return acc;
+}
+
+async function touchPoints(id: number, balance: unknown): Promise<void> {
+  const b = typeof balance === "object" && balance !== null ? (balance as Record<string, unknown>) : null;
+  const raw = b?.balance;
+  const points = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : null;
+  if (points !== null && Number.isFinite(points)) {
+    await patch("maxadz_accounts", `id=eq.${id}`, { points, updated_at: nowIso() });
+  }
+}
+
+function requireStr(v: unknown, name: string, max = 4000): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!s) throw new HttpError(`${name} wajib diisi.`, 400);
+  return s.slice(0, max);
+}
+
+// ------------------------------------------------------------------ actions --
+async function adminAccounts(): Promise<unknown> {
+  const rows = await restJson<MxAccount[]>(
+    "maxadz_accounts?select=id,label,email,points,status,is_active,last_error,use_count,last_used_at,created_at&order=created_at.asc",
+  );
+  return {
+    accounts: (rows ?? []).map((r) => ({
+      id: r.id, label: r.label, email: r.email, points: r.points,
+      status: r.status, is_active: r.is_active, last_error: r.last_error,
+      use_count: r.use_count ?? 0, last_used_at: r.last_used_at ?? null,
+    })),
+  };
+}
+
+async function adminCreate(body: Record<string, unknown>): Promise<unknown> {
+  const label = requireStr(body.label, "Label akun", 80);
+  const email = requireStr(body.email, "Email", 320);
+  const password = requireStr(body.password, "Password", 200);
+  const login = await mxLogin(email, password); // uji dulu — gagal = tidak disimpan
+  const rows = await insert<MxAccount>("maxadz_accounts", {
+    label, email, password, status: "active", is_active: true,
+    access_token: String(login.accessToken ?? ""),
+    refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
+    token_expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+  });
+  const acc = rows?.[0];
+  if (!acc) throw new HttpError("Gagal menyimpan akun MaxAdz.", 500);
+  // Ambil saldo poin awal (bila gagal, biarkan null — bukan penghalang).
+  try {
+    const bal = await withToken(acc, (t) => mxCall("/points/balance", { token: t }));
+    await touchPoints(acc.id, bal);
+  } catch { /* saldo menyusul */ }
+  return { id: acc.id };
+}
+
+async function adminBalance(id?: number): Promise<unknown> {
+  const rows = id
+    ? await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${id}&limit=1`)
+    : await restJson<MxAccount[]>("maxadz_accounts?select=*&is_active=eq.true&order=created_at.asc");
+  const list = rows ?? [];
+  if (!list.length) throw new HttpError("Akun MaxAdz tidak ditemukan.", 404);
+  const out = [];
+  for (const acc of list) {
+    try {
+      const bal = await withToken(acc, (t) => mxCall("/points/balance", { token: t }));
+      await touchPoints(acc.id, bal);
+      const b = typeof bal === "object" && bal !== null ? (bal as Record<string, unknown>) : {};
+      out.push({ id: acc.id, label: acc.label, points: b.balance ?? null, ok: true });
+    } catch (e) {
+      out.push({ id: acc.id, label: acc.label, points: null, ok: false, error: (e as Error).message });
+      await patch("maxadz_accounts", `id=eq.${acc.id}`, {
+        last_error: (e as Error).message.slice(0, 300), updated_at: nowIso(),
+      });
+    }
+  }
+  return { accounts: out };
+}
+
+async function userOptions(): Promise<unknown> {
+  const acc = await pickAccount();
+  const data = await withToken(acc, (t) => mxCall("/creation/options", { token: t }));
+  return { options: data ?? {}, provider_ready: true };
+}
+
+async function userPoints(): Promise<unknown> {
+  const acc = await pickAccount();
+  const bal = await withToken(acc, (t) => mxCall("/points/balance", { token: t }));
+  await touchPoints(acc.id, bal);
+  const b = typeof bal === "object" && bal !== null ? (bal as Record<string, unknown>) : {};
+  return { balance: b.balance ?? 0 };
+}
+
+async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
+  const acc = await pickAccount();
+  const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2) };
+  if (body.model_id) payload.modelId = String(body.model_id);
+  if (body.ratio) payload.ratio = String(body.ratio);
+  if (body.resolution) payload.resolution = String(body.resolution);
+  if (body.duration != null) payload.duration = Number(body.duration);
+  if (body.ref_image_count != null) payload.refImageCount = Number(body.ref_image_count);
+  const data = await withToken(acc, (t) =>
+    mxCall("/creation/points/calculate", { method: "POST", body: payload, token: t }));
+  return { estimate: data ?? {} };
+}
+
+async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
+  const prompt = requireStr(body.prompt, "Prompt", 4000);
+  const acc = await pickAccount();
+  const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2), prompt };
+  if (body.model_id) payload.modelId = String(body.model_id);
+  if (body.ratio) payload.ratio = String(body.ratio);
+  if (body.resolution) payload.resolution = String(body.resolution);
+  if (body.duration != null) payload.duration = Number(body.duration);
+  if (Array.isArray(body.ref_images) && body.ref_images.length) {
+    payload.refImages = body.ref_images.slice(0, 10).map((u, i) => ({
+      imageUrl: String(u), sortOrder: i, name: `Gambar ${i + 1}`,
+    }));
+  }
+  try {
+    const data = await withToken(acc, (t) =>
+      mxCall("/creation/submit", { method: "POST", body: payload, token: t, timeoutMs: 90_000 })) as Record<string, unknown>;
+    const recordId = String(data?.recordId ?? data?.record_id ?? "");
+    if (!recordId) throw new HttpError("MaxAdz tidak mengembalikan ID hasil generate.", 502);
+    return { record_id: recordId, task_id: String(data?.taskId ?? data?.task_id ?? "") };
+  } catch (e) {
+    if (e instanceof HttpError && e.status !== 401 && e.message !== "__AUTH__") {
+      await patch("maxadz_accounts", `id=eq.${acc.id}`, {
+        last_error: e.message.slice(0, 300), updated_at: nowIso(),
+      });
+    }
+    throw e;
+  }
+}
+
+async function userStatus(body: Record<string, unknown>): Promise<unknown> {
+  const recordId = requireStr(body.record_id, "record_id", 64);
+  const acc = await pickAccount();
+  const data = await withToken(acc, (t) => mxCall(`/creation/${encodeURIComponent(recordId)}`, { token: t }));
+  const r = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
+  // Normalisasi snake_case agar klien tidak menebak.
+  const pick = (...keys: string[]): unknown => {
+    for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
+    return null;
+  };
+  const statusRaw = pick("status");
+  const status = typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? -1);
+  return {
+    record: {
+      id: String(pick("id", "recordId") ?? recordId),
+      status: Number.isFinite(status) ? status : 0,
+      prompt: String(pick("prompt") ?? ""),
+      result_url: pick("resultUrl", "result_url", "videoUrl"),
+      cover_url: pick("coverUrl", "cover_url", "thumbnailUrl"),
+      error_msg: pick("errorMsg", "error_msg", "errorMessage"),
+      model_name: pick("modelName", "model_name"),
+      ratio: pick("ratio"),
+      resolution: pick("resolution"),
+      duration: pick("duration"),
+      created_at: pick("createdAt", "created_at"),
+    },
+  };
+}
+
+async function userList(body: Record<string, unknown>): Promise<unknown> {
+  const acc = await pickAccount();
+  const payload: Record<string, unknown> = {
+    pageNum: Math.max(1, Number(body.page_num ?? 1) || 1),
+    pageSize: Math.min(100, Math.max(1, Number(body.page_size ?? 20) || 20)),
+    type: 2, // video
+  };
+  if (body.status != null) payload.status = Number(body.status);
+  const data = await withToken(acc, (t) =>
+    mxCall("/creation/list", { method: "POST", body: payload, token: t })) as Record<string, unknown> | null;
+  const records = Array.isArray(data?.records) ? data!.records : [];
+  return {
+    records: records.map((raw) => {
+      const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+      const pick = (...keys: string[]): unknown => {
+        for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
+        return null;
+      };
+      const statusRaw = pick("status");
+      return {
+        id: String(pick("id") ?? ""),
+        status: typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? 0),
+        prompt: String(pick("prompt") ?? ""),
+        result_url: pick("resultUrl", "result_url"),
+        cover_url: pick("coverUrl", "cover_url"),
+        error_msg: pick("errorMsg", "error_msg"),
+        model_name: pick("modelName", "model_name"),
+        ratio: pick("ratio"),
+        resolution: pick("resolution"),
+        duration: pick("duration"),
+        created_at: pick("createdAt", "created_at"),
+      };
+    }),
+    total: Number(data?.total ?? records.length) || records.length,
+    pages: Number(data?.pages ?? 1) || 1,
+  };
+}
+
+async function userUpload(body: Record<string, unknown>): Promise<unknown> {
+  const b64 = requireStr(body.image_base64, "image_base64", 12_000_000);
+  const mime = typeof body.mime === "string" && /^image\//.test(body.mime) ? body.mime : "image/jpeg";
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64.replace(/^data:[^,]+,/, "")), (c) => c.charCodeAt(0));
+  } catch {
+    throw new HttpError("Gambar referensi tidak valid.", 400);
+  }
+  if (bytes.length > 8 * 1024 * 1024) throw new HttpError("Gambar referensi terlalu besar (maks 8 MB).", 400);
+  const acc = await pickAccount();
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mime }), mime === "image/png" ? "ref.png" : "ref.jpg");
+  const data = await withToken(acc, (t) =>
+    mxCall("/file/upload", { form, token: t, timeoutMs: 90_000 })) as Record<string, unknown> | null;
+  const url = String(data?.url ?? "");
+  if (!url.startsWith("http")) throw new HttpError("Upload gambar referensi gagal.", 502);
+  return { url };
+}
+
+// ------------------------------------------------------------------- entry ---
+async function handle(req: Request): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method tidak didukung." }, 405);
+
+  let body: Record<string, unknown>;
+  try { body = await req.json(); } catch { return json({ error: "Body JSON tidak valid." }, 400); }
+  const action = String(body.action ?? "");
+
+  const caller = await requireUser(req);
+  if (caller instanceof Response) return caller;
+  const canGenerate = caller.staff || caller.subscriber;
+
+  try {
+    switch (action) {
+      // ---- Admin Center → Provider → MaxAdz (staff only) ----
+      case "accounts":
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        return json(await adminAccounts());
+      case "create": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        return json(await adminCreate(body));
+      }
+      case "set_active": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        const id = Number(body.id);
+        if (!Number.isFinite(id)) return json({ error: "ID akun tidak valid." }, 400);
+        await patch("maxadz_accounts", `id=eq.${id}`, {
+          is_active: !!body.active, updated_at: nowIso(),
+        });
+        return json({ ok: true });
+      }
+      case "delete": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        const id = Number(body.id);
+        if (!Number.isFinite(id)) return json({ error: "ID akun tidak valid." }, 400);
+        await restJson(`maxadz_accounts?id=eq.${id}`, { method: "DELETE" });
+        return json({ ok: true });
+      }
+      case "balance": {
+        if (!caller.staff) return json({ error: "Hanya admin." }, 403);
+        return json(await adminBalance(body.id != null ? Number(body.id) : undefined));
+      }
+
+      // ---- Generate → MaxAdz Video ----
+      case "options":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userOptions());
+      case "points":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userPoints());
+      case "estimate":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userEstimate(body));
+      case "submit":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userSubmit(body));
+      case "status":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userStatus(body));
+      case "list":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userList(body));
+      case "upload":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userUpload(body));
+      default:
+        return json({ error: `Aksi tidak dikenal: ${action || "(kosong)"}` }, 400);
+    }
+  } catch (e) {
+    const err = e as HttpError;
+    const status = typeof err.status === "number" ? err.status : 500;
+    const message = err.message === "__AUTH__"
+      ? "Sesi MaxAdz kedaluwarsa dan gagal diperbarui. Coba lagi, atau periksa akun di Admin Center."
+      : (err.message || "Terjadi kesalahan pada server MaxAdz.");
+    return json({ error: message }, status);
+  }
+}
+
+Deno.serve(handle);
