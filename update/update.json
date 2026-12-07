@@ -1,11 +1,11 @@
 {
-  "versionCode": 135,
-  "versionName": "0.5.22",
+  "versionCode": 136,
+  "versionName": "0.5.23",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Notifikasi Mail di atas layar: saat login provider (ChatGPT, Freebeat, tambah akun Google), email masuk ke alias Mail langsung muncul — kode otomatis disalin + tombol SALIN, link bisa langsung KLIK LINK di halaman login yang sama tanpa keluar.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.22/flowgen-0.5.22.apk",
-  "sha256": "d2922a1d66679578f64f640e98075d5dc2a34bf23231d12237d7a398cee5a29c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.22",
-  "updatedAt": "2026-12-07T04:29:34Z"
+  "releaseNotes": "Freebeat Music: model baru Suno v6 Wild, Suno v6 Mini dan Lyria 3.5. Pilihan model kini grid 2 kolom (semua terlihat) dengan badge BARU.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.23/flowgen-0.5.23.apk",
+  "sha256": "8b406842f765f4cb4341be42a2393a4d14d680e2be0270bdc6224e0aadf1f269",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.23",
+  "updatedAt": "2026-12-07T05:23:35Z"
 }
