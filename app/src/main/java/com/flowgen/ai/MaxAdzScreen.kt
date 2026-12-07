@@ -1,6 +1,7 @@
 package com.flowgen.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.MediaController
@@ -99,7 +100,7 @@ private fun compressImage(context: Context, uri: Uri): ByteArray? = runCatching 
     val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         ?: return null
     val out = ByteArrayOutputStream()
-    bmp.compress(BitmapFactory.CompressFormat.JPEG, 85, out)
+    bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
     bmp.recycle()
     out.toByteArray()
 }.getOrNull()
@@ -482,11 +483,11 @@ fun MaxAdzScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (submitting) {
-                            CircularProgressIndicator(Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("MENGIRIM…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
                         } else if (generating) {
-                            CircularProgressIndicator(Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("MEMPROSES…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
                         } else {
