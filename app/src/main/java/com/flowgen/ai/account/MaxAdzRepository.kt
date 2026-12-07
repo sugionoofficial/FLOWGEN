@@ -134,6 +134,8 @@ data class MaxAdzEstimate(
 /** Satu record di riwayat MaxAdz (status: 0=berjalan 1=sukses 2=gagal). */
 data class MaxAdzRecord(
     val id: String,
+    /** Akun MaxAdz pemilik record (polling status wajib ke akun yang sama). */
+    val accountId: Int,
     val status: Int,
     val prompt: String,
     val resultUrl: String,
@@ -148,6 +150,9 @@ data class MaxAdzRecord(
     val done: Boolean get() = status == 1 || status == 2
     val success: Boolean get() = status == 1
 }
+
+/** Hasil submit: recordId + akun MaxAdz yang menjalankannya. */
+data class MaxAdzSubmit(val recordId: String, val accountId: Int)
 
 /**
  * MaxAdz Video — semua panggilan lewat edge function `maxadz`; kredensial & token
@@ -257,19 +262,24 @@ object MaxAdzRepository {
         resolution: String?,
         duration: Int?,
         refImages: List<String>
-    ): String = withContext(Dispatchers.IO) {
+    ): MaxAdzSubmit = withContext(Dispatchers.IO) {
         val body = JSONObject().put("action", "submit").put("prompt", prompt).put("mode", 2)
         if (!modelId.isNullOrBlank()) body.put("model_id", modelId)
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
         if (!resolution.isNullOrBlank()) body.put("resolution", resolution)
         if (duration != null && duration > 0) body.put("duration", duration)
         if (refImages.isNotEmpty()) body.put("ref_images", JSONArray(refImages))
-        call(body, timeoutMs = 120_000).optString("record_id")
-            .also { require(it.isNotBlank()) { "Server tidak mengembalikan ID hasil generate." } }
+        val data = call(body, timeoutMs = 120_000)
+        val recordId = data.optString("record_id")
+        require(recordId.isNotBlank()) { "Server tidak mengembalikan ID hasil generate." }
+        MaxAdzSubmit(recordId, data.optInt("account_id", 0))
     }
 
-    suspend fun status(recordId: String): MaxAdzRecord = withContext(Dispatchers.IO) {
-        parseRecord(call(JSONObject().put("action", "status").put("record_id", recordId)).optJSONObject("record"))
+    /** Poll status. [accountId] = akun pemilik record (dari submit/list) — penting saat multi-akun. */
+    suspend fun status(recordId: String, accountId: Int? = null): MaxAdzRecord = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("action", "status").put("record_id", recordId)
+        if (accountId != null && accountId > 0) body.put("account_id", accountId)
+        parseRecord(call(body).optJSONObject("record"))
     }
 
     suspend fun list(pageNum: Int = 1, pageSize: Int = 20): List<MaxAdzRecord> = withContext(Dispatchers.IO) {
@@ -295,6 +305,7 @@ object MaxAdzRepository {
         fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
         return MaxAdzRecord(
             id = s("id"),
+            accountId = o.optInt("account_id", 0),
             status = o.optInt("status", 0),
             prompt = s("prompt"),
             resultUrl = s("result_url").takeIf { it.startsWith("http") }.orEmpty(),

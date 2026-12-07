@@ -19,10 +19,12 @@
 //     estimate {mode?,model_id?,ratio?,resolution?,duration?,ref_image_count?}
 //                                   → estimasi poin
 //     submit {prompt,model_id?,ratio?,resolution?,duration?,ref_images?}
-//                                   → {record_id, task_id} (poin dibekukan)
-//     status {record_id}            → detail record (0=berjalan 1=sukses 2=gagal)
+//                                   → {record_id, task_id, account_id} (poin dibekukan)
+//     status {record_id,account_id?}
+//                                   → detail record (0=berjalan 1=sukses 2=gagal);
+//                                     account_id = akun pemilik record (wajib saat multi-akun)
 //     list {page_num?,page_size?,status?}
-//                                   → riwayat创作 (type=video)
+//                                   → riwayat type=video, DIGABUNG dari semua akun aktif
 //     upload {image_base64,mime?}   → upload gambar referensi → {url}
 //     points                        → saldo poin akun terpilih
 //
@@ -424,7 +426,8 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
       mxCall("/creation/submit", { method: "POST", body: payload, token: t, timeoutMs: 90_000 })) as Record<string, unknown>;
     const recordId = String(data?.recordId ?? data?.record_id ?? "");
     if (!recordId) throw new HttpError("MaxAdz tidak mengembalikan ID hasil generate.", 502);
-    return { record_id: recordId, task_id: String(data?.taskId ?? data?.task_id ?? "") };
+    // account_id = pemilik record — klien wajib mengirimnya saat poll status.
+    return { record_id: recordId, task_id: String(data?.taskId ?? data?.task_id ?? ""), account_id: acc.id };
   } catch (e) {
     if (e instanceof HttpError && e.status !== 401 && e.message !== "__AUTH__") {
       await patch("maxadz_accounts", `id=eq.${acc.id}`, {
@@ -437,7 +440,17 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
 
 async function userStatus(body: Record<string, unknown>): Promise<unknown> {
   const recordId = requireStr(body.record_id, "record_id", 64);
-  const acc = await pickAccount();
+  // Record dimiliki akun yang menjalankan submit — wajib akun yang sama.
+  // account_id dikirim klien (dari submit/list); tanpa itu → akun round-robin.
+  const wantedId = Number(body.account_id);
+  let acc: MxAccount;
+  if (Number.isFinite(wantedId) && wantedId > 0) {
+    const rows = await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${wantedId}&limit=1`);
+    acc = rows?.[0];
+    if (!acc) throw new HttpError("Akun MaxAdz pemilik record ini tidak ditemukan.", 404);
+  } else {
+    acc = await pickAccount();
+  }
   const data = await withToken(acc, (t) => mxCall(`/creation/${encodeURIComponent(recordId)}`, { token: t }));
   const r = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
   // Normalisasi snake_case agar klien tidak menebak.
@@ -450,6 +463,7 @@ async function userStatus(body: Record<string, unknown>): Promise<unknown> {
   return {
     record: {
       id: String(pick("id", "recordId") ?? recordId),
+      account_id: acc.id,
       status: Number.isFinite(status) ? status : 0,
       prompt: String(pick("prompt") ?? ""),
       result_url: pick("resultUrl", "result_url", "videoUrl"),
@@ -465,40 +479,63 @@ async function userStatus(body: Record<string, unknown>): Promise<unknown> {
 }
 
 async function userList(body: Record<string, unknown>): Promise<unknown> {
-  const acc = await pickAccount();
+  const pageSize = Math.min(100, Math.max(1, Number(body.page_size ?? 20) || 20));
   const payload: Record<string, unknown> = {
     pageNum: Math.max(1, Number(body.page_num ?? 1) || 1),
-    pageSize: Math.min(100, Math.max(1, Number(body.page_size ?? 20) || 20)),
+    pageSize,
     type: 2, // video
   };
   if (body.status != null) payload.status = Number(body.status);
-  const data = await withToken(acc, (t) =>
-    mxCall("/creation/list", { method: "POST", body: payload, token: t })) as Record<string, unknown> | null;
-  const records = Array.isArray(data?.records) ? data!.records : [];
+  // Riwayat = gabungan SEMUA akun aktif (record bersifat per-akun di MaxAdz).
+  const accounts = await restJson<MxAccount[]>(
+    "maxadz_accounts?select=*&is_active=eq.true&status=eq.active&order=created_at.asc",
+  );
+  const list = accounts ?? [];
+  if (!list.length) throw new HttpError("Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider.", 409);
+
+  const all: Array<Record<string, unknown>> = [];
+  const failed: Array<{ id: number; error: string }> = [];
+  for (const acc of list) {
+    try {
+      const data = await withToken(acc, (t) =>
+        mxCall("/creation/list", { method: "POST", body: payload, token: t })) as Record<string, unknown> | null;
+      const records = Array.isArray(data?.records) ? data!.records : [];
+      for (const raw of records) {
+        const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+        const pick = (...keys: string[]): unknown => {
+          for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
+          return null;
+        };
+        const statusRaw = pick("status");
+        all.push({
+          id: String(pick("id") ?? ""),
+          account_id: acc.id,
+          status: typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? 0),
+          prompt: String(pick("prompt") ?? ""),
+          result_url: pick("resultUrl", "result_url"),
+          cover_url: pick("coverUrl", "cover_url"),
+          error_msg: pick("errorMsg", "error_msg"),
+          model_name: pick("modelName", "model_name"),
+          ratio: pick("ratio"),
+          resolution: pick("resolution"),
+          duration: pick("duration"),
+          created_at: pick("createdAt", "created_at"),
+        });
+      }
+    } catch (e) {
+      failed.push({ id: acc.id, error: (e as Error).message.slice(0, 200) });
+    }
+  }
+  if (!all.length && failed.length === list.length) {
+    throw new HttpError(failed[0].error || "Gagal mengambil riwayat MaxAdz.", 502);
+  }
+  // ISO-8601 → urut menurun (terbaru dulu).
+  all.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
   return {
-    records: records.map((raw) => {
-      const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-      const pick = (...keys: string[]): unknown => {
-        for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
-        return null;
-      };
-      const statusRaw = pick("status");
-      return {
-        id: String(pick("id") ?? ""),
-        status: typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? 0),
-        prompt: String(pick("prompt") ?? ""),
-        result_url: pick("resultUrl", "result_url"),
-        cover_url: pick("coverUrl", "cover_url"),
-        error_msg: pick("errorMsg", "error_msg"),
-        model_name: pick("modelName", "model_name"),
-        ratio: pick("ratio"),
-        resolution: pick("resolution"),
-        duration: pick("duration"),
-        created_at: pick("createdAt", "created_at"),
-      };
-    }),
-    total: Number(data?.total ?? records.length) || records.length,
-    pages: Number(data?.pages ?? 1) || 1,
+    records: all.slice(0, pageSize),
+    total: all.length,
+    pages: 1,
+    ...(failed.length ? { account_errors: failed } : {}),
   };
 }
 
