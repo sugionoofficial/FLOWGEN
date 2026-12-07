@@ -360,9 +360,7 @@ fun VideoToolScreen(
     var frameLoading by remember { mutableStateOf(false) }
     var pngFormat by remember { mutableStateOf(false) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    fun loadVideo(uri: Uri) {
         loadingInfo = true
         loadError = null
         resultText = null
@@ -379,6 +377,11 @@ fun VideoToolScreen(
                 .onFailure { loadError = it.message ?: "Video tidak dapat dibaca." }
             loadingInfo = false
         }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        loadVideo(uri)
     }
 
     val current = info
@@ -428,7 +431,7 @@ fun VideoToolScreen(
             }
             Text("Potong video & ambil gambar", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Pilih video dari galeri / file. Potong bagian yang diinginkan tanpa menurunkan kualitas, atau simpan gambar dari detik manapun.",
+                "Pilih video dari galeri / file atau link TikTok / Facebook. Potong bagian yang diinginkan tanpa menurunkan kualitas, atau simpan gambar dari detik manapun.",
                 color = VtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
 
@@ -443,6 +446,12 @@ fun VideoToolScreen(
                 Icon(Icons.Default.Movie, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(if (current == null) "PILIH VIDEO" else "GANTI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            // Ambil video dari link TikTok / Facebook (diunduh di balik layar).
+            VideoUrlImportRow(enabled = !busy && !loadingInfo, accent = VtAccent, muted = VtMuted) { uri, _ ->
+                videoView?.let { v -> runCatching { v.pause() } }
+                playing = false
+                loadVideo(uri)
             }
             if (loadingInfo) LinearProgressIndicator(Modifier.fillMaxWidth(), color = VtAccent)
             loadError?.let { Text(it, color = VtAccent, fontSize = 10.sp) }
