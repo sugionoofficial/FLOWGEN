@@ -1938,6 +1938,17 @@ private fun CreateScreen(
         )
         return
     }
+    // Generate → MaxAdz Video (halaman premium generate video iklan AI).
+    var showMaxAdz by remember { mutableStateOf(MaxAdzUiState.open) }
+    if (showMaxAdz) {
+        MaxAdzScreen(
+            padding = padding,
+            onBack = { MaxAdzUiState.open = false; showMaxAdz = false },
+            hasActiveSubscription = musicAllowed,
+            onRequireSubscription = onRequireSubscription
+        )
+        return
+    }
     GoogleFlowGenerateScreen(
         padding = padding,
         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
@@ -1948,6 +1959,9 @@ private fun CreateScreen(
         onRequireSubscription = onRequireSubscription,
         onOpenFreebeat = {
             if (musicAllowed) { FreebeatUiState.open = true; showFreebeat = true } else onRequireSubscription()
+        },
+        onOpenMaxAdz = {
+            if (musicAllowed) { MaxAdzUiState.open = true; showMaxAdz = true } else onRequireSubscription()
         }
     )
 }

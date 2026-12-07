@@ -184,6 +184,7 @@ internal fun AdminProviderSection() {
             // Provider ChatGPT (login Google, banyak akun) — blok ringkas, ditekan → muncul ke bawah.
             item(key = "chatgpt_provider") { ChatGptProviderBlock() }
             item(key = "freebeat_provider") { FreebeatProviderBlock() }
+            item(key = "maxadz_provider") { com.flowgen.ai.account.MaxAdzProviderBlock() }
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PvPanel).padding(10.dp),

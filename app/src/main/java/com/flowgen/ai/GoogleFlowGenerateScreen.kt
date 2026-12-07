@@ -95,7 +95,8 @@ fun GoogleFlowGenerateScreen(
     onUpdateClick: () -> Unit = {},
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {},
-    onOpenFreebeat: () -> Unit = {}
+    onOpenFreebeat: () -> Unit = {},
+    onOpenMaxAdz: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val generateStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
@@ -125,7 +126,8 @@ fun GoogleFlowGenerateScreen(
             onUpdateClick = onUpdateClick,
             hasActiveSubscription = hasActiveSubscription,
             onRequireSubscription = onRequireSubscription,
-            onOpenFreebeat = onOpenFreebeat
+            onOpenFreebeat = onOpenFreebeat,
+            onOpenMaxAdz = onOpenMaxAdz
         )
         FlowGenerateStatusOverlay(
             status = generateStatus,
@@ -243,7 +245,8 @@ private fun GoogleFlowGenerateContent(
     onUpdateClick: () -> Unit,
     hasActiveSubscription: Boolean,
     onRequireSubscription: () -> Unit,
-    onOpenFreebeat: () -> Unit
+    onOpenFreebeat: () -> Unit,
+    onOpenMaxAdz: () -> Unit
 ) {
     // Tombol USE di History langsung membuka workspace Google Flow.
     var showFlowWorkspace by remember { mutableStateOf(FlowReuse.pending != null) }
@@ -279,7 +282,7 @@ private fun GoogleFlowGenerateContent(
                     )
                 }
             }
-            Text("Pilih jenis generasi: Google Flow atau Freebeat Music.", color = GenerateMuted, fontSize = 11.sp)
+            Text("Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz Video.", color = GenerateMuted, fontSize = 11.sp)
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
@@ -296,6 +299,8 @@ private fun GoogleFlowGenerateContent(
                 }
             }
             FreebeatEntryCard(onClick = onOpenFreebeat)
+            Spacer(Modifier.height(6.dp))
+            MaxAdzEntryCard(onClick = onOpenMaxAdz)
         }
         return
     }
