@@ -1,11 +1,11 @@
 {
-  "versionCode": 133,
-  "versionName": "0.5.20",
+  "versionCode": 134,
+  "versionName": "0.5.21",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tools baru: Ambil Audio dari Video — upload video atau tempel link TikTok/Facebook, pilih bagian, simpan M4A (kualitas asli) atau WAV, putar & bagikan. Potong Video & Ambil Gambar kini bisa ambil video dari link TikTok/Facebook.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.20/flowgen-0.5.20.apk",
-  "sha256": "c8ac939e0b6eaae7f4cd78ad5fdd4953f6dad191bc49ec128476bb696cec59b1",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.20",
-  "updatedAt": "2026-12-07T03:34:51Z"
+  "releaseNotes": "Ambil Audio dari Video kini bisa simpan MP3 (128 / 192 / 320 kbps), selain M4A kualitas asli dan WAV.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.21/flowgen-0.5.21.apk",
+  "sha256": "3ba8c906de7c31cffed20e9f4ee3f41d1136c7acec75ffaf72417dd3ef126ef6",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.21",
+  "updatedAt": "2026-12-07T04:06:25Z"
 }
