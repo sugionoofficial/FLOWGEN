@@ -96,7 +96,8 @@ fun GoogleFlowGenerateScreen(
     hasActiveSubscription: Boolean = true,
     onRequireSubscription: () -> Unit = {},
     onOpenFreebeat: () -> Unit = {},
-    onOpenMaxAdz: () -> Unit = {}
+    onOpenMaxAdz: () -> Unit = {},
+    premiumUnlocked: Boolean = true
 ) {
     val context = LocalContext.current
     val generateStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
@@ -127,7 +128,8 @@ fun GoogleFlowGenerateScreen(
             hasActiveSubscription = hasActiveSubscription,
             onRequireSubscription = onRequireSubscription,
             onOpenFreebeat = onOpenFreebeat,
-            onOpenMaxAdz = onOpenMaxAdz
+            onOpenMaxAdz = onOpenMaxAdz,
+            premiumUnlocked = premiumUnlocked
         )
         FlowGenerateStatusOverlay(
             status = generateStatus,
@@ -246,7 +248,8 @@ private fun GoogleFlowGenerateContent(
     hasActiveSubscription: Boolean,
     onRequireSubscription: () -> Unit,
     onOpenFreebeat: () -> Unit,
-    onOpenMaxAdz: () -> Unit
+    onOpenMaxAdz: () -> Unit,
+    premiumUnlocked: Boolean = true
 ) {
     // Tombol USE di History langsung membuka workspace Google Flow.
     var showFlowWorkspace by remember { mutableStateOf(FlowReuse.pending != null) }
@@ -282,7 +285,11 @@ private fun GoogleFlowGenerateContent(
                     )
                 }
             }
-            Text("Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz.", color = GenerateMuted, fontSize = 11.sp)
+            Text(
+                if (premiumUnlocked) "Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz."
+                else "Pilih jenis generasi. Freebeat Music & MaxAdz khusus pelanggan paket.",
+                color = GenerateMuted, fontSize = 11.sp
+            )
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
@@ -298,9 +305,9 @@ private fun GoogleFlowGenerateContent(
                     Text("BUKA  ›", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            FreebeatEntryCard(onClick = onOpenFreebeat)
+            FreebeatEntryCard(onClick = onOpenFreebeat, locked = !premiumUnlocked)
             Spacer(Modifier.height(6.dp))
-            MaxAdzEntryCard(onClick = onOpenMaxAdz)
+            MaxAdzEntryCard(onClick = onOpenMaxAdz, locked = !premiumUnlocked)
         }
         return
     }
