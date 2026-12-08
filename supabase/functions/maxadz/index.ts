@@ -453,6 +453,123 @@ async function adminBalance(id?: number): Promise<unknown> {
   return { accounts: out };
 }
 
+/** Batasan satu model dari /creation/options; null bila tidak ditemukan. */
+type ModelLimits = {
+  ratios: string[];
+  resolutions: string[];
+  qualities: string[];
+  durations: number[];
+  maxRefImages: number;
+};
+
+function limitsOf(options: Record<string, unknown>, modelId: string, video: boolean): ModelLimits | null {
+  const list = (video ? options.videoModels : options.imageModels) as unknown;
+  if (!Array.isArray(list) || !list.length) return null;
+  const models = list.filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null);
+  const target = models.find((m) => String(m.modelId ?? "") === modelId) ?? models[0];
+  if (!target) return null;
+  const out: ModelLimits = { ratios: [], resolutions: [], qualities: [], durations: [], maxRefImages: 0 };
+
+  const readSchemes = (schemes: unknown) => {
+    if (!Array.isArray(schemes)) return;
+    for (const raw of schemes) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const s = raw as Record<string, unknown>;
+      const c = (typeof s.constraints === "object" && s.constraints !== null ? s.constraints : {}) as Record<string, unknown>;
+      const arr = (key: string): string[] =>
+        Array.isArray(c[key]) ? (c[key] as unknown[]).map((v) => String(v)).filter((v) => v.trim() !== "") : [];
+      if (video) {
+        out.ratios.push(...arr("ratio"));
+        out.resolutions.push(...arr("resolution").map((v) => v.toLowerCase()));
+      } else {
+        out.ratios.push(...(arr("size").length ? arr("size") : arr("ratio")));
+        out.qualities.push(...arr("quality"));
+      }
+      const dr = typeof s.durationRange === "object" && s.durationRange !== null ? s.durationRange as Record<string, unknown> : null;
+      if (dr) {
+        for (const key of ["min", "max"]) {
+          const v = Number(dr[key]);
+          if (Number.isFinite(v) && v >= 1 && v <= 120) out.durations.push(v);
+        }
+      }
+      if (Array.isArray(s.skus)) {
+        for (const sku of s.skus as unknown[]) {
+          if (typeof sku !== "object" || sku === null) continue;
+          for (const key of ["min_duration", "max_duration", "duration"]) {
+            const v = Number((sku as Record<string, unknown>)[key]);
+            if (Number.isFinite(v) && v >= 1 && v <= 120) out.durations.push(v);
+          }
+        }
+      }
+    }
+  };
+
+  readSchemes(target.schemes);
+  const byMode = target.schemesByMode;
+  if (!video && typeof byMode === "object" && byMode !== null) {
+    for (const key of Object.keys(byMode as Record<string, unknown>)) {
+      readSchemes((byMode as Record<string, unknown>)[key]);
+    }
+  }
+  const cap = Number(target.maxRefImages);
+  out.maxRefImages = Number.isFinite(cap) && cap >= 1 && cap <= 10 ? cap : 0;
+  out.ratios = [...new Set(out.ratios)];
+  out.resolutions = [...new Set(out.resolutions)];
+  out.qualities = [...new Set(out.qualities)];
+  out.durations = [...new Set(out.durations)].sort((a, b) => a - b);
+  return out;
+}
+
+/**
+ * Rapikan parameter generate agar cocok dengan model yang dipilih. MaxAdz
+ * memvalidasi ratio/resolution/quality/duration terhadap SKU model; nilai yang
+ * tidak ada di daftar membuat server jatuh ke default atau menolak (3038 dsb).
+ */
+function fitParams(
+  options: Record<string, unknown>,
+  modelId: string,
+  video: boolean,
+  input: { ratio?: string; resolution?: string; quality?: string; duration?: number; refCount?: number },
+): { ratio?: string; resolution?: string; quality?: string; duration?: number; maxRefImages: number; notes: string[] } {
+  const lim = limitsOf(options, modelId, video);
+  const notes: string[] = [];
+  const pick = (value: string | undefined, allowed: string[], label: string): string | undefined => {
+    const v = (value ?? "").trim();
+    if (!allowed.length) return v || undefined;
+    if (v && allowed.some((a) => a.toLowerCase() === v.toLowerCase())) {
+      return allowed.find((a) => a.toLowerCase() === v.toLowerCase());
+    }
+    if (v) notes.push(`${label} "${v}" tidak tersedia untuk model ini → dipakai ${allowed[0]}`);
+    return allowed[0];
+  };
+  const ratio = pick(input.ratio, lim?.ratios ?? [], "rasio");
+  const resolution = video ? pick(input.resolution, lim?.resolutions ?? [], "resolusi") : undefined;
+  const quality = video ? undefined : pick(input.quality, lim?.qualities ?? [], "kualitas");
+  let duration: number | undefined;
+  if (video) {
+    const allowed = lim?.durations ?? [];
+    const want = Number(input.duration);
+    if (allowed.length) {
+      duration = Number.isFinite(want) && want > 0
+        ? allowed.reduce((best, d) => (Math.abs(d - want) < Math.abs(best - want) ? d : best), allowed[0])
+        : allowed[0];
+      if (Number.isFinite(want) && want > 0 && duration !== want) {
+        notes.push(`durasi ${want} dtk tidak tersedia untuk model ini → dipakai ${duration} dtk`);
+      }
+    } else if (Number.isFinite(want) && want > 0) {
+      duration = want;
+    }
+  }
+  const maxRef = lim?.maxRefImages && lim.maxRefImages >= 1 ? lim.maxRefImages : 10;
+  return { ratio, resolution, quality, duration, maxRefImages: maxRef, notes };
+}
+
+/** Opsi generate dari akun round-robin (dipakai untuk memvalidasi parameter). */
+async function loadOptions(acc: MxAccount): Promise<Record<string, unknown>> {
+  const data = await withToken(acc, (t) => mxCall("/creation/options", { token: t }));
+  return (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
+}
+
 async function userOptions(): Promise<unknown> {
   const acc = await pickAccount();
   const data = await withToken(acc, (t) => mxCall("/creation/options", { token: t }));
@@ -469,13 +586,27 @@ async function userPoints(): Promise<unknown> {
 
 async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
   const acc = await pickAccount();
-  const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2) };
-  if (body.model_id) payload.modelId = String(body.model_id);
-  if (body.ratio) payload.ratio = String(body.ratio);
-  if (body.quality) payload.quality = String(body.quality);
-  if (body.resolution) payload.resolution = String(body.resolution);
-  if (body.duration != null) payload.duration = Number(body.duration);
-  if (body.ref_image_count != null) payload.refImageCount = Number(body.ref_image_count);
+  const mode = Number(body.mode ?? 2);
+  const video = mode !== 1;
+  const modelId = body.model_id ? String(body.model_id) : "";
+  // Estimasi harus memakai parameter yang sama dengan submit (kontrol).
+  let fitted = { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
+    quality: body.quality ? String(body.quality) : undefined, duration: body.duration != null ? Number(body.duration) : undefined,
+    maxRefImages: 10, notes: [] as string[] };
+  try {
+    fitted = fitParams(await loadOptions(acc), modelId, video, fitted);
+  } catch { /* biarkan apa adanya */ }
+
+  const payload: Record<string, unknown> = { mode };
+  if (modelId) payload.modelId = modelId;
+  if (fitted.ratio) payload.ratio = fitted.ratio;
+  if (!video && fitted.quality) payload.quality = fitted.quality;
+  if (video && fitted.resolution) payload.resolution = fitted.resolution;
+  if (video && fitted.duration != null) payload.duration = fitted.duration;
+  // refImageCount hanya bermakna di mode gambar (0 = teks→gambar); video mengabaikan.
+  if (!video && body.ref_image_count != null) {
+    payload.refImageCount = Math.max(0, Math.min(fitted.maxRefImages, Number(body.ref_image_count) || 0));
+  }
   const data = await withToken(acc, (t) =>
     mxCall("/creation/points/calculate", { method: "POST", body: payload, token: t }));
   return { estimate: data ?? {} };
@@ -484,12 +615,32 @@ async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
 async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
   const prompt = requireStr(body.prompt, "Prompt", 4000);
   const acc = await pickAccount();
-  const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2), prompt };
-  if (body.model_id) payload.modelId = String(body.model_id);
-  if (body.ratio) payload.ratio = String(body.ratio);
-  if (body.quality) payload.quality = String(body.quality);
-  if (body.resolution) payload.resolution = String(body.resolution);
-  if (body.duration != null) payload.duration = Number(body.duration);
+  const mode = Number(body.mode ?? 2);
+  const video = mode !== 1;
+  const modelId = body.model_id ? String(body.model_id) : "";
+
+  // Parameter disesuaikan dulu dengan batasan model (ratio/resolution/quality/
+  // durasi + batas referensi). Tanpa ini MaxAdz memakai default diam-diam atau
+  // menolak permintaan saat nilainya tidak ada di SKU model.
+  let fitted = { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
+    quality: body.quality ? String(body.quality) : undefined, duration: body.duration != null ? Number(body.duration) : undefined,
+    maxRefImages: 10, notes: [] as string[] };
+  try {
+    const options = await loadOptions(acc);
+    fitted = fitParams(options, modelId, video, fitted);
+  } catch { /* /creation/options gagal → kirim apa adanya, MaxAdz tetap memvalidasi */ }
+
+  const refCap = fitted.maxRefImages;
+  if (Array.isArray(body.ref_images) && body.ref_images.length > refCap) {
+    throw new HttpError(`Model ini menerima maksimal ${refCap} gambar referensi (dikirim ${body.ref_images.length}).`, 400);
+  }
+
+  const payload: Record<string, unknown> = { mode, prompt };
+  if (modelId) payload.modelId = modelId;
+  if (fitted.ratio) payload.ratio = fitted.ratio;
+  if (!video && fitted.quality) payload.quality = fitted.quality;
+  if (video && fitted.resolution) payload.resolution = fitted.resolution;
+  if (video && fitted.duration != null) payload.duration = fitted.duration;
   if (body.template_id) payload.templateId = String(body.template_id);
   // RefImageItem: skema OpenAPI memakai imageUrl, tetapi validator /creation/submit
   // (Bean Validation @NotBlank pada field `url`) menagih `url`. Kirim keduanya agar
@@ -499,7 +650,7 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
     const urls = body.ref_images
       .map((u) => (typeof u === "string" ? u.trim() : ""))
       .filter((u) => /^https?:\/\//i.test(u))
-      .slice(0, 10);
+      .slice(0, refCap);
     if (urls.length) {
       payload.refImages = urls.map((u, i) => ({
         url: u,
