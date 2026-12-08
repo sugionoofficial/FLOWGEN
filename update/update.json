@@ -1,11 +1,11 @@
 {
-  "versionCode": 143,
-  "versionName": "0.5.30",
+  "versionCode": 144,
+  "versionName": "0.5.31",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Generate gambar MaxAdz kembali normal (perbaikan referensi yang dianggap kosong). Foto referensi kini bisa lebih dari satu (maks 10, pilih sekaligus), tab Video bisa unggah video referensi sebagai acuan adegan, pemilihan model memakai dropdown premium, dan ada animasi loading premium saat proses generate berjalan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.30/flowgen-0.5.30.apk",
-  "sha256": "ef9224910820c11c09fd8fdd69c58eefd5c596513cb5bab203ef57983418d1a6",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.30",
-  "updatedAt": "2026-12-08T13:22:41Z"
+  "releaseNotes": "Template MaxAdz kini dibuka sebagai kartu mengambang: ketuk kartu template → video contohnya langsung autoplay, lalu tekan GUNAKAN untuk langsung masuk ke halaman generate video/gambar dengan preset (prompt, model, rasio, kualitas, foto acuan) sudah terisi. Penanda referensi juga selalu sinkron: @gambar1, @gambar2, … dan @video1 mengikuti referensi yang terpasang, otomatis digeser saat referensi dihapus, dan dirapikan sebelum generate.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.31/flowgen-0.5.31.apk",
+  "sha256": "a2f5c1203bdbe6a3d19f265bcee2cd418aee56a99505b589469d6a8c4d2f416d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.31",
+  "updatedAt": "2026-12-08T13:50:30Z"
 }
