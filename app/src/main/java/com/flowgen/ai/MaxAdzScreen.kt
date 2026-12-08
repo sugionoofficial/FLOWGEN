@@ -259,6 +259,8 @@ fun MaxAdzScreen(
     var info by remember { mutableStateOf("") }
     /** Teks tahap di overlay loading (unggah foto / kirim). */
     var playingLabel by remember { mutableStateOf("") }
+    /** Waktu mulai proses (generate/submit) untuk penghitung runtime berjalan. */
+    var runStart by remember { mutableStateOf(0L) }
     /** Dropdown pemilihan model (premium). */
     var modelMenuOpen by remember { mutableStateOf(false) }
     /** Template yang diketuk → kartu mengambang pratinjau (video autoplay). */
@@ -513,6 +515,7 @@ fun MaxAdzScreen(
                     pendingId = null
                     pendingAccountId = null
                     overlayDismissed = false
+                    runStart = 0L
                     refreshHistory()
                     break
                 }
@@ -521,6 +524,7 @@ fun MaxAdzScreen(
                 error = r.exceptionOrNull()?.message ?: "Status generate tidak dapat diperiksa."
                 pendingId = null
                 pendingAccountId = null
+                runStart = 0L
                 break
             }
             delay(4_000)
@@ -529,6 +533,21 @@ fun MaxAdzScreen(
 
     val opts = options
     val generating = pendingId != null
+    // Runtime berjalan selama permintaan disiapkan / generate diproses.
+    val running = submitting || generating
+    var elapsedSec by remember { mutableStateOf(0L) }
+    LaunchedEffect(running, runStart) {
+        if (!running) {
+            elapsedSec = 0L
+            runStart = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            elapsedSec = ((System.currentTimeMillis() - runStart) / 1000L).coerceAtLeast(0L)
+            delay(500)
+        }
+    }
+    val runtimeText = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
     /** Tambah 1..n foto referensi (multi-pilih dari galeri/dokumen). */
     fun addRefImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -574,6 +593,7 @@ fun MaxAdzScreen(
             generating -> { error = "Masih ada generate yang diproses. Tunggu selesai dulu."; return }
         }
         overlayDismissed = false
+        runStart = System.currentTimeMillis()
         scope.launch {
             submitting = true; error = ""; info = ""
             playingLabel = "Mengunggah foto referensi…"
@@ -1274,18 +1294,17 @@ fun MaxAdzScreen(
         }
 
         // Overlay proses generate
-        if ((submitting || generating) && !overlayDismissed) {
-            PremiumGeneratingOverlay(
-                title = when {
-                    submitting -> "Menyiapkan permintaan"
-                    genTab == "gambar" -> "Melukis gambar iklan"
-                    else -> "Merender video iklan"
-                },
+        if (running && !overlayDismissed) {
+            GenerateInProcessOverlay(
+                runtime = runtimeText,
                 stage = playingLabel.ifBlank {
                     when {
                         submitting -> "Mengunggah foto referensi & memvalidasi model…"
                         else -> "Antrian MaxAdz · hasil muncul otomatis di bawah"
                     }
+                },
+                model = modelSpec?.name.orEmpty().ifBlank {
+                    if (isImageTab) "MaxAdz Image" else "MaxAdz Video"
                 },
                 points = estimate?.points,
                 onDismiss = { overlayDismissed = true }
@@ -1306,89 +1325,158 @@ fun MaxAdzScreen(
     }
 }
 
-/** Animasi loading premium: halo berdenyut + cincin berputar + teks tahap. */
+/**
+ * Layar tunggu generate: judul "Generate in Process", animasi cincin berputar,
+ * dan runtime berjalan (mm:ss) yang terus naik selama proses berlangsung.
+ */
 @Composable
-private fun PremiumGeneratingOverlay(
-    title: String,
+private fun GenerateInProcessOverlay(
+    runtime: String,
     stage: String,
+    model: String,
     points: Long?,
     onDismiss: () -> Unit
 ) {
-    val t = rememberInfiniteTransition(label = "mz-premium")
+    val t = rememberInfiniteTransition(label = "mz-process")
     val spin by t.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing))
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing))
+    )
+    val spinSlow by t.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing))
     )
     val pulse by t.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+        initialValue = 0.86f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = FastOutSlowInEasing), RepeatMode.Reverse)
     )
     val shimmer by t.animateFloat(
-        initialValue = -0.45f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing))
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing))
+    )
+    val dot by t.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse)
     )
     Box(
-        Modifier.fillMaxSize().background(Color(0xE60B0906)).clickable(enabled = true) {},
+        Modifier.fillMaxSize().background(Color(0xEE0B0906)).clickable(enabled = true) {},
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.padding(horizontal = 30.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 26.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MzPanel)
+                .border(1.dp, MzAccent.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(126.dp), contentAlignment = Alignment.Center) {
                 // Halo berdenyut
                 Box(
-                    Modifier.size(112.dp).scale(pulse).clip(RoundedCornerShape(999.dp))
+                    Modifier.size(110.dp).scale(pulse).clip(RoundedCornerShape(999.dp))
                         .background(
                             Brush.radialGradient(
-                                listOf(MzAccent.copy(alpha = 0.34f), MzAccent.copy(alpha = 0.05f), Color.Transparent)
+                                listOf(MzAccent.copy(alpha = 0.32f), MzAccent.copy(alpha = 0.05f), Color.Transparent)
                             )
                         )
                 )
-                // Cincin gradien berputar
+                // Cincin luar berputar lambat (putus-putus kesan radar)
+                Box(
+                    Modifier.size(96.dp).rotate(spinSlow).clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.sweepGradient(
+                                listOf(Color.Transparent, MzLine, Color.Transparent, MzLine, Color.Transparent)
+                            )
+                        )
+                )
+                // Cincin utama berputar
                 Box(
                     Modifier.size(78.dp).rotate(spin).clip(RoundedCornerShape(999.dp))
                         .background(
                             Brush.sweepGradient(
-                                listOf(Color.Transparent, MzAccent.copy(alpha = 0.85f), Color(0xFFFF5E2B), Color.Transparent)
+                                listOf(Color.Transparent, MzAccent, Color(0xFFFF5E2B), Color.Transparent)
                             )
                         )
                 )
                 // Inti gelap + ikon
                 Box(
-                    Modifier.size(66.dp).clip(RoundedCornerShape(999.dp)).background(MzBg)
-                        .border(1.dp, MzAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp)),
+                    Modifier.size(62.dp).clip(RoundedCornerShape(999.dp)).background(MzBg)
+                        .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(999.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.AutoAwesome, null, tint = MzAccent, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Default.AutoAwesome, null, tint = MzAccent, modifier = Modifier.size(24.dp))
                 }
             }
+
             Text(
-                title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black,
-                letterSpacing = 0.4.sp
+                "GENERATE IN PROCESS",
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black,
+                letterSpacing = 1.2.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(7.dp).clip(RoundedCornerShape(999.dp))
+                        .background(MzAccent.copy(alpha = dot))
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Sedang diproses MaxAdz",
+                    color = MzMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Runtime berjalan (mm:ss) — bukti proses masih hidup.
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(MzField).padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "RUNTIME BERJALAN",
+                    color = MzMuted, fontSize = 8.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp
+                )
+                Text(
+                    runtime,
+                    color = MzAccent, fontSize = 26.sp, fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    "menit : detik",
+                    color = MzMuted, fontSize = 8.sp
+                )
+            }
+
+            // Bar shimmer
+            Box(
+                Modifier.fillMaxWidth(0.9f).height(4.dp).clip(RoundedCornerShape(999.dp))
+                    .background(MzAccent.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    Modifier.fillMaxHeight().fillMaxWidth(0.4f).offset(x = (shimmer * 250).dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, MzAccent, Color.Transparent)))
+                )
+            }
+
             Text(
                 stage, color = MzMuted, fontSize = 10.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            // Bar shimmer
-            Box(
-                Modifier.fillMaxWidth(0.72f).height(4.dp).clip(RoundedCornerShape(999.dp))
-                    .background(MzAccent.copy(alpha = 0.16f))
-            ) {
-                Box(
-                    Modifier.fillMaxHeight().fillMaxWidth(0.42f).offset(
-                        x = (shimmer * 240).dp
-                    ).clip(RoundedCornerShape(999.dp))
-                        .background(Brush.horizontalGradient(listOf(Color.Transparent, MzAccent, Color.Transparent)))
-                )
-            }
+            Text(
+                model, color = Color.White.copy(alpha = 0.8f), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
             if (points != null && points > 0) {
-                Text("◉ $points poin dibekukan sementara", color = MzAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "◉ $points poin dibekukan sementara",
+                    color = MzAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
             }
             Text(
                 "Boleh tinggalkan halaman ini — buka lagi untuk melihat hasilnya.",
