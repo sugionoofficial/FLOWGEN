@@ -276,7 +276,7 @@ async function withToken<T>(
 /** Akun aktif paling lama tidak dipakai (dipakai bergiliran). */
 async function pickAccount(): Promise<MxAccount> {
   const rows = await restJson<MxAccount[]>(
-    "maxadz_accounts?select=*&is_active=eq.true&status=eq.active&order=last_used_at.asc.nulls.first&limit=1",
+    "maxadz_accounts?select=*&is_active=eq.true&status=eq.active&order=last_used_at.asc.nullsfirst&limit=1",
   );
   const acc = rows?.[0];
   if (!acc) throw new HttpError("Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider.", 409);
