@@ -24,7 +24,9 @@
 //     estimate {mode?,model_id?,ratio?,resolution?,duration?,ref_image_count?}
 //                                   → estimasi poin
 //     submit {prompt,model_id?,ratio?,resolution?,duration?,ref_images?}
-//                                   → {record_id, task_id, account_id} (poin dibekukan)
+//                                   → {record_id, task_id, account_id} (poin dibekukan);
+//                                     ref_images = daftar URL http (maks 10) — dikirim ke
+//                                     MaxAdz sebagai RefImageItem ({url,imageUrl,sortOrder,name})
 //     status {record_id,account_id?}
 //                                   → detail record (0=berjalan 1=sukses 2=gagal);
 //                                     account_id = akun pemilik record (wajib saat multi-akun)
@@ -35,7 +37,11 @@
 //     templates {page_num?,page_size?,type?,category_id?,keyword?}
 //                                   → daftar template terbit → {templates}
 //     template_detail {template_id} → detail template (preset form) → {template}
-//     upload {image_base64,mime?}   → upload gambar referensi → {url}
+//     upload {image_base64,mime?,name?} → upload gambar/video referensi → {url}
+//                                     (non-gambar boleh: video referensi diunggah apa adanya)
+//     video_info {file_base64,mime,name}      → durasi/resolusi video referensi → {info}
+//     video_frames {file_base64,mime,name,timestamps[]} → frame detik ke-N → {frames:[{url,…}]}
+//                                     (dipakai sebagai refImages — MaxAdz belum menerima video mentah)
 //     points                        → saldo poin akun terpilih
 //
 // API MaxAdz (dibongkar dari frontend + OpenAPI /api/v3/api-docs):
@@ -485,10 +491,24 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
   if (body.resolution) payload.resolution = String(body.resolution);
   if (body.duration != null) payload.duration = Number(body.duration);
   if (body.template_id) payload.templateId = String(body.template_id);
+  // RefImageItem: skema OpenAPI memakai imageUrl, tetapi validator /creation/submit
+  // (Bean Validation @NotBlank pada field `url`) menagih `url`. Kirim keduanya agar
+  // lolos validasi sekaligus tetap sah menurut skema. Item tanpa URL valid dibuang —
+  // kalau tidak, satu entri kosong menggagalkan SELURUH submit.
   if (Array.isArray(body.ref_images) && body.ref_images.length) {
-    payload.refImages = body.ref_images.slice(0, 10).map((u, i) => ({
-      imageUrl: String(u), sortOrder: i, name: `Gambar ${i + 1}`,
-    }));
+    const urls = body.ref_images
+      .map((u) => (typeof u === "string" ? u.trim() : ""))
+      .filter((u) => /^https?:\/\//i.test(u))
+      .slice(0, 10);
+    if (urls.length) {
+      payload.refImages = urls.map((u, i) => ({
+        url: u,
+        imageUrl: u,
+        sortOrder: i,
+        label: `Gambar ${i + 1}`,
+        name: `Gambar ${i + 1}`,
+      }));
+    }
   }
   try {
     const data = await withToken(acc, (t) =>
@@ -614,23 +634,117 @@ async function userList(body: Record<string, unknown>): Promise<unknown> {
 }
 
 async function userUpload(body: Record<string, unknown>): Promise<unknown> {
-  const b64 = requireStr(body.image_base64, "image_base64", 12_000_000);
-  const mime = typeof body.mime === "string" && /^image\//.test(body.mime) ? body.mime : "image/jpeg";
+  const b64 = requireStr(body.image_base64, "image_base64", 40_000_000);
+  const declared = typeof body.mime === "string" ? body.mime.trim().toLowerCase() : "";
+  // Selain gambar (mis. video referensi) tetap boleh diunggah — MaxAdz menyimpan
+  // non-gambar apa adanya. Hanya MIME berbahaya yang ditolak.
+  const mime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(declared) && declared.length <= 100
+    && !/^text\/html|^application\/(javascript|xhtml)/.test(declared)
+    ? declared
+    : "image/jpeg";
+  const isImage = mime.startsWith("image/");
   let bytes: Uint8Array;
   try {
     bytes = Uint8Array.from(atob(b64.replace(/^data:[^,]+,/, "")), (c) => c.charCodeAt(0));
   } catch {
-    throw new HttpError("Gambar referensi tidak valid.", 400);
+    throw new HttpError("Berkas referensi tidak valid.", 400);
   }
-  if (bytes.length > 8 * 1024 * 1024) throw new HttpError("Gambar referensi terlalu besar (maks 8 MB).", 400);
+  // Video jauh lebih besar dari gambar (video iklan 5–10 detik bisa >20 MB).
+  const limit = isImage ? 8 * 1024 * 1024 : 60 * 1024 * 1024;
+  if (bytes.length > limit) {
+    throw new HttpError(
+      isImage ? "Gambar referensi terlalu besar (maks 8 MB)." : "Video referensi terlalu besar (maks 60 MB).",
+      400,
+    );
+  }
+  const ext = (() => {
+    const m = mime.match(/^[a-z]+\/([a-z0-9.+-]+)$/);
+    const sub = (m?.[1] ?? "").replace("mpeg", "mp4").replace("quicktime", "mov");
+    return sub && sub.length <= 5 ? sub : (isImage ? "jpg" : "mp4");
+  })();
+  const fileName = (() => {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    return name && /^[\w.\-]{1,80}$/.test(name) ? name : `ref-${Date.now().toString(36)}.${ext}`;
+  })();
   const acc = await pickAccount();
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: mime }), mime === "image/png" ? "ref.png" : "ref.jpg");
+  form.append("file", new Blob([bytes], { type: mime }), fileName);
   const data = await withToken(acc, (t) =>
-    mxCall("/file/upload", { form, token: t, timeoutMs: 90_000 })) as Record<string, unknown> | null;
+    mxCall("/file/upload", { form, token: t, timeoutMs: 120_000 })) as Record<string, unknown> | null;
   const url = String(data?.url ?? "");
-  if (!url.startsWith("http")) throw new HttpError("Upload gambar referensi gagal.", 502);
+  if (!url.startsWith("http")) throw new HttpError("Upload referensi gagal.", 502);
   return { url };
+}
+
+// ---- Referensi video: info + ambil frame (FFmpeg MaxAdz) ----
+/** Decode payload base64 klien (dipakai upload gambar/video referensi). */
+function decodeBase64Payload(body: Record<string, unknown>, maxBytes: number): { bytes: Uint8Array; mime: string; name: string } {
+  const b64 = requireStr(body.file_base64 ?? body.image_base64, "file_base64", 90_000_000);
+  const declared = typeof body.mime === "string" ? body.mime.trim().toLowerCase() : "";
+  const mime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(declared) && declared.length <= 100
+    ? declared
+    : "video/mp4";
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64.replace(/^data:[^,]+,/, "")), (c) => c.charCodeAt(0));
+  } catch {
+    throw new HttpError("Berkas referensi tidak valid.", 400);
+  }
+  if (bytes.length > maxBytes) {
+    throw new HttpError(`Berkas referensi terlalu besar (${Math.round(bytes.length / 1048576)} MB, maks ${Math.round(maxBytes / 1048576)} MB).`, 400);
+  }
+  const rawName = typeof body.name === "string" ? body.name.trim() : "";
+  const name = rawName && /^[\w.\- ]{1,120}$/.test(rawName) ? rawName : `ref-${Date.now().toString(36)}.mp4`;
+  return { bytes, mime, name };
+}
+
+/** Durasi/resolusi video referensi (draft dulu, lalu /ffmpeg/videos/info). */
+async function userVideoInfo(body: Record<string, unknown>): Promise<unknown> {
+  const { bytes, mime, name } = decodeBase64Payload(body, 60 * 1024 * 1024);
+  const acc = await pickAccount();
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mime }), name);
+  form.append("params", new Blob([JSON.stringify({})], { type: "application/json" }));
+  const data = await withToken(acc, (t) =>
+    mxCall("/ffmpeg/videos/info", { form, token: t, timeoutMs: 180_000 })) as Record<string, unknown> | null;
+  return { info: data ?? {} };
+}
+
+/** Frame video referensi pada detik tertentu → URL gambar (dipakai sebagai refImages). */
+async function userVideoFrames(body: Record<string, unknown>): Promise<unknown> {
+  const { bytes, mime, name } = decodeBase64Payload(body, 60 * 1024 * 1024);
+  const tsRaw = Array.isArray(body.timestamps) ? body.timestamps : [];
+  const timestamps = tsRaw
+    .map((t) => Number(t))
+    .filter((t) => Number.isFinite(t) && t >= 0 && t <= 600)
+    .slice(0, 4);
+  if (!timestamps.length) throw new HttpError("Timestamp frame tidak valid.", 400);
+  const acc = await pickAccount();
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mime }), name);
+  form.append("params", new Blob([JSON.stringify({ timestamps })], { type: "application/json" }));
+  const data = await withToken(acc, (t) =>
+    mxCall("/ffmpeg/frames/extract", { form, token: t, timeoutMs: 240_000 }));
+  const rawFrames = Array.isArray(data) ? data : [];
+  if (!rawFrames.length) {
+    // FFmpeg MaxAdz menjawab {url} tunggal untuk frame pertama; format lain (mis.
+    // {frames:[...]}) tetap ditangani supaya tidak rapuh.
+    const single = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
+    const nested = Array.isArray(single.frames) ? single.frames as unknown[] : [];
+    rawFrames.push(...nested, single);
+  }
+  const frames = rawFrames.map((raw) => {
+    const f = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const url = String(f.url ?? f.imageUrl ?? "");
+    return { url, timestamp_sec: Number(f.timestampSec ?? f.timestamp_sec ?? 0) };
+  }).filter((f) => f.url.startsWith("http"));
+  if (!frames.length) {
+    throw new HttpError(
+      "Frame video referensi tidak bisa diambil. Pastikan videonya MP4 sehat (< 60 MB, ada gambar bergerak).",
+      422,
+    );
+  }
+  return { frames };
 }
 
 // ---- Template (创作模板: kategori, daftar, detail) ----
@@ -738,6 +852,12 @@ async function handle(req: Request): Promise<Response> {
       case "upload":
         if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
         return json(await userUpload(body));
+      case "video_info":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userVideoInfo(body));
+      case "video_frames":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userVideoFrames(body));
       case "template_categories":
         if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
         return json(await userTemplateCategories());

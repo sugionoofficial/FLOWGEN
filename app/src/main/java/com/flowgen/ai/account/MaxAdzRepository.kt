@@ -1,5 +1,6 @@
 package com.flowgen.ai.account
 
+import android.graphics.Bitmap
 import com.flowgen.ai.BuildConfig
 import com.flowgen.ai.auth.AuthRepository
 import kotlinx.coroutines.Dispatchers
@@ -292,6 +293,25 @@ data class MaxAdzTemplateDetail(
 data class MaxAdzSubmit(val recordId: String, val accountId: Int)
 
 /**
+ * Satu berkas referensi yang siap dikirim: foto (JPEG hasil compress) atau video.
+ * [preview] hanya untuk gambar (thumbnail di UI); video ditandai [isVideo].
+ */
+data class MaxAdzRef(
+    val bytes: ByteArray,
+    val mime: String,
+    val name: String,
+    val isVideo: Boolean,
+    val preview: Bitmap? = null,
+    /** Asal berkas (label ramah di UI). */
+    val label: String = ""
+) {
+    val sizeText: String get() = when {
+        bytes.size >= 1024 * 1024 -> "%.1f MB".format(bytes.size / 1048576.0)
+        else -> "${bytes.size / 1024} KB"
+    }
+}
+
+/**
  * MaxAdz Video — semua panggilan lewat edge function `maxadz`; kredensial & token
  * MaxAdz hanya ada di server (tabel maxadz_accounts) dan tidak pernah dikirim ke HP.
  */
@@ -459,12 +479,58 @@ object MaxAdzRepository {
         }
     }
 
-    /** Upload gambar referensi (hasil compress JPEG) → URL permanen MaxAdz. */
-    suspend fun upload(bytes: ByteArray, mime: String = "image/jpeg"): String = withContext(Dispatchers.IO) {
-        val b64 = Base64.getEncoder().encodeToString(bytes)
-        val body = JSONObject().put("action", "upload").put("image_base64", b64).put("mime", mime)
-        call(body, timeoutMs = 120_000).optString("url")
-            .also { require(it.startsWith("http")) { "Upload gambar referensi gagal." } }
+    /**
+     * Upload referensi (gambar hasil compress, atau berkas video apa adanya) →
+     * URL permanen MaxAdz. [name] = nama berkas dengan ekstensi yang cocok.
+     */
+    suspend fun upload(bytes: ByteArray, mime: String = "image/jpeg", name: String? = null): String =
+        withContext(Dispatchers.IO) {
+            val b64 = Base64.getEncoder().encodeToString(bytes)
+            val body = JSONObject().put("action", "upload").put("image_base64", b64).put("mime", mime)
+            if (!name.isNullOrBlank()) body.put("name", name)
+            call(body, timeoutMs = 180_000).optString("url")
+                .also { require(it.startsWith("http")) { "Upload referensi gagal." } }
+        }
+
+    /**
+     * Info video referensi (durasi/resolusi) — dasar penentuan timestamp frame.
+     * Dipakai untuk video referensi sebelum generate video.
+     */
+    suspend fun videoInfo(bytes: ByteArray, name: String, mime: String): Map<String, Any?> =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("action", "video_info")
+                .put("file_base64", Base64.getEncoder().encodeToString(bytes))
+                .put("mime", mime).put("name", name)
+            val info = call(body, timeoutMs = 180_000).optJSONObject("info") ?: JSONObject()
+            val out = mutableMapOf<String, Any?>()
+            for (k in info.keys()) {
+                val v = info.opt(k)
+                if (v != null && v != JSONObject.NULL) out[k] = v
+            }
+            out
+        }
+
+    /**
+     * Ambil frame video referensi pada [timestamps] detik → daftar URL gambar.
+     * MaxAdz memakai frame ini sebagai acuan adegan/gerakan (bukan video mentah).
+     */
+    suspend fun extractFrames(
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        timestamps: List<Double>
+    ): List<String> = withContext(Dispatchers.IO) {
+        val ts = JSONArray(); timestamps.forEach { ts.put(it) }
+        val body = JSONObject().put("action", "video_frames")
+            .put("file_base64", Base64.getEncoder().encodeToString(bytes))
+            .put("mime", mime).put("name", name).put("timestamps", ts)
+        val arr = call(body, timeoutMs = 240_000).optJSONArray("frames") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.optString("url")
+                    ?.takeIf { it.startsWith("http") }?.let { add(it) }
+            }
+        }
     }
 
     private fun parseRecord(o: JSONObject?): MaxAdzRecord {

@@ -9,6 +9,13 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,9 +28,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,14 +40,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -69,6 +84,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.flowgen.ai.account.MaxAdzEstimate
 import com.flowgen.ai.account.MaxAdzOptions
 import com.flowgen.ai.account.MaxAdzRecord
+import com.flowgen.ai.account.MaxAdzRef
 import com.flowgen.ai.account.MaxAdzRepository
 import com.flowgen.ai.account.MaxAdzTemplate
 import com.flowgen.ai.account.MaxAdzTemplateCategory
@@ -93,20 +109,106 @@ internal object MaxAdzUiState {
     var open = false
 }
 
-private fun compressImage(context: Context, uri: Uri): ByteArray? = runCatching {
+/** Batas referensi (server MaxAdz: maks 10 gambar; video referensi 1 berkas). */
+private const val REF_IMAGE_MAX = 10
+private const val REF_VIDEO_MAX_BYTES = 60 * 1024 * 1024
+
+/** Decode foto referensi, diperkecil ke maks 1024 px sisi terpanjang. */
+private fun decodeRefBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-        ?: return null
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+}.getOrNull()
+
+/** Foto referensi: bitmap diperkecil (maks 1024 px) → JPEG untuk diunggah ke MaxAdz. */
+private fun readRefImage(context: Context, uri: Uri): MaxAdzRef? {
+    val bmp = decodeRefBitmap(context, uri) ?: return null
     val out = ByteArrayOutputStream()
     bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
-    bmp.recycle()
-    out.toByteArray()
-}.getOrNull()
+    val bytes = out.toByteArray()
+    // Thumbnail kecil untuk UI (10 foto × 1024 px = puluhan MB kalau disimpan utuh).
+    val scale = 240f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+    val thumb = if (scale < 1f) {
+        Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+    } else {
+        bmp.copy(Bitmap.Config.ARGB_8888, false) ?: bmp
+    }
+    if (thumb !== bmp) bmp.recycle()
+    return MaxAdzRef(
+        bytes = bytes,
+        mime = "image/jpeg",
+        name = "ref-${System.currentTimeMillis()}.jpg",
+        isVideo = false,
+        preview = thumb,
+        label = context.displayName(uri)
+    )
+}
+
+private fun Context.displayName(uri: Uri): String = runCatching {
+    contentResolver.query(uri, null, null, null, null)?.use { c ->
+        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+    }
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "berkas"
+
+/** Video referensi: dibaca apa adanya (tanpa transcode) → diunggah ke MaxAdz. */
+private fun readRefVideo(context: Context, uri: Uri): Result<MaxAdzRef> = runCatching {
+    val name = context.displayName(uri)
+    val mime = (context.contentResolver.getType(uri) ?: "video/mp4").lowercase().let {
+        if (it.startsWith("video/")) it else "video/mp4"
+    }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: error("Video referensi tidak bisa dibaca.")
+    require(bytes.size <= REF_VIDEO_MAX_BYTES) {
+        "Video referensi terlalu besar (${bytes.size / 1048576} MB). Maks 60 MB — potong dulu videonya."
+    }
+    val ext = when {
+        mime.contains("quicktime") -> "mov"
+        mime.contains("webm") -> "webm"
+        mime.contains("3gpp") -> "3gp"
+        else -> "mp4"
+    }
+    MaxAdzRef(
+        bytes = bytes,
+        mime = mime,
+        name = "ref-${System.currentTimeMillis()}.$ext",
+        isVideo = true,
+        preview = null,
+        label = name
+    )
+}
+
+/**
+ * Video referensi → 2 URL gambar: frame diambil lewat FFmpeg MaxAdz
+ * (`/ffmpeg/frames/extract`, dijalankan edge function). MaxAdz belum menerima
+ * berkas video mentah di /creation/submit, jadi adegan/gerakan video diwakili
+ * oleh frame acuannya. Durasi diambil dari `/ffmpeg/videos/info`.
+ */
+private suspend fun videoRefFrameUrls(video: MaxAdzRef): List<String> {
+    val info = MaxAdzRepository.videoInfo(video.bytes, video.name, video.mime)
+    val durationMs = (info["durationMillis"] as? Number)?.toDouble()
+        ?: ((info["videoDurationSec"] as? Number)?.toDouble() ?: 0.0) * 1000
+    val timestamps = frameTimestamps(durationMs)
+    val frames = MaxAdzRepository.extractFrames(video.bytes, video.name, video.mime, timestamps)
+    require(frames.isNotEmpty()) {
+        "Tidak ada frame yang bisa diambil dari video referensi. Coba video lain (MP4, < 60 MB)."
+    }
+    return frames.take(2)
+}
+
+/** Frame diambil di 20% & 65% durasi (adegan awal + pertengahan), aman untuk video pendek. */
+private fun frameTimestamps(durationMs: Double): List<Double> {
+    val sec = (durationMs / 1000.0).takeIf { it.isFinite() && it > 0.3 } ?: 4.0
+    val a = (sec * 0.2).coerceIn(0.1, maxOf(0.1, sec - 0.1))
+    val b = (sec * 0.65).coerceIn(0.1, maxOf(0.1, sec - 0.1))
+    val ra = Math.round(a * 10) / 10.0
+    val rb = Math.round(b * 10) / 10.0
+    return if (rb > ra + 0.2) listOf(ra, rb) else listOf(ra)
+}
 
 /** Gambar dari URL (cover hasil generate / template). Muat di thread IO —
  *  jaringan di main thread dibuang Android (NetworkOnMainThreadException). */
@@ -176,8 +278,10 @@ fun MaxAdzScreen(
     var balance by remember { mutableStateOf<Long?>(null) }
 
     var prompt by remember { mutableStateOf("") }
-    var refUri by remember { mutableStateOf<Uri?>(null) }
-    var refBytes by remember { mutableStateOf<ByteArray?>(null) }
+    /** Foto referensi yang ditambahkan pengguna — bisa lebih dari satu (maks [REF_IMAGE_MAX]). */
+    var refImages by remember { mutableStateOf<List<MaxAdzRef>>(emptyList()) }
+    /** Video referensi (hanya tab Video) — dipakai sebagai acuan gerakan/adegan via frame. */
+    var refVideo by remember { mutableStateOf<MaxAdzRef?>(null) }
     /** Tab generate: video | gambar | template. */
     var genTab by remember { mutableStateOf("video") }
     var modelId by remember { mutableStateOf("") }
@@ -208,6 +312,12 @@ fun MaxAdzScreen(
     var historyLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
+    /** Teks tahap di overlay loading premium (upload/frame/submit). */
+    var playingLabel by remember { mutableStateOf("") }
+    /** Dropdown pemilihan model (premium). */
+    var modelMenuOpen by remember { mutableStateOf(false) }
+    /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
+    var overlayDismissed by remember { mutableStateOf(false) }
 
     BackHandler { onBack() }
 
@@ -276,7 +386,8 @@ fun MaxAdzScreen(
 
 
     // Estimasi poin otomatis saat parameter berubah (debounce).
-    val refCount = if (refBytes != null || templateRefs.isNotEmpty()) 1 else 0
+    // refImageCount: ≥1 = image-to-image (harga berbeda dari text-to-image) — jumlah foto ikut dihitung.
+    val refCount = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX)
     LaunchedEffect(options, genTab, modelId, imageModelId, ratio, quality, resolution, duration, refCount) {
         if (options == null || genTab == "template") return@LaunchedEffect
         delay(700)
@@ -313,6 +424,7 @@ fun MaxAdzScreen(
                     }
                     pendingId = null
                     pendingAccountId = null
+                    overlayDismissed = false
                     refreshHistory()
                     break
                 }
@@ -330,18 +442,38 @@ fun MaxAdzScreen(
     val opts = options
     val generating = pendingId != null
 
-    fun pickRef(uri: Uri) {
+    /** Tambah 1..n foto referensi (multi-pilih dari galeri/dokumen). */
+    fun addRefImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         scope.launch {
-            val bytes = withContext(Dispatchers.IO) { compressImage(context, uri) }
-            if (bytes == null) {
+            val room = REF_IMAGE_MAX - templateRefs.size - refImages.size
+            if (room <= 0) {
+                error = "Maksimal $REF_IMAGE_MAX foto referensi (termasuk dari template)."
+                return@launch
+            }
+            val picked = withContext(Dispatchers.IO) { uris.take(room).mapNotNull { readRefImage(context, it) } }
+            if (picked.isEmpty()) {
                 error = "Gambar referensi tidak bisa dibaca."
             } else {
-                refUri = uri; refBytes = bytes; error = ""
+                refImages = refImages + picked
+                error = ""
+                if (uris.size > room) info = "Hanya $room foto pertama yang dipakai (maks $REF_IMAGE_MAX)."
             }
         }
     }
-    val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) pickRef(uri)
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        addRefImages(uris)
+    }
+
+    fun pickRefVideo(uri: Uri) {
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { readRefVideo(context, uri) }
+            r.onSuccess { refVideo = it; error = ""; info = "Video referensi siap — frame acuannya diambil saat Generate." }
+                .onFailure { error = it.message ?: "Video referensi tidak bisa dibaca." }
+        }
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pickRefVideo(uri)
     }
 
     fun generate() {
@@ -353,15 +485,22 @@ fun MaxAdzScreen(
             p.length > 4000 -> { error = "Prompt maksimal 4000 karakter."; return }
             generating -> { error = "Masih ada generate yang diproses. Tunggu selesai dulu."; return }
         }
+        overlayDismissed = false
         scope.launch {
             submitting = true; error = ""; info = ""
             runCatching {
-                // 1) Upload foto referensi bila ada → URL permanen MaxAdz.
+                // 1) Susun referensi: preset template + foto pengguna + frame video referensi.
                 val refs = mutableListOf<String>()
-                templateRefs.forEach { refs.add(it) } // preset referensi dari template
-                refBytes?.let { b ->
-                    refs.add(MaxAdzRepository.upload(b))
+                templateRefs.filter { it.startsWith("http") }.forEach { refs.add(it) }
+                for (ref in refImages) {
+                    refs.add(MaxAdzRepository.upload(ref.bytes, ref.mime, ref.name))
                 }
+                val video = refVideo
+                if (!img && video != null && refs.size < REF_IMAGE_MAX) {
+                    playingLabel = "Mengambil frame dari video referensi…"
+                    videoRefFrameUrls(video).forEach { u -> if (refs.size < REF_IMAGE_MAX) refs.add(u) }
+                }
+                playingLabel = "Mengirim ke MaxAdz…"
                 // 2) Submit generate (1=gambar, 2=video) → record_id.
                 MaxAdzRepository.submit(
                     prompt = p,
@@ -382,6 +521,7 @@ fun MaxAdzScreen(
  else "Generate video dikirim — poin dibekukan selama proses."
             }.onFailure { error = it.message ?: if (img) "Generate gambar gagal." else "Generate video gagal." }
             submitting = false
+            playingLabel = ""
         }
     }
 
@@ -584,55 +724,225 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Foto referensi ----
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val ref = refUri
-                    if (ref != null) {
-                        val refBmp = remember(refBytes) {
-                            refBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-                        }
-                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))) {
-                            val preview = refBmp
-                            if (preview != null) {
-                                Image(preview, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            } else {
-                                Box(Modifier.fillMaxSize().background(MzField), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(18.dp))
+                // ---- Referensi gambar (multi, maks 10) ----
+                OptionLabel("FOTO REFERENSI")
+                val totalRefs = templateRefs.size + refImages.size
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (totalRefs == 0) {
+                        Text(
+                            "Belum ada foto. Tambah 1–$REF_IMAGE_MAX foto acuan (produk, model, gaya).",
+                            color = MzMuted, fontSize = 9.sp
+                        )
+                    } else {
+                        Text(
+                            "$totalRefs foto terpasang" +
+                                (if (templateRefs.isNotEmpty()) " · ${templateRefs.size} dari template" else ""),
+                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (templateRefs.isNotEmpty()) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            templateRefs.forEach { url ->
+                                Box(
+                                    Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                ) {
+                                    CoverImage(url, Modifier.fillMaxSize())
+                                    Box(
+                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                            .background(Color.Black.copy(alpha = 0.55f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("TPL", color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black)
+                                    }
                                 }
                             }
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text("Foto referensi terpasang", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text("1 foto · akan diunggah ke MaxAdz sebelum generate", color = MzMuted, fontSize = 9.sp)
+                    }
+                    if (refImages.isNotEmpty()) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            refImages.forEachIndexed { index, ref ->
+                                Box(Modifier.size(56.dp)) {
+                                    Box(
+                                        Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, MzLine, RoundedCornerShape(8.dp))
+                                    ) {
+                                        val preview = ref.preview
+                                        if (preview != null) {
+                                            Image(
+                                                preview.asImageBitmap(), contentDescription = null,
+                                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            Box(Modifier.fillMaxSize().background(MzField), contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.align(Alignment.BottomStart)
+                                                .clip(RoundedCornerShape(topEnd = 6.dp))
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            Text("${index + 1}", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(18.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                                            .clickable { refImages = refImages.filterIndexed { i, _ -> i != index } },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Close, "Hapus foto ${index + 1}", tint = Color.White, modifier = Modifier.size(11.dp))
+                                    }
+                                }
+                            }
                         }
-                        Icon(
-                            Icons.Default.Close, "Hapus foto",
-                            tint = MzMuted,
-                            modifier = Modifier.size(18.dp).clickable { refUri = null; refBytes = null }
-                        )
-                    } else {
+                    }
+                    if (totalRefs < REF_IMAGE_MAX) {
                         Row(
                             Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                .clickable { refPicker.launch(arrayOf("image/*")) }
+                                .clickable { imagePicker.launch(arrayOf("image/*")) }
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Image, null, tint = MzAccent, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.AddPhotoAlternate, null, tint = MzAccent, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Tambah foto produk", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (totalRefs == 0) "Tambah foto referensi" else "Tambah foto lagi",
+                                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("$totalRefs/$REF_IMAGE_MAX", color = MzMuted, fontSize = 9.sp)
                         }
-                        Spacer(Modifier.weight(1f))
-                        Text("opsional", color = MzMuted, fontSize = 9.sp)
                     }
                 }
 
-                // ---- Model (per jenis generate) ----
+                // ---- Video referensi (hanya tab Video) ----
+                if (genTab == "video") {
+                    OptionLabel("VIDEO REFERENSI")
+                    val video = refVideo
+                    if (video != null) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(MzPanel)
+                                .border(1.dp, Color(0xFF3D6BFF).copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF3D6BFF).copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Default.Movie, null, tint = Color(0xFF7EA2FF), modifier = Modifier.size(17.dp)) }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    video.label.ifBlank { "Video referensi" }, color = Color.White,
+                                    fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${video.sizeText} · 2 frame acuan diambil saat generate",
+                                    color = MzMuted, fontSize = 9.sp
+                                )
+                            }
+                            Icon(
+                                Icons.Default.Close, "Hapus video referensi",
+                                tint = MzMuted,
+                                modifier = Modifier.size(17.dp).clickable { refVideo = null }
+                            )
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
+                                    .clickable { videoPicker.launch(arrayOf("video/*")) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Movie, null, tint = Color(0xFF7EA2FF), modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unggah video referensi", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("MP4 · maks 60 MB", color = MzMuted, fontSize = 9.sp)
+                        }
+                        Text(
+                            "Video acuan gerakan/adegan. MaxAdz belum menerima video mentah — aplikasi mengirim 2 frame terbaiknya sebagai acuan.",
+                            color = MzMuted, fontSize = 9.sp
+                        )
+                    }
+                }
+
+                // ---- Model: dropdown premium (per jenis generate) ----
+                val modelList = if (genTab == "gambar") opts.imageModels else opts.models
+                val selectedModelId = if (genTab == "gambar") imageModelId else modelId
+                val selectedModel = modelList.firstOrNull { it.id == selectedModelId } ?: modelList.firstOrNull()
                 OptionLabel(if (genTab == "gambar") "MODEL GAMBAR" else "MODEL VIDEO")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (if (genTab == "gambar") opts.imageModels else opts.models).forEach { m ->
-                        val mid = m.id
-                        Chip(m.name.ifBlank { "Default" }, mid == (if (genTab == "gambar") imageModelId else modelId)) {
-                            if (genTab == "gambar") imageModelId = mid else modelId = mid
+                Box {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                            .background(
+                                Brush.linearGradient(listOf(Color(0xFF231A10), MzField, Color(0xFF1A1409)))
+                            )
+                            .border(1.dp, MzAccent.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                            .clickable { modelMenuOpen = true }
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                                .background(Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B)))),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                selectedModel?.name?.ifBlank { "Model default" } ?: "Model default",
+                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (modelList.size > 1) "Ketuk untuk ganti model · ${modelList.size} tersedia"
+                                else "Model aktif",
+                                color = MzMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(Icons.Default.ExpandMore, null, tint = MzAccent, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(
+                        expanded = modelMenuOpen,
+                        onDismissRequest = { modelMenuOpen = false },
+                        modifier = Modifier
+                            .background(Color(0xFF17130E))
+                            .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    ) {
+                        modelList.forEach { m ->
+                            val active = m.id == selectedModel?.id
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier.size(6.dp).clip(RoundedCornerShape(999.dp))
+                                                .background(if (active) MzAccent else Color.Transparent)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            m.name.ifBlank { "Default" },
+                                            color = if (active) MzAccent else Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    if (genTab == "gambar") imageModelId = m.id else modelId = m.id
+                                    modelMenuOpen = false
+                                }
+                            )
                         }
                     }
                 }
@@ -689,25 +999,33 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Tombol generate ----
+                // ---- Tombol generate (gradien premium) ----
                 Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(if (submitting || generating) MzAccent.copy(alpha = 0.45f) else MzAccent)
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (submitting || generating) {
+                                Brush.linearGradient(
+                                    listOf(MzAccent.copy(alpha = 0.5f), Color(0xFFFF5E2B).copy(alpha = 0.5f))
+                                )
+                            } else {
+                                Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B), MzAccent))
+                            }
+                        )
                         .clickable(enabled = !submitting && !generating) { generate() }
-                        .padding(vertical = 11.dp),
+                        .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (submitting) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("MENGIRIM…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                            Text("MENYIAPKAN…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
                         } else if (generating) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("MEMPROSES…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
                         } else {
-                            Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 if (genTab == "gambar") "GENERATE GAMBAR" else "GENERATE VIDEO",
@@ -864,6 +1182,118 @@ fun MaxAdzScreen(
                 Spacer(Modifier.height(18.dp))
                 } // else (tab Video/Gambar)
             }
+        }
+
+        // ---- Overlay loading premium (proses generate) ----
+        if ((submitting || generating) && !overlayDismissed) {
+            PremiumGeneratingOverlay(
+                title = if (submitting) "Menyiapkan permintaan" else if (genTab == "gambar") "Melukis gambar iklan" else "Merender video iklan",
+                stage = playingLabel.ifBlank {
+                    if (submitting) "Mengunggah referensi & memvalidasi model…"
+                    else "Antrian MaxAdz · hasil muncul otomatis di bawah"
+                },
+                points = estimate?.points,
+                onDismiss = { overlayDismissed = true }
+            )
+        }
+    }
+}
+
+/** Animasi loading premium: halo berdenyut + cincin berputar + teks tahap. */
+@Composable
+private fun PremiumGeneratingOverlay(
+    title: String,
+    stage: String,
+    points: Long?,
+    onDismiss: () -> Unit
+) {
+    val t = rememberInfiniteTransition(label = "mz-premium")
+    val spin by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing))
+    )
+    val pulse by t.animateFloat(
+        initialValue = 0.82f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+    val shimmer by t.animateFloat(
+        initialValue = -0.45f,
+        targetValue = 1.45f,
+        animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing))
+    )
+    Box(
+        Modifier.fillMaxSize().background(Color(0xE60B0906)).clickable(enabled = true) {},
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.padding(horizontal = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
+                // Halo berdenyut
+                Box(
+                    Modifier.size(112.dp).scale(pulse).clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.radialGradient(
+                                listOf(MzAccent.copy(alpha = 0.34f), MzAccent.copy(alpha = 0.05f), Color.Transparent)
+                            )
+                        )
+                )
+                // Cincin gradien berputar
+                Box(
+                    Modifier.size(78.dp).rotate(spin).clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.sweepGradient(
+                                listOf(Color.Transparent, MzAccent.copy(alpha = 0.85f), Color(0xFFFF5E2B), Color.Transparent)
+                            )
+                        )
+                )
+                // Inti gelap + ikon
+                Box(
+                    Modifier.size(66.dp).clip(RoundedCornerShape(999.dp)).background(MzBg)
+                        .border(1.dp, MzAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = MzAccent, modifier = Modifier.size(26.dp))
+                }
+            }
+            Text(
+                title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black,
+                letterSpacing = 0.4.sp
+            )
+            Text(
+                stage, color = MzMuted, fontSize = 10.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            // Bar shimmer
+            Box(
+                Modifier.fillMaxWidth(0.72f).height(4.dp).clip(RoundedCornerShape(999.dp))
+                    .background(MzAccent.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    Modifier.fillMaxHeight().fillMaxWidth(0.42f).offset(
+                        x = (shimmer * 240).dp
+                    ).clip(RoundedCornerShape(999.dp))
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, MzAccent, Color.Transparent)))
+                )
+            }
+            if (points != null && points > 0) {
+                Text("◉ $points poin dibekukan sementara", color = MzAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                "Boleh tinggalkan halaman ini — buka lagi untuk melihat hasilnya.",
+                color = MzMuted, fontSize = 9.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Text(
+                "Sembunyikan", color = MzMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
         }
     }
 }
@@ -1048,7 +1478,10 @@ fun MaxAdzEntryCard(onClick: () -> Unit) {
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
-            Text("Video iklan AI dari prompt & foto produk", color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
+            Text(
+                "Video & gambar iklan AI dari prompt, foto, atau video referensi",
+                color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
+            )
         }
         Text("BUKA  ›", color = MzAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
