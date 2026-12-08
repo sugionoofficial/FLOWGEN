@@ -48,9 +48,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
@@ -98,7 +96,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.URL
 
 private val MzBg = Color(0xFF0B0906)
@@ -115,23 +112,8 @@ internal object MaxAdzUiState {
     var open = false
 }
 
-/**
- * Audio referensi (URL unduhan MaxAdz) per record generate. Dipakai menemukan
- * audio acuan saat pengguna meminta hasil video memakai audio referensi.
- */
-internal object MaxAdzRefAudioStore {
-    private val map = java.util.Collections.synchronizedMap(LinkedHashMap<String, String>())
-
-    fun remember(recordId: String, url: String) {
-        if (recordId.isNotBlank() && url.isNotBlank()) map[recordId] = url
-    }
-
-    fun get(recordId: String): String? = map[recordId]
-}
-
-/** Batas referensi (server MaxAdz: maks 10 gambar; video referensi 1 berkas). */
+/** Batas foto referensi (server MaxAdz: maks 10). */
 private const val REF_IMAGE_MAX = 10
-private const val REF_VIDEO_MAX_BYTES = 60 * 1024 * 1024
 
 /** Decode foto referensi, diperkecil ke maks 1024 px sisi terpanjang. */
 private fun decodeRefBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
@@ -174,94 +156,6 @@ private fun Context.displayName(uri: Uri): String = runCatching {
         if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
     }
 }.getOrNull()?.takeIf { it.isNotBlank() } ?: "berkas"
-
-/** Video referensi: dibaca apa adanya (tanpa transcode) → diunggah ke MaxAdz. */
-private fun readRefVideo(context: Context, uri: Uri): Result<MaxAdzRef> = runCatching {
-    val name = context.displayName(uri)
-    val mime = (context.contentResolver.getType(uri) ?: "video/mp4").lowercase().let {
-        if (it.startsWith("video/")) it else "video/mp4"
-    }
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        ?: error("Video referensi tidak bisa dibaca.")
-    require(bytes.size <= REF_VIDEO_MAX_BYTES) {
-        "Video referensi terlalu besar (${bytes.size / 1048576} MB). Maks 60 MB — potong dulu videonya."
-    }
-    val ext = when {
-        mime.contains("quicktime") -> "mov"
-        mime.contains("webm") -> "webm"
-        mime.contains("3gpp") -> "3gp"
-        else -> "mp4"
-    }
-    MaxAdzRef(
-        bytes = bytes,
-        mime = mime,
-        name = "ref-${System.currentTimeMillis()}.$ext",
-        isVideo = true,
-        preview = null,
-        label = name
-    )
-}
-
-/**
- * Video referensi → 2 URL gambar: frame diambil lewat FFmpeg MaxAdz
- * (`/ffmpeg/frames/extract`, dijalankan edge function). MaxAdz belum menerima
- * berkas video mentah di /creation/submit, jadi adegan/gerakan video diwakili
- * oleh frame acuannya. Durasi diambil dari `/ffmpeg/videos/info`.
- */
-private suspend fun videoRefFrameUrls(video: MaxAdzRef): List<String> {
-    val info = MaxAdzRepository.videoInfo(video.bytes, video.name, video.mime)
-    val durationMs = (info["durationMillis"] as? Number)?.toDouble()
-        ?: ((info["videoDurationSec"] as? Number)?.toDouble() ?: 0.0) * 1000
-    val timestamps = MaxAdzMediaPrep.closestFrameSec(durationMs)
-    val frames = MaxAdzRepository.extractFrames(video.bytes, video.name, video.mime, timestamps)
-    require(frames.isNotEmpty()) {
-        "Tidak ada frame yang bisa diambil dari video referensi. Coba video lain (MP4, < 60 MB)."
-    }
-    return frames.take(2)
-}
-
-/**
- * Video referensi diberi trek audio:
- *  1. [audio] dari pengguna (rekaman/berkas audio) → ditempelkan.
- *  2. bila tidak ada: audio video itu sendiri disalin sebagai acuan terpisah
- *     (untuk dikirim ke MaxAdz bersama frame acuan).
- * Kembalikan berkas video (MP4 dengan audio) atau null bila tidak ada audio.
- */
-private suspend fun prepareRefAudio(
-    context: Context,
-    video: MaxAdzRef,
-    audio: MaxAdzRef?,
-    tag: Long
-): Pair<MaxAdzRef, File?>? = withContext(Dispatchers.IO) {
-        runCatching {
-            val work = File(context.cacheDir, "maxadz-ref-${tag % 100}").apply { mkdirs() }
-            work.listFiles()?.forEach { runCatching { it.delete() } }
-            val videoFile = File(work, "ref-video.mp4").apply { writeBytes(video.bytes) }
-            val audioOut = File(work, "ref-audio.m4a")
-
-            // 1) Audio pilihan pengguna.
-            if (audio != null) {
-                val audioSrc = File(work, "user-audio" + audio.name.substringAfterLast('.', "").let { if (it.isBlank()) ".m4a" else ".$it" })
-                audioSrc.writeBytes(audio.bytes)
-                val audioOnly = when {
-                    MaxAdzMediaPrep.audioTrackFile(audioSrc, audioOut) -> audioOut
-                    else -> audioSrc.takeIf { it.extension.lowercase() in setOf("m4a", "mp4", "aac") }
-                }
-                val merged = File(work, "ref-video-audio.mp4")
-                if (audioOnly != null && MaxAdzMediaPrep.withAudio(videoFile, audioOnly, merged)) {
-                    return@runCatching video.copy(
-                        bytes = merged.readBytes(),
-                        mime = "video/mp4",
-                        name = "ref-${tag}.mp4",
-                        label = video.label + " · +audio"
-                    ) to audioOnly
-                }
-            }
-
-            // 2) Audio bawaan video referensi.
-            if (MaxAdzMediaPrep.audioTrackFile(videoFile, audioOut)) video to audioOut else null
-        }.getOrNull()
-    }
 
 /** Gambar dari URL (cover hasil generate / template). Muat di thread IO —
  *  jaringan di main thread dibuang Android (NetworkOnMainThreadException). */
@@ -333,8 +227,6 @@ fun MaxAdzScreen(
     var prompt by remember { mutableStateOf("") }
     /** Foto referensi yang ditambahkan pengguna — bisa lebih dari satu (maks [REF_IMAGE_MAX]). */
     var refImages by remember { mutableStateOf<List<MaxAdzRef>>(emptyList()) }
-    /** Video referensi (hanya tab Video) — dipakai sebagai acuan gerakan/adegan via frame. */
-    var refVideo by remember { mutableStateOf<MaxAdzRef?>(null) }
     /** Tab generate: video | gambar | template. */
     var genTab by remember { mutableStateOf("video") }
     var modelId by remember { mutableStateOf("") }
@@ -365,7 +257,7 @@ fun MaxAdzScreen(
     var historyLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
-    /** Teks tahap di overlay loading premium (upload/frame/submit). */
+    /** Teks tahap di overlay loading (unggah foto / kirim). */
     var playingLabel by remember { mutableStateOf("") }
     /** Dropdown pemilihan model (premium). */
     var modelMenuOpen by remember { mutableStateOf(false) }
@@ -377,22 +269,8 @@ fun MaxAdzScreen(
     var tplDetailError by remember { mutableStateOf("") }
     /** Penanda referensi yang ditambahkan otomatis, supaya bisa dilepas lagi. */
     var autoTags by remember { mutableStateOf<List<String>>(emptyList()) }
-    /** Link TikTok/Facebook untuk video referensi + status unduhannya. */
-    var refVideoUrl by remember { mutableStateOf("") }
-    var refVideoUrlFor by remember { mutableStateOf<String?>(null) }
-    var refVideoUrlBusy by remember { mutableStateOf(false) }
     /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
     var overlayDismissed by remember { mutableStateOf(false) }
-    /**
-     * Audio referensi untuk @video1. Video FB/TikTok kerap tanpa trek suara —
-     * tanpa audio acuan, hasil generate selalu memakai musik bawaan model.
-     */
-    var refAudio by remember { mutableStateOf<MaxAdzRef?>(null) }
-    var refAudioBusy by remember { mutableStateOf(false) }
-    /** Record yang sedang diproses "pakai audio referensi" (+ label tahapnya). */
-    var audioFixBusy by remember { mutableStateOf("") }
-    var audioFixLabel by remember { mutableStateOf("") }
-
     // Tombol kembali: tutup kartu mengambang dulu, baru keluar halaman.
     BackHandler {
         if (tplPreview != null) { tplPreview = null; tplDetail = null } else onBack()
@@ -456,14 +334,12 @@ fun MaxAdzScreen(
         tplLoading = false
     }
 
-    // ---- Penanda referensi otomatis: @gambar1… / @video1 ----------------------
-    /** Singkronkan penanda di prompt dengan referensi yang benar-benar terpasang. */
+    // ---- Penanda referensi otomatis: @gambar1… --------------------------------
+    /** Singkronkan penanda di prompt dengan foto referensi yang terpasang. */
     fun syncTags() {
         val imgs = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX)
-        // Video referensi hanya berlaku di tab Video — tab Gambar memakai fotonya saja.
-        val vids = if (genTab == "video" && refVideo != null) 1 else 0
-        if (prompt.isNotBlank()) prompt = MaxAdzRefTags.normalize(prompt, imgs, vids)
-        autoTags = MaxAdzRefTags.tags(imgs, vids)
+        if (prompt.isNotBlank()) prompt = MaxAdzRefTags.normalize(prompt, imgs)
+        autoTags = MaxAdzRefTags.tags(imgs)
     }
 
     /** Tambahkan penanda [tag] di kursor/akhir prompt (dipakai tombol penanda). */
@@ -643,40 +519,6 @@ fun MaxAdzScreen(
 
     val opts = options
     val generating = pendingId != null
-    /** Video referensi hanya berlaku di tab Video — tab Gambar memakai fotonya saja. */
-    val hasVideoRef = genTab == "video" && refVideo != null
-
-    /** Audio acuan (@video1) — rekaman/berkas audio agar hasil ikut nada referensi. */
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                refAudioBusy = true
-                val picked = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val name = context.displayName(uri)
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: error("Audio tidak bisa dibaca.")
-                        require(bytes.size <= 30 * 1024 * 1024) { "Audio terlalu besar (maks 30 MB)." }
-                        MaxAdzRef(
-                            bytes = bytes,
-                            mime = "audio/m4a",
-                            name = if (name.contains('.')) name else "audio.m4a",
-                            isVideo = false,
-                            preview = null,
-                            label = name
-                        )
-                    }
-                }
-                picked.onSuccess {
-                    refAudio = it
-                    error = ""
-                    info = "Audio acuan siap — ikut terkirim bersama @video1."
-                }.onFailure { error = it.message ?: "Audio tidak bisa dipakai." }
-                refAudioBusy = false
-            }
-        }
-    }
-
     /** Tambah 1..n foto referensi (multi-pilih dari galeri/dokumen). */
     fun addRefImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -702,108 +544,16 @@ fun MaxAdzScreen(
         addRefImages(uris)
     }
 
-    fun pickRefVideo(uri: Uri) {
-        scope.launch {
-            val r = withContext(Dispatchers.IO) { readRefVideo(context, uri) }
-            r.onSuccess {
-                refVideo = it; refAudio = null; error = ""
-                syncTags()
-                info = "Video referensi siap — dirujuk sebagai @video1, frame acuannya diambil saat Generate."
-            }
-                .onFailure { error = it.message ?: "Video referensi tidak bisa dibaca." }
-        }
-    }
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) pickRefVideo(uri)
-    }
-
-    /**
-     * Video hasil unduhan link TikTok/Facebook (WebView layanan) → video referensi.
-     * Format AV1/VP9 dikonversi ke H.264 agar bisa diputar & diterima MaxAdz.
-     */
-    fun importRefVideo(uri: Uri, url: String) {
-        scope.launch {
-            refVideoUrlBusy = true
-            info = "Menyiapkan video referensi dari link…"
-            // Video panjang (TikTok/FB sering > 60 MB) dipendekkan dulu di HP.
-            playingLabel = "Menyiapkan video referensi…"
-            overlayDismissed = false
-            val r = runCatching {
-                val raw = withContext(Dispatchers.IO) {
-                    buildList {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            val out = java.io.File(context.cacheDir, "maxadz-import-src-${System.currentTimeMillis()}.mp4")
-                            out.outputStream().use { o -> input.copyTo(o, 256 * 1024) }
-                            add(out)
-                        }
-                    }
-                }.firstOrNull() ?: error("Video hasil unduhan tidak bisa dibaca.")
-                try {
-                    val mime = MotionUrlSource.videoMime(raw)
-                    val mp4 = if (mime.isNotBlank() && !MotionUrlSource.isCompatibleMime(mime)) {
-                        playingLabel = "Mengubah ${MotionUrlSource.codecLabel(mime)} → MP4 H.264…"
-                        require(MotionTranscoder.canDecode(mime)) {
-                            "Video berformat ${MotionUrlSource.codecLabel(mime)} dan HP ini tidak bisa mengonversinya. Pilih video lain."
-                        }
-                        val converted = java.io.File(context.cacheDir, "maxadz-import-h264-${System.currentTimeMillis()}.mp4")
-                        withContext(Dispatchers.IO) { MotionTranscoder.toH264(raw, converted, { }) }
-                        raw.delete()
-                        converted
-                    } else raw
-                    if (mp4.length() > REF_VIDEO_MAX_BYTES) {
-                        error(
-                            "Video ${mp4.length() / 1048576} MB, melebihi batas 60 MB. " +
-                                "Pakai video yang lebih pendek (≤ 30 detik) lalu coba lagi."
-                        )
-                    }
-                    MaxAdzRef(
-                        bytes = withContext(Dispatchers.IO) { mp4.readBytes() },
-                        mime = "video/mp4",
-                        name = "ref-${System.currentTimeMillis()}.mp4",
-                        isVideo = true,
-                        preview = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val mmr = android.media.MediaMetadataRetriever()
-                                try {
-                                    mmr.setDataSource(mp4.absolutePath)
-                                    mmr.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                } finally { mmr.release() }
-                            }.getOrNull()
-                        },
-                        label = context.displayName(uri).let { if (it == "berkas") "video dari link" else it },
-                        fromUrl = url
-                    )
-                } finally {
-                    runCatching { if (raw.exists()) raw.delete() }
-                }
-            }
-            playingLabel = ""
-            refVideoUrlBusy = false
-            r.onSuccess {
-                refVideo = it
-                refVideoUrl = ""
-                error = ""
-                syncTags()
-                info = "Video referensi dari link siap — dirujuk @video1, frame acuannya diambil saat generate."
-            }.onFailure {
-                error = it.message ?: "Video dari link tidak bisa dipakai."
-                info = ""
-            }
-        }
-    }
-
     fun generate() {
         if (!hasActiveSubscription) { onRequireSubscription(); return }
         val img = genTab == "gambar"
         // Batas referensi model terpilih (model tertentu lebih ketat dari 10).
         val refCap = opts?.maxRefImagesFor(if (img) imageModelId else modelId, !img) ?: REF_IMAGE_MAX
-        val videoRef = if (img) null else refVideo
-        // Penanda @gambarN / @video1 dirapikan lebih dulu: yang terkirim harus
-        // selalu cocok dengan referensi yang ikut di-submit (tidak ada nomor yatim).
+        // Penanda @gambarN dirapikan lebih dulu: yang terkirim harus selalu cocok
+        // dengan foto referensi yang ikut di-submit (tidak ada nomor yatim).
         if (prompt.isNotBlank()) prompt = MaxAdzRefTags.normalize(
             prompt,
-            (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX),
-            if (videoRef != null) 1 else 0
+            (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX)
         )
         val p = prompt.trim()
         when {
@@ -816,35 +566,16 @@ fun MaxAdzScreen(
         overlayDismissed = false
         scope.launch {
             submitting = true; error = ""; info = ""
-            // Audio referensi yang terkirim (URL MaxAdz) — diingat per record.
-            var audioRefUrl: String? = null
+            playingLabel = "Mengunggah foto referensi…"
             runCatching {
-                // 1) Susun referensi: preset template + foto pengguna + frame video referensi.
+                // Referensi = preset template + foto referensi pengguna.
                 val refs = mutableListOf<String>()
                 templateRefs.filter { it.startsWith("http") }.forEach { refs.add(it) }
                 for (ref in refImages) {
                     refs.add(MaxAdzRepository.upload(ref.bytes, ref.mime, ref.name))
                 }
-                var video = videoRef
-                if (video != null && refs.size < refCap) {
-                    // Audio referensi: tempel audio pilihan pengguna ke video, atau
-                    // pakai audio bawaan video supaya acuan suara ikut terkirim.
-                    playingLabel = "Menyiapkan audio referensi…"
-                    val prepared = prepareRefAudio(context, video, refAudio, System.currentTimeMillis())
-                    if (prepared != null) {
-                        video = prepared.first
-                        val audioFile = prepared.second
-                        if (audioFile != null && audioFile.length() > 0) {
-                            audioRefUrl = runCatching {
-                                MaxAdzRepository.upload(audioFile.readBytes(), "audio/mp4", "ref-audio.m4a")
-                            }.getOrNull()
-                        }
-                    }
-                    playingLabel = "Mengambil frame dari video referensi…"
-                    videoRefFrameUrls(video).forEach { u -> if (refs.size < refCap) refs.add(u) }
-                }
                 playingLabel = "Mengirim ke MaxAdz…"
-                // 2) Submit generate (1=gambar, 2=video) → record_id.
+                // Submit generate (1=gambar, 2=video) → record_id.
                 MaxAdzRepository.submit(
                     prompt = p,
                     modelId = (if (img) imageModelId else modelId).ifBlank { null },
@@ -859,8 +590,6 @@ fun MaxAdzScreen(
             }.onSuccess { submitted ->
                 pendingId = submitted.recordId
                 pendingAccountId = submitted.accountId
-                // Ingat audio referensi record ini (dipakai saat merapikan hasil).
-                if (audioRefUrl != null) MaxAdzRefAudioStore.remember(submitted.recordId, audioRefUrl)
                 current = null
                 info = if (img) "Generate gambar dikirim — poin dibekukan selama proses."
  else "Generate video dikirim — poin dibekukan selama proses."
@@ -873,8 +602,8 @@ fun MaxAdzScreen(
     Box(Modifier.fillMaxSize().background(MzBg)) {
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 11.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // ---- Top bar ----
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -904,7 +633,7 @@ fun MaxAdzScreen(
                 }
             }
             Text(
-                "Video & gambar iklan AI dari prompt — dikerjakan di balik layar oleh MaxAdz. Pakai template siap pakai bila perlu.",
+                "Video & gambar iklan AI dari prompt — diproses lewat API MaxAdz.",
                 color = MzMuted, fontSize = 10.sp
             )
             // ---- Tab: Video | Gambar | Template ----
@@ -1000,7 +729,6 @@ fun MaxAdzScreen(
                         Spacer(Modifier.height(8.dp))
                     }
                 } else {
-                // ---- Prompt ----
                 if (autoTags.isNotEmpty()) ReferenceTagStrip(
                     tags = autoTags,
                     prompt = prompt,
@@ -1025,12 +753,11 @@ fun MaxAdzScreen(
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
                 )
                 if (autoTags.isNotEmpty()) Text(
-                    "Penanda " + autoTags.joinToString(" ") +
-                        " mengikuti urutan referensi terpasang — sisipkan ke prompt dengan mengetuk chip di atas.",
+                    "Penanda " + autoTags.joinToString(" ") + " mengikuti urutan foto — ketuk chip untuk menyisipkan.",
                     color = MzMuted, fontSize = 9.sp
                 )
 
-                // ---- Badge template yang sedang diterapkan ----
+                // Template yang sedang dipakai
                 if (templateName.isNotBlank()) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
@@ -1055,7 +782,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Referensi gambar (multi, maks 10) ----
+                // Foto referensi (maks 10)
                 OptionLabel("FOTO REFERENSI")
                 val totalRefs = templateRefs.size + refImages.size
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1197,184 +924,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Video referensi (hanya tab Video) ----
-                if (genTab == "video") {
-                    OptionLabel("VIDEO REFERENSI")
-                    val video = refVideo
-                    if (video != null) {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(MzPanel)
-                                .border(1.dp, Color(0xFF3D6BFF).copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                Modifier.size(34.dp).clip(RoundedCornerShape(7.dp))
-                                    .background(Color(0xFF3D6BFF).copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) { Icon(Icons.Default.Movie, null, tint = Color(0xFF7EA2FF), modifier = Modifier.size(17.dp)) }
-                            val thumb = video.preview
-                            if (thumb != null) {
-                                Image(
-                                    thumb.asImageBitmap(), contentDescription = null,
-                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(7.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    video.label.ifBlank { "Video referensi" }, color = Color.White,
-                                    fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${video.sizeText}" + (if (video.fromUrl.isNotBlank()) " · dari link" else "") +
-                                        " · dirujuk @video1 · 2 frame acuan diambil saat generate",
-                                    color = MzMuted, fontSize = 9.sp
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        if (refAudio != null) "Audio acuan: ${refAudio!!.label.take(16)}"
-                                        else "Audio: dari video (atau pilih audio acuan)",
-                                        color = if (refAudio != null) MzAccent else MzMuted,
-                                        fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (refAudio != null) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "hapus", color = MzMuted, fontSize = 8.sp,
-                                            modifier = Modifier.clickable { refAudio = null }
-                                        )
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (refAudioBusy) "…" else "pilih audio",
-                                        color = MzAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable(enabled = !refAudioBusy) {
-                                            audioPicker.launch(arrayOf("audio/*", "video/*"))
-                                        }
-                                    )
-                                }
-                            }
-                            Icon(
-                                Icons.Default.Close, "Hapus video referensi",
-                                tint = MzMuted,
-                                modifier = Modifier.size(17.dp).clickable { refVideo = null; refAudio = null; syncTags() }
-                            )
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !refVideoUrlBusy) { videoPicker.launch(arrayOf("video/*")) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Movie, null, tint = Color(0xFF7EA2FF), modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Unggah video referensi", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Text("MP4 · maks 60 MB", color = MzMuted, fontSize = 9.sp)
-                        }
-                        // ---- Dari link TikTok / Facebook ----
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = refVideoUrl,
-                                onValueChange = { refVideoUrl = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                enabled = !refVideoUrlBusy,
-                                leadingIcon = {
-                                    Icon(Icons.Default.Link, null, tint = MzMuted, modifier = Modifier.size(15.dp))
-                                },
-                                placeholder = {
-                                    Text("…atau tempel link TikTok / Facebook / .mp4", color = MzMuted.copy(alpha = 0.7f), fontSize = 10.sp)
-                                },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, color = Color.White),
-                                shape = RoundedCornerShape(8.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF7EA2FF),
-                                    unfocusedBorderColor = MzLine,
-                                    focusedContainerColor = MzField,
-                                    unfocusedContainerColor = MzField,
-                                    cursorColor = Color(0xFF7EA2FF)
-                                )
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Box(
-                                Modifier.clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (refVideoUrl.trim().startsWith("http") && !refVideoUrlBusy)
-                                            Brush.linearGradient(listOf(Color(0xFF3D6BFF), Color(0xFF7EA2FF)))
-                                        else Brush.linearGradient(listOf(MzField, MzField))
-                                    )
-                                    .clickable(enabled = refVideoUrl.trim().startsWith("http") && !refVideoUrlBusy) {
-                                        refVideoUrlFor = MotionUrlSource.extractUrl(refVideoUrl)
-                                    }
-                                    .padding(horizontal = 11.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (refVideoUrlBusy) {
-                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(13.dp))
-                                } else {
-                                    Text("AMBIL", color = if (refVideoUrl.trim().startsWith("http")) Color.White else MzMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                                }
-                            }
-                        }
-                        if (refVideoUrl.isNotBlank()) {
-                            Text(
-                                if (!refVideoUrl.trim().startsWith("http")) "Link tidak dikenali — tempel link TikTok/Facebook atau URL video yang diawali https://"
-                                else "Terdeteksi: " + (MotionUrlSource.detect(MotionUrlSource.extractUrl(refVideoUrl))?.label ?: "link video langsung") + " · diunduh lalu diubah ke MP4 H.264",
-                                color = if (!refVideoUrl.trim().startsWith("http")) MzRed else MzMuted,
-                                fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        // ---- Audio acuan (opsional) ----
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !refAudioBusy) { audioPicker.launch(arrayOf("audio/*", "video/*")) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (refAudioBusy) {
-                                    CircularProgressIndicator(color = MzAccent, strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
-                                } else {
-                                    Icon(Icons.Default.MusicNote, null, tint = MzAccent, modifier = Modifier.size(14.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (refAudio != null) "Ganti audio acuan" else "Audio acuan (opsional)",
-                                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (refAudio != null) {
-                                Text(
-                                    refAudio!!.label.take(18), color = MzMuted, fontSize = 9.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    Icons.Default.Close, "Hapus audio acuan", tint = MzMuted,
-                                    modifier = Modifier.size(15.dp).clickable { refAudio = null }
-                                )
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                        Text(
-                            "Acuan gerakan: MaxAdz belum menerima video mentah — dikirim 2 frame kunci (30% & 75% durasi) " +
-                                "plus prompt @video1. Karena itu gerakan yang dihasilkan mirip, bukan salinan persis. " +
-                                "Audio acuan (opsional) ikut dikirim supaya hasil memakai nada/energi yang sama; " +
-                                "tanpa itu model memakai musik bawaannya.",
-                            color = MzMuted, fontSize = 9.sp, lineHeight = 12.sp
-                        )
-                    }
-                }
-
-                // ---- Model: dropdown premium (per jenis generate) ----
+                // Model sesuai jenis generate
                 val modelList = if (genTab == "gambar") opts.imageModels else opts.models
                 val selectedModelId = if (genTab == "gambar") imageModelId else modelId
                 val selectedModel = modelList.firstOrNull { it.id == selectedModelId } ?: modelList.firstOrNull()
@@ -1458,8 +1008,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Rasio / Resolusi / Durasi (video) · Rasio + Kualitas (gambar) ----
-                // Daftar chip = batasan model terpilih (bukan gabungan semua model).
+                // Chip mengikuti batasan model terpilih, bukan gabungan semua model.
                 OptionLabel("RASIO")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ratioOptions.forEach { r ->
@@ -1489,7 +1038,7 @@ fun MaxAdzScreen(
                         }
                     }
                 }
-                // Info batasan model terpilih (durasi & referensi) — transparan ke pengguna.
+                // Batasan model terpilih (durasi & jumlah foto).
                 if (!isImageTab && modelSpec != null && (durationOptions.isNotEmpty() || modelSpec.maxRefImages > 0)) {
                     Text(
                         buildList {
@@ -1529,7 +1078,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Tombol generate (gradien premium) ----
+                // Tombol generate
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
                         .background(
@@ -1568,7 +1117,7 @@ fun MaxAdzScreen(
                 if (info.isNotBlank()) Text(info, color = MzOk, fontSize = 10.sp)
                 if (error.isNotBlank()) Text(error, color = MzRed, fontSize = 10.sp)
 
-                // ---- Status proses ----
+                // Status proses
                 val rec = current
                 if (generating) {
                     Box(
@@ -1593,7 +1142,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Hasil ----
+                // Hasil
                 if (rec != null && rec.done) {
                     Box(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MzPanel)
@@ -1628,67 +1177,6 @@ fun MaxAdzScreen(
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    // Audio hasil tidak otomatis sama dengan referensi:
-                                    // tawarkan tempel-audio-referensi ke video hasil.
-                                    val audioUrl = MaxAdzRefAudioStore.get(rec.id)
-                                    val audioBusy = audioFixBusy == rec.id
-                                    if (!rec.isImage && audioUrl != null) {
-                                        Surface(
-                                            onClick = {
-                                                if (!audioBusy) {
-                                                    audioFixBusy = rec.id
-                                                    audioFixLabel = "Mengunduh video hasil…"
-                                                    scope.launch {
-                                                        runCatching {
-                                                            withContext(Dispatchers.IO) {
-                                                                val dir = java.io.File(context.cacheDir, "maxadz-audio-fix").apply { mkdirs() }
-                                                                val work = java.io.File(dir, "rec-${rec.id.hashCode() % 1000}").apply { mkdirs() }
-                                                                work.listFiles()?.forEach { runCatching { it.delete() } }
-                                                                val videoFile = MaxAdzMediaPrep.download(rec.resultUrl, java.io.File(work, "result.mp4"))
-                                                                    ?: error("Video hasil tidak bisa diunduh.")
-                                                                audioFixLabel = "Mengunduh audio referensi…"
-                                                                val audioFile = MaxAdzMediaPrep.download(audioUrl, java.io.File(work, "ref.m4a"))
-                                                                    ?: error("Audio referensi tidak bisa diunduh.")
-                                                                audioFixLabel = "Menempelkan audio referensi…"
-                                                                val out = java.io.File(work, "result-audio.mp4")
-                                                                require(MaxAdzMediaPrep.withAudio(videoFile, audioFile, out)) {
-                                                                    "Audio referensi tidak kompatibel dengan video hasil."
-                                                                }
-                                                                val saved = saveToGalleryFile(
-                                                                    context, out,
-                                                                    "flowgen_maxadz_${rec.id}_audio.mp4",
-                                                                    "video/mp4", isVideo = true
-                                                                )
-                                                                saved
-                                                            }
-                                                        }.onSuccess { where ->
-                                                            Toast(context, "Video dengan audio referensi disimpan: $where")
-                                                        }.onFailure {
-                                                            Toast(context, it.message ?: "Gagal menempelkan audio referensi.")
-                                                        }
-                                                        audioFixBusy = ""
-                                                        audioFixLabel = ""
-                                                    }
-                                                }
-                                            },
-                                            color = MzAccent.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.height(26.dp)
-                                        ) {
-                                            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                if (audioBusy) {
-                                                    CircularProgressIndicator(color = MzAccent, strokeWidth = 2.dp, modifier = Modifier.size(11.dp))
-                                                } else {
-                                                    Icon(Icons.Default.MusicNote, null, tint = MzAccent, modifier = Modifier.size(12.dp))
-                                                }
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    if (audioBusy) "AUDIO…" else "PAKAI AUDIO REF",
-                                                    color = MzAccent, fontSize = 9.sp, fontWeight = FontWeight.Black
-                                                )
-                                            }
-                                        }
-                                    }
                                     // Unduh hasil (video/gambar) ke galeri.
                                     Box(
                                         Modifier.clip(RoundedCornerShape(8.dp))
@@ -1734,7 +1222,7 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Riwayat ----
+                // Riwayat
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.History, null, tint = MzMuted, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1775,38 +1263,22 @@ fun MaxAdzScreen(
             }
         }
 
-        // ---- Overlay loading premium (proses generate) ----
-        if ((submitting || generating || refVideoUrlBusy) && !overlayDismissed) {
+        // Overlay proses generate
+        if ((submitting || generating) && !overlayDismissed) {
             PremiumGeneratingOverlay(
                 title = when {
-                    refVideoUrlBusy -> "Menyiapkan video referensi"
                     submitting -> "Menyiapkan permintaan"
                     genTab == "gambar" -> "Melukis gambar iklan"
                     else -> "Merender video iklan"
                 },
                 stage = playingLabel.ifBlank {
                     when {
-                        refVideoUrlBusy -> "Memeriksa format video · konversi H.264 bila perlu"
-                        submitting -> "Mengunggah referensi & memvalidasi model…"
+                        submitting -> "Mengunggah foto referensi & memvalidasi model…"
                         else -> "Antrian MaxAdz · hasil muncul otomatis di bawah"
                     }
                 },
                 points = estimate?.points,
                 onDismiss = { overlayDismissed = true }
-            )
-        }
-
-        // ---- Unduh video referensi dari link (TikTok / Facebook / mp4) ----
-        refVideoUrlFor?.let { url ->
-            MotionUrlDownloadDialog(
-                url = url,
-                // Browser layanan hanya terlihat untuk staf dengan mode layar Google Flow ON.
-                showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
-                onDone = { uri, name ->
-                    refVideoUrlFor = null
-                    importRefVideo(uri, url)
-                },
-                onCancel = { refVideoUrlFor = null }
             )
         }
 
@@ -1947,8 +1419,7 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /**
  * Pemutar video MaxAdz. [autoPlayLoop] dipakai kartu pratinjau template: video
- * langsung jalan (senyap tidak dipaksakan — MaxAdz butuh audio untuk cek musik,
- * jadi audio dibiarkan apa adanya) dan berulang terus.
+ * langsung jalan (dengan suara aslinya) dan berulang terus.
  */
 @Composable
 private fun MzVideoPlayer(
@@ -2018,7 +1489,7 @@ private fun MzVideoPlayer(
     }
 }
 
-/** Chip penanda referensi (@gambar1 / @video1) — ketuk untuk menyisip ke prompt. */
+/** Chip penanda foto referensi (@gambar1, @gambar2, …) — ketuk untuk menyisip ke prompt. */
 @Composable
 private fun ReferenceTagStrip(tags: List<String>, prompt: String, onInsert: (String) -> Unit) {
     val present = MaxAdzRefTags.present(prompt).toSet()
@@ -2432,7 +1903,7 @@ fun MaxAdzEntryCard(onClick: () -> Unit) {
                 )
             }
             Text(
-                "Video & gambar iklan AI dari prompt, foto, atau video referensi",
+                "Video & gambar iklan AI dari prompt dan foto referensi",
                 color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
             )
         }

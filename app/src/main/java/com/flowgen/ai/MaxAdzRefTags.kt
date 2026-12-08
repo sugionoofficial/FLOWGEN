@@ -1,32 +1,24 @@
 package com.flowgen.ai
 
 /**
- * Penanda referensi di prompt MaxAdz.
+ * Penanda foto referensi di prompt MaxAdz: `@gambar1`, `@gambar2`, … (istilah
+ * Indonesia untuk pola `@imageN`).
  *
- * Setiap referensi yang terpasang punya penanda yang bisa dipakai di prompt —
- * foto → `@gambar1`, `@gambar2`, … dan video referensi → `@video1` — sama seperti
- * pola `@imageN` / `@videoN` di Google Flow, tetapi memakai istilah Indonesia.
- *
- * Penanda disinkronkan otomatis:
- *  - saat referensi dipasang → penanda ditambahkan di akhir prompt (bila prompt sudah berisi);
- *  - saat referensi dilepas → penanda dihapus dan nomor referensi lain digeser;
- *  - tepat sebelum Generate → seluruh penanda dirapikan lagi, jadi yang terkirim
- *    selalu cocok dengan referensi yang benar-benar ikut di-submit.
+ * Penanda disinkronkan otomatis: ditambahkan saat foto dipasang, digeser saat
+ * foto dilepas, dan dirapikan lagi tepat sebelum Generate supaya yang terkirim
+ * selalu cocok dengan foto yang ikut di-submit.
  */
 internal object MaxAdzRefTags {
     const val IMAGE_KIND = "gambar"
-    const val VIDEO_KIND = "video"
 
     private val TAG_RE = Regex("@(gambar|video)(\\d+)\\b", RegexOption.IGNORE_CASE)
     private val SPACES_RE = Regex("[ \\t]{2,}")
 
     fun imageTag(index: Int): String = "@$IMAGE_KIND${index + 1}"
-    fun videoTag(index: Int = 0): String = "@$VIDEO_KIND${index + 1}"
 
-    /** Penanda untuk [imageCount] foto + [videoCount] video, berurutan. */
-    fun tags(imageCount: Int, videoCount: Int): List<String> =
-        (0 until imageCount.coerceAtLeast(0)).map { imageTag(it) } +
-            (0 until videoCount.coerceAtLeast(0)).map { videoTag(it) }
+    /** Penanda untuk [imageCount] foto referensi, berurutan. */
+    fun tags(imageCount: Int): List<String> =
+        (0 until imageCount.coerceAtLeast(0)).map { imageTag(it) }
 
     /** Penanda yang sudah ada di teks (huruf kecil), sesuai urutan kemunculan. */
     fun present(text: String): List<String> = TAG_RE.findAll(text)
@@ -51,8 +43,8 @@ internal object MaxAdzRefTags {
      *  - nomor yang melebihi jumlah referensi dibuang;
      *  - penanda yang belum ada ditambahkan di akhir prompt.
      */
-    fun normalize(text: String, imageCount: Int, videoCount: Int): String {
-        val limits = mapOf(IMAGE_KIND to imageCount, VIDEO_KIND to videoCount)
+    fun normalize(text: String, imageCount: Int): String {
+        val limits = mapOf(IMAGE_KIND to imageCount)
         val ranks = mutableMapOf<String, MutableMap<Int, Int>>()
         TAG_RE.findAll(text).forEach { m ->
             val kind = m.groupValues[1].lowercase()
@@ -68,7 +60,7 @@ internal object MaxAdzRefTags {
         }
         out = tidy(out)
         val existing = present(out).toSet()
-        val missing = tags(imageCount, videoCount).filter { it !in existing }
+        val missing = tags(imageCount).filter { it !in existing }
         if (missing.isEmpty()) return out
         val base = out.trimEnd()
         return if (base.isEmpty()) missing.joinToString(" ") else base + " " + missing.joinToString(" ")
