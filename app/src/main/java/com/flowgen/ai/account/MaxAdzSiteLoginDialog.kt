@@ -2,6 +2,13 @@ package com.flowgen.ai.account
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.http.SslError
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -160,7 +167,6 @@ internal fun MaxAdzSiteLoginDialog(
     val pageStarted: (WebView?, String?) -> Unit = { view, url ->
         if (url != null) pageUrl = url
         view?.evaluateJavascript(MX_HOOK_JS, null)
-        view?.evaluateJavascript(MX_AUTOCLICK_JS, null)
         status = "Memuat halaman…"
     }
 
@@ -229,21 +235,48 @@ internal fun MaxAdzSiteLoginDialog(
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        // Area gagal-muat tampil gelap menyatu dengan kartu, bukan putih.
+                        setBackgroundColor(0xFF0B0906.toInt())
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
                         // Buang penanda "wv" agar situs memperlakukan sebagai Chrome biasa.
                         settings.userAgentString = settings.userAgentString?.replace("; wv", "")
+                        // Cookie pihak ketiga (sesi login) harus diizinkan.
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        // Tanpa WebChromeClient, alert/prompt JS ditelan diam-diam.
+                        webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
                                 pageStarted(view, url)
                             }
-                            override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                // Auto-klik tombol Login hanya setelah DOM siap.
+                                view?.evaluateJavascript(MX_AUTOCLICK_JS, null)
+                                if (!tokenReady) status = "Halaman dimuat ✓ — login di situs, lalu tekan SIMPAN SESI"
+                            }
+                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == true) {
-                                    status = "Gagal memuat halaman. Coba MUAT ULANG."
+                                    val desc = error?.description?.toString() ?: ""
+                                    status = "Gagal memuat ($desc). Tekan MUAT ULANG."
                                 }
+                            }
+                            // WebView tidak mengambil rantai sertifikat (AIA) →
+                            // halaman tertentu tampil putih; untuk maxadz.com lanjutkan.
+                            @SuppressLint("WebViewClientOnReceivedSslError")
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                if (error?.url?.contains("maxadz.com") == true) handler?.proceed() else handler?.cancel()
                             }
                         }
                         loadUrl("https://maxadz.com/")
