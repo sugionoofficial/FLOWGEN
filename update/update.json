@@ -1,11 +1,11 @@
 {
-  "versionCode": 149,
-  "versionName": "0.5.36",
+  "versionCode": 151,
+  "versionName": "0.5.38",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Menu \"Chat AI\" kini bernama Chat-GPT. Di halaman chat, geser atas-bawah tidak lagi memunculkan menu navigasi dari samping — menu tetap bisa dibuka lewat tombol menu di kiri atas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.36/flowgen-0.5.36.apk",
-  "sha256": "015b9ca31dfaee654a0dca411dd90ca88ab6283ef6d61bd392882e3849812e6c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.36",
-  "updatedAt": "2026-12-08T17:53:39Z"
+  "releaseNotes": "Halaman Generate MaxAdz dirapikan: jarak antar blok lebih rapat dan tampilan lebih bersih. Generate kini mengikuti parameter API MaxAdz — referensi video dan audio dihapus, cukup prompt + foto referensi (maks 10), model, rasio, resolusi/kualitas, dan durasi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.38/flowgen-0.5.38.apk",
+  "sha256": "d991cdd04c359ac68ec3c85df6c6f725a29f238ed5377cbe8f55a02995775f1f",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.38",
+  "updatedAt": "2026-12-08T18:31:58Z"
 }
