@@ -2,8 +2,8 @@ package com.flowgen.ai.account
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.webkit.CookieManager
-import android.webkit.SslError
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -241,7 +241,7 @@ internal fun MaxAdzSiteLoginDialog(
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.setSupportMultipleWindows(false)
                         settings.setSupportZoom(true)
