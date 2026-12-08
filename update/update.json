@@ -1,11 +1,11 @@
 {
-  "versionCode": 142,
-  "versionName": "0.5.29",
+  "versionCode": 143,
+  "versionName": "0.5.30",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Kartu akun email pada Provider MaxAdz kini rapi — poin, email, dan info pemakaian tidak lagi turun baris, tombol aksi lebih ringkas. Label MAXADZ VIDEO berganti menjadi MAXADZ di halaman Generate dan Provider.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.29/flowgen-0.5.29.apk",
-  "sha256": "d42046a3e2831df149150f4d0675387eb9600f0372ecad23ad63ebe59bab78b2",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.29",
-  "updatedAt": "2026-12-08T12:49:34Z"
+  "releaseNotes": "Generate gambar MaxAdz kembali normal (perbaikan referensi yang dianggap kosong). Foto referensi kini bisa lebih dari satu (maks 10, pilih sekaligus), tab Video bisa unggah video referensi sebagai acuan adegan, pemilihan model memakai dropdown premium, dan ada animasi loading premium saat proses generate berjalan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.30/flowgen-0.5.30.apk",
+  "sha256": "ef9224910820c11c09fd8fdd69c58eefd5c596513cb5bab203ef57983418d1a6",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.30",
+  "updatedAt": "2026-12-08T13:22:41Z"
 }
