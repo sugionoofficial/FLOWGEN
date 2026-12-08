@@ -269,8 +269,13 @@ data class MaxAdzTemplate(
     val name: String,
     val coverUrl: String,
     val previewVideoUrl: String,
-    val likes: Long
-)
+    val likes: Long,
+    /** Video contoh bila pratinjau video tidak tersedia (nama field beda versi API). */
+    val sampleVideoUrl: String = ""
+) {
+    /** URL video untuk kartu pratinjau mengambang (autoplay); kosong = pakai cover. */
+    val playableVideoUrl: String get() = previewVideoUrl.ifBlank { sampleVideoUrl }
+}
 
 data class MaxAdzTemplateCategory(val id: Int, val name: String)
 
@@ -587,9 +592,13 @@ object MaxAdzRepository {
                 add(
                     MaxAdzTemplate(
                         id = s("id"), type = o.optInt("type", 2), name = s("name"),
-                        coverUrl = s("coverUrl").takeIf { it.startsWith("http") }.orEmpty(),
-                        previewVideoUrl = s("previewVideoUrl").takeIf { it.startsWith("http") }.orEmpty(),
-                        likes = o.optLong("likes")
+                        coverUrl = s("coverUrl").ifBlank { s("cover_url") }
+                            .takeIf { it.startsWith("http") }.orEmpty(),
+                        previewVideoUrl = s("previewVideoUrl").ifBlank { s("preview_video_url") }
+                            .takeIf { it.startsWith("http") }.orEmpty(),
+                        likes = o.optLong("likes"),
+                        sampleVideoUrl = s("sampleVideoUrl").ifBlank { s("videoUrl") }
+                            .ifBlank { s("video_url") }.takeIf { it.startsWith("http") }.orEmpty()
                     )
                 )
             }
