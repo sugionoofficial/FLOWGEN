@@ -1,11 +1,11 @@
 {
-  "versionCode": 146,
-  "versionName": "0.5.33",
+  "versionCode": 147,
+  "versionName": "0.5.34",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Parameter generate MaxAdz sekarang mengikuti batasan tiap model: pilihan rasio, resolusi, kualitas, dan durasi yang tampil hanya yang benar-benar didukung model yang dipilih, jadi tidak lagi ditolak atau diam-diam diganti default oleh server. Batas jumlah foto referensi juga mengikuti model (sebelumnya bisa kena error 3038), dan estimasi poin memakai parameter yang sama dengan saat generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.33/flowgen-0.5.33.apk",
-  "sha256": "459fd930cc35312fe409c9d85a826d3e2bda5f92946daa71cbdfb2070aa6120f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.33",
-  "updatedAt": "2026-12-08T16:52:25Z"
+  "releaseNotes": "Template MaxAdz sekarang menyesuaikan presetnya dengan model yang dipilih: rasio, resolusi, kualitas, dan durasi dari template dirapatkan ke nilai yang benar-benar didukung model, dan jumlah foto referensi template mengikuti batas model. Melanjutkan perbaikan parameter generate per model di v0.5.33.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.34/flowgen-0.5.34.apk",
+  "sha256": "c75a5bd6091ccdbeb318fe2f02024632788aca1bfb9bee4e6f7570c64f591cb8",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.34",
+  "updatedAt": "2026-12-08T17:09:35Z"
 }
