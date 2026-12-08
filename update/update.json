@@ -1,11 +1,11 @@
 {
-  "versionCode": 154,
-  "versionName": "0.5.41",
+  "versionCode": 155,
+  "versionName": "0.5.42",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Registrasi langsung aktif tanpa verifikasi email. Akun gratis: hanya 1 akun Google Flow; Freebeat Music, MaxAdz, Bulk Flow, dan Chat-GPT terkunci dengan kartu paket langganan (Premium Rp 25.000, Pertamax Rp 50.000, Turbo Rp 100.000 per bulan). Perbaikan tata letak kartu paket agar tidak tertutup bilah atas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.41/flowgen-0.5.41.apk",
-  "sha256": "5b67a13e70187528d3a78c557d6a608a6c51d237f55bce9ba5f23e409532b9b5",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.41",
-  "updatedAt": "2026-12-08T20:30:00Z"
+  "releaseNotes": "Layar tunggu generate MaxAdz kini bertajuk GENERATE IN PROCESS dengan runtime berjalan (menit:detik), model aktif, tahap proses, dan poin yang dibekukan. Termasuk perbaikan jejak audit MaxAdz serta pemulihan layanan generate MaxAdz di server.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.42/flowgen-0.5.42.apk",
+  "sha256": "77d4760a72e8c560dd84e40941b39ceae8bc925c5173e0292274225389c0cdf9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.42",
+  "updatedAt": "2026-12-08T20:55:00Z"
 }
