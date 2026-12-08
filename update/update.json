@@ -1,11 +1,11 @@
 {
-  "versionCode": 139,
-  "versionName": "0.5.26",
+  "versionCode": 140,
+  "versionName": "0.5.27",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan kartu login MaxAdz: halaman situs kini tampil (perbaikan blank putih — SSL, cookie, JavaScript), status muat terlihat jelas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.26/flowgen-0.5.26.apk",
-  "sha256": "2a918a7154066ae002d5c95d78764fea7cabe7c743d7a652dc29cb0b54f0dff5",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.26",
-  "updatedAt": "2026-12-08T07:05:00Z"
+  "releaseNotes": "Halaman MaxAdz kini punya tab Video, Gambar, dan Template: generate gambar AI dengan kualitas 1K-4K, plus ratusan template siap pakai yang otomatis mengisi form. Kartu login/daftar akun MaxAdz juga dirapikan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.27/flowgen-0.5.27.apk",
+  "sha256": "affa3c4c8a4d725f022618e3028fefc2f1bd223e25337793a39a3428f306a037",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.27",
+  "updatedAt": "2026-12-08T08:41:00Z"
 }
