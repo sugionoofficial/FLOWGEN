@@ -437,21 +437,25 @@ fun MaxAdzScreen(
         val shownName = name.ifBlank { "Template" }
         templateId = id
         templateName = shownName
-        // Foto acuan milik pengguna tetap; foto dari template diganti yang baru.
-        // Referensi template ditaruh paling depan, jadi penandanya @gambar1… dst.
-        templateRefs = templateImages.filter { it.startsWith("http") }
-            .take((REF_IMAGE_MAX - refImages.size).coerceAtLeast(0))
         if (templatePrompt.isNotBlank()) prompt = templatePrompt
         if (model.isNotBlank()) {
             if (isImage) imageModelId = model else modelId = model
         }
-        if (tRatio.isNotBlank()) ratio = tRatio
+        // Preset template ditapis dengan batasan model template itu: template lama
+        // bisa membawa rasio/resolusi/durasi yang tidak ada lagi di SKU model.
+        val spec = options?.specOf(if (isImage) imageModelId else modelId, !isImage)
+        if (tRatio.isNotBlank()) ratio = spec?.clampRatio(tRatio) ?: tRatio
         if (isImage) {
-            if (tQuality.isNotBlank()) quality = tQuality
+            if (tQuality.isNotBlank()) quality = spec?.clampQuality(tQuality) ?: tQuality
         } else {
-            if (tResolution.isNotBlank()) resolution = tResolution
-            if (tDuration > 0) duration = tDuration
+            if (tResolution.isNotBlank()) resolution = spec?.clampResolution(tResolution) ?: tResolution
+            if (tDuration > 0) duration = spec?.clampDuration(tDuration) ?: tDuration
         }
+        // Foto acuan milik pengguna tetap; foto dari template diganti yang baru.
+        // Referensi template ditaruh paling depan, jadi penandanya @gambar1… dst.
+        val refCap = options?.maxRefImagesFor(if (isImage) imageModelId else modelId, !isImage) ?: REF_IMAGE_MAX
+        templateRefs = templateImages.filter { it.startsWith("http") }
+            .take((refCap - refImages.size).coerceAtLeast(0))
         error = ""; estimate = null
         genTab = if (isImage) "gambar" else "video"
         syncTags()
