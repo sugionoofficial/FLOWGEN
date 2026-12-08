@@ -308,7 +308,9 @@ data class MaxAdzRef(
     val isVideo: Boolean,
     val preview: Bitmap? = null,
     /** Asal berkas (label ramah di UI). */
-    val label: String = ""
+    val label: String = "",
+    /** Video referensi dari link TikTok/Facebook (bukan picker/galeri). */
+    val fromUrl: String = ""
 ) {
     val sizeText: String get() = when {
         bytes.size >= 1024 * 1024 -> "%.1f MB".format(bytes.size / 1048576.0)
@@ -477,9 +479,14 @@ object MaxAdzRepository {
         val body = JSONObject().put("action", "list").put("page_num", pageNum).put("page_size", pageSize)
         if (type != null) body.put("type", type)
         val arr = call(body).optJSONArray("records") ?: JSONArray()
+        // Akun MaxAdz ganda (email sama, dua baris aktif) mengembalikan record yang
+        // sama dua kali → riwayat tampil dobel. Satu record = satu baris.
+        val seen = HashSet<String>()
         buildList {
             for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { add(parseRecord(it)) }
+                val rec = arr.optJSONObject(i)?.let { parseRecord(it) } ?: continue
+                if (rec.id.isBlank()) continue
+                if (seen.add(rec.id)) add(rec)
             }
         }
     }

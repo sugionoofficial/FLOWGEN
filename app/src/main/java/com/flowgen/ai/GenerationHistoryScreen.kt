@@ -355,9 +355,16 @@ private object GenerationHistoryRepository {
             }.getOrDefault(emptyList()).map { it.toHistoryEntry(category) }
         } else emptyList()
         val pageEntries = if (page == 1 && maxadzEntries.isNotEmpty()) {
-            (maxadzEntries + entries).sortedByDescending { epochMillis(it.createdAt) }
-        } else entries
-        HistoryPage(pageEntries, total + maxadzEntries.size)
+            // Akun MaxAdz ganda bisa mengembalikan record yang sama dua kali →
+            // id entri sama → LazyColumn melempar "Key was already used" dan
+            // aplikasi tertutup. Satu id = satu entri, urut terbaru dulu.
+            (maxadzEntries + entries)
+                .distinctBy { it.id }
+                .sortedByDescending { epochMillis(it.createdAt) }
+        } else entries.distinctBy { it.id }
+        // Total ikut entri yang benar-benar tampil (akun ganda tidak menambah hitungan).
+        val added = (pageEntries.map { it.id }.toSet() - entries.map { it.id }.toSet()).size
+        HistoryPage(pageEntries, total + added)
     }
 
     private data class BulkChild(
@@ -643,7 +650,9 @@ fun GenerationHistoryScreen(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
+                // Kunci memakai posisi juga: satu id duplikat tidak boleh mematikan
+                // aplikasi ("Key was already used" dari LazyColumn).
+                itemsIndexed(entries, key = { index, item -> (item.id.ifBlank { "item" }) + "#" + index }) { index, item ->
                     if (item.type.equals("music", true)) {
                         MusicHistoryCard(item, offsetLabel(page, pageSize, index), onCopy = { copyPrompt(item) })
                     } else if (item.isBulk) {
