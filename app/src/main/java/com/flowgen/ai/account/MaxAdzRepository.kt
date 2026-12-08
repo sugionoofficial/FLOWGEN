@@ -28,6 +28,73 @@ data class MaxAdzAccount(
 data class MaxAdzModel(val id: String, val name: String)
 
 /**
+ * Batasan parameter SATU model dari `/creation/options` (`videoModels[]` /
+ * `imageModels[]`). MaxAdz memvalidasi kiriman terhadap batasan model yang
+ * dipilih, jadi chip di UI wajib mengikuti daftar per model — bukan gabungan
+ * semua model. Nilai di luar daftar membuat server jatuh ke default (parameter
+ * "tidak sesuai") atau menolak permintaan.
+ */
+data class MaxAdzModelSpec(
+    val id: String,
+    val name: String,
+    /** true = model video (mode 2), false = model gambar (mode 1). */
+    val video: Boolean,
+    /** Rasio sah, mis. 9:16 / 16:9 / 1:1. */
+    val ratios: List<String> = emptyList(),
+    /** Resolusi sah (video), selalu huruf kecil: 720p / 1080p. */
+    val resolutions: List<String> = emptyList(),
+    /** Kualitas sah (gambar): 1K / 2K / 4K. */
+    val qualities: List<String> = emptyList(),
+    /** Durasi sah (detik) hasil durationRange + SKU, urut naik. */
+    val durations: List<Int> = emptyList(),
+    /** Batas jumlah gambar referensi model ini (0 = tidak diketahui). */
+    val maxRefImages: Int = 0,
+    /** capabilities dari server, mis. text2video / image2video / audio_ref. */
+    val capabilities: List<String> = emptyList()
+) {
+    /** Rentang durasi efektif (null bila server tidak memberi info). */
+    val minDuration: Int? get() = durations.minOrNull()
+    val maxDuration: Int? get() = durations.maxOrNull()
+
+    /**
+     * Durasi yang aman dikirim: di dalam rentang model lalu dirapatkan ke nilai
+     * sah terdekat (mis. model hanya 5/10 detik → 7 menjadi 5).
+     */
+    fun clampDuration(value: Int?): Int? {
+        if (durations.isEmpty()) return value?.takeIf { it > 0 }
+        val v = value ?: return durations.first()
+        return durations.minByOrNull { kotlin.math.abs(it - v) }
+    }
+
+    /** Rasio yang aman: pakai [value] bila sah, selain itu rasio pertama model. */
+    fun clampRatio(value: String?): String? {
+        val v = value?.trim().orEmpty()
+        if (v.isNotEmpty() && ratios.any { it.equals(v, true) }) {
+            return ratios.first { it.equals(v, true) }
+        }
+        return ratios.firstOrNull()
+    }
+
+    /** Resolusi yang aman (huruf kecil). */
+    fun clampResolution(value: String?): String? {
+        val v = value?.trim()?.lowercase().orEmpty()
+        if (v.isNotEmpty() && resolutions.any { it.equals(v, true) }) {
+            return resolutions.first { it.equals(v, true) }
+        }
+        return resolutions.firstOrNull()
+    }
+
+    /** Kualitas gambar yang aman. */
+    fun clampQuality(value: String?): String? {
+        val v = value?.trim().orEmpty()
+        if (v.isNotEmpty() && qualities.any { it.equals(v, true) }) {
+            return qualities.first { it.equals(v, true) }
+        }
+        return qualities.firstOrNull()
+    }
+}
+
+/**
  * Konfigurasi generate dari GET /creation/options. Bentuk respons tidak dijanjikan
  * stabil, jadi parser-nya defensif (jelajahi JSON, kumpulkan kandidat) dan selalu
  * jatuh ke default yang masuk akal bila bagiannya tidak dikenali.
@@ -45,8 +112,48 @@ data class MaxAdzOptions(
     val qualities: List<String>,
     val resolutions: List<String>,
     val durations: List<Int>,
-    val maxRefImages: Int
+    val maxRefImages: Int,
+    /** Batasan per model — dasar validasi parameter sebelum submit. */
+    val specs: List<MaxAdzModelSpec> = emptyList()
 ) {
+    /** Batasan model terpilih; null bila server tidak mengirim detailnya. */
+    fun specOf(modelId: String?, video: Boolean): MaxAdzModelSpec? {
+        val list = specs.filter { it.video == video }
+        if (list.isEmpty()) return null
+        val id = modelId?.trim().orEmpty()
+        return list.firstOrNull { it.id == id } ?: list.firstOrNull()
+    }
+
+    /** Rasio sah untuk model (fallback: daftar global). */
+    fun ratiosFor(modelId: String?, video: Boolean): List<String> {
+        val spec = specOf(modelId, video) ?: return if (video) ratios else imageRatios
+        return spec.ratios.ifEmpty { if (video) ratios else imageRatios }
+    }
+
+    /** Resolusi sah untuk model (fallback: daftar global), huruf kecil. */
+    fun resolutionsFor(modelId: String?): List<String> {
+        val spec = specOf(modelId, video = true) ?: return resolutions
+        return spec.resolutions.ifEmpty { resolutions }
+    }
+
+    /** Kualitas gambar sah untuk model. */
+    fun qualitiesFor(modelId: String?): List<String> {
+        val spec = specOf(modelId, video = false) ?: return qualities
+        return spec.qualities.ifEmpty { qualities }
+    }
+
+    /** Durasi sah untuk model (fallback: daftar global), urut naik. */
+    fun durationsFor(modelId: String?): List<Int> {
+        val spec = specOf(modelId, video = true) ?: return durations
+        return spec.durations.ifEmpty { durations }
+    }
+
+    /** Batas gambar referensi untuk model (fallback: batas global). */
+    fun maxRefImagesFor(modelId: String?, video: Boolean): Int {
+        val spec = specOf(modelId, video) ?: return maxRefImages
+        return if (spec.maxRefImages in 1..10) spec.maxRefImages else maxRefImages
+    }
+
     companion object {
         val DEFAULT = MaxAdzOptions(
             models = listOf(MaxAdzModel("", "Model default")),
@@ -58,6 +165,15 @@ data class MaxAdzOptions(
             durations = listOf(5, 10),
             maxRefImages = 4
         )
+
+        /** capabilities model: array string atau string berkoma (mis. "text2video,image2video"). */
+        private fun capsOf(o: JSONObject): List<String> {
+            o.optJSONArray("capabilities")?.let { a ->
+                return buildList { for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { add(it.trim()) } }
+            }
+            return o.optString("capabilities").split(',', ' ', '|')
+                .map { it.trim() }.filter { it.isNotEmpty() }
+        }
 
         private val RATIO_RE = Regex("^\\d{1,2}:\\d{1,2}$")
         private val RES_RE = Regex("^\\d{3,4}[pP]$")
@@ -91,7 +207,21 @@ data class MaxAdzOptions(
             val durations = linkedSetOf<Int>()
             var maxRef = 0
 
-            fun readSchemes(schemes: JSONArray?, video: Boolean) {
+            /**
+             * Batasan satu scheme (SKU): ratio/resolution/size/quality, dan
+             * durasi dari durationRange maupun min_duration/max_duration tiap SKU.
+             * Mengembalikan nilai yang ditemukan, bukan mengubah global saja —
+             * tiap model harus punya daftar sendiri.
+             */
+            class SchemeLimits {
+                val ratios = linkedSetOf<String>()
+                val resolutions = linkedSetOf<String>()
+                val qualities = linkedSetOf<String>()
+                val durations = linkedSetOf<Int>()
+            }
+
+            fun readSchemes(schemes: JSONArray?, video: Boolean): SchemeLimits {
+                val out = SchemeLimits()
                 for (i in 0 until (schemes?.length() ?: 0)) {
                     val s = schemes?.optJSONObject(i) ?: continue
                     val c = s.optJSONObject("constraints")
@@ -100,43 +230,104 @@ data class MaxAdzOptions(
                         return buildList { for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
                     }
                     if (video) {
-                        ratios.addAll(arr("ratio"))
-                        resolutions.addAll(arr("resolution"))
+                        out.ratios.addAll(arr("ratio"))
+                        out.resolutions.addAll(arr("resolution"))
                     } else {
-                        imageRatios.addAll(arr("size"))
-                        qualities.addAll(arr("quality"))
+                        out.ratios.addAll(arr("size").ifEmpty { arr("ratio") })
+                        out.qualities.addAll(arr("quality"))
                     }
-                    val dr = s.optJSONObject("durationRange")
-                    if (dr != null) {
+                    // durationRange bisa min/max atau daftar `values`/`options`.
+                    s.optJSONObject("durationRange")?.let { dr ->
                         val min = dr.optInt("min"); val max = dr.optInt("max")
-                        if (min in 1..120) durations.add(min)
-                        if (max in 1..120) durations.add(max)
+                        if (min in 1..120) out.durations.add(min)
+                        if (max in 1..120) out.durations.add(max)
+                        dr.optJSONArray("values")?.let { vs ->
+                            for (k in 0 until vs.length()) {
+                                val v = vs.optInt(k)
+                                if (v in 1..120) out.durations.add(v)
+                            }
+                        }
+                        dr.optJSONArray("options")?.let { vs ->
+                            for (k in 0 until vs.length()) {
+                                val v = vs.optInt(k)
+                                if (v in 1..120) out.durations.add(v)
+                            }
+                        }
                     }
-                    val skus = s.optJSONArray("skus")
-                    for (j in 0 until (skus?.length() ?: 0)) {
-                        val sku = skus?.optJSONObject(j) ?: continue
-                        listOf(sku.optInt("min_duration"), sku.optInt("max_duration")).forEach {
-                            if (it in 1..120) durations.add(it)
+                    s.optJSONArray("skus")?.let { skus ->
+                        for (j in 0 until skus.length()) {
+                            val sku = skus.optJSONObject(j) ?: continue
+                            listOf("min_duration", "max_duration", "minDuration", "maxDuration", "duration")
+                                .forEach { key ->
+                                    val v = sku.optInt(key)
+                                    if (v in 1..120) out.durations.add(v)
+                                }
                         }
                     }
                 }
+                // Global (dipakai bila model tidak memberi daftar sendiri).
+                ratios.addAll(out.ratios)
+                imageRatios.addAll(out.ratios)
+                resolutions.addAll(out.resolutions)
+                qualities.addAll(out.qualities)
+                durations.addAll(out.durations)
+                return out
             }
+
+            val specs = mutableListOf<MaxAdzModelSpec>()
 
             for (i in 0 until (videoArr?.length() ?: 0)) {
                 val m = videoArr?.optJSONObject(i) ?: continue
-                if (m.optInt("maxRefImages") in 1..10) maxRef = maxOf(maxRef, m.optInt("maxRefImages"))
-                readSchemes(m.optJSONArray("schemes"), video = true)
+                val id = m.optString("modelId")
+                if (id.isBlank()) continue
+                val name = m.optString("displayName").ifBlank { m.optString("modelName") }.ifBlank { id }
+                val lim = readSchemes(m.optJSONArray("schemes"), video = true)
+                val refCap = m.optInt("maxRefImages")
+                if (refCap in 1..10) maxRef = maxOf(maxRef, refCap)
+                specs.add(
+                    MaxAdzModelSpec(
+                        id = id, name = name, video = true,
+                        ratios = lim.ratios.toList(),
+                        resolutions = lim.resolutions.map { it.lowercase() }.distinct().sorted(),
+                        durations = lim.durations.sorted(),
+                        maxRefImages = if (refCap in 1..10) refCap else 0,
+                        capabilities = capsOf(m)
+                    )
+                )
             }
             for (i in 0 until (imageArr?.length() ?: 0)) {
                 val m = imageArr?.optJSONObject(i) ?: continue
-                if (m.optInt("maxRefImages") in 1..10) maxRef = maxOf(maxRef, m.optInt("maxRefImages"))
-                val byMode = m.optJSONObject("schemesByMode") ?: continue
-                val it2 = byMode.keys()
-                while (it2.hasNext()) readSchemes(byMode.optJSONArray(it2.next()), video = false)
+                val id = m.optString("modelId")
+                if (id.isBlank()) continue
+                val name = m.optString("displayName").ifBlank { m.optString("modelName") }.ifBlank { id }
+                // Model gambar: scheme bisa per mode (schemesByMode) atau langsung schemes.
+                val merged = SchemeLimits()
+                m.optJSONObject("schemesByMode")?.let { byMode ->
+                    val it2 = byMode.keys()
+                    while (it2.hasNext()) {
+                        val lim = readSchemes(byMode.optJSONArray(it2.next()), video = false)
+                        merged.ratios.addAll(lim.ratios)
+                        merged.qualities.addAll(lim.qualities)
+                    }
+                }
+                val direct = readSchemes(m.optJSONArray("schemes"), video = false)
+                merged.ratios.addAll(direct.ratios)
+                merged.qualities.addAll(direct.qualities)
+                val refCap = m.optInt("maxRefImages")
+                if (refCap in 1..10) maxRef = maxOf(maxRef, refCap)
+                specs.add(
+                    MaxAdzModelSpec(
+                        id = id, name = name, video = false,
+                        ratios = merged.ratios.toList(),
+                        qualities = merged.qualities.toList(),
+                        maxRefImages = if (refCap in 1..10) refCap else 0,
+                        capabilities = capsOf(m)
+                    )
+                )
             }
 
-            fun order(list: Set<String>, pref: List<String>): List<String> =
-                list.sortedBy { pref.indexOf(it).let { i -> if (i < 0) 99 else i } }
+            fun order(list: Collection<String>, pref: List<String>): List<String> =
+                list.distinct().sortedBy { pref.indexOf(it).let { i -> if (i < 0) 99 else i } }
 
             val ratioPref = listOf("9:16", "16:9", "1:1", "4:3", "3:4", "21:9")
             val sizePref = listOf("1:1", "9:16", "16:9", "4:3", "3:4", "2:3", "3:2", "16:9")
@@ -149,7 +340,8 @@ data class MaxAdzOptions(
                 qualities = order(qualities, qualityPref).ifEmpty { DEFAULT.qualities },
                 resolutions = resolutions.sorted().ifEmpty { DEFAULT.resolutions },
                 durations = durations.sorted().ifEmpty { DEFAULT.durations },
-                maxRefImages = if (maxRef in 1..10) maxRef else 10
+                maxRefImages = if (maxRef in 1..10) maxRef else 10,
+                specs = specs
             )
         }
 
@@ -426,7 +618,11 @@ object MaxAdzRepository {
         mode: Int = 2,
         quality: String? = null
     ): MaxAdzEstimate = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("action", "estimate").put("mode", mode).put("ref_image_count", refImageCount)
+        val body = JSONObject().put("action", "estimate").put("mode", mode)
+        // Kontrak CreationPointsReq: refImageCount hanya bermakna di mode gambar
+        // (0/kosong = teks→gambar). Mode video mengabaikannya — jangan dikirim
+        // agar estimasi tidak memakai harga yang salah.
+        if (mode == 1) body.put("ref_image_count", refImageCount.coerceAtLeast(0))
         if (!modelId.isNullOrBlank()) body.put("model_id", modelId)
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
         if (!quality.isNullOrBlank()) body.put("quality", quality)

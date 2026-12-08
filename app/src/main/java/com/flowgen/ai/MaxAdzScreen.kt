@@ -347,10 +347,18 @@ fun MaxAdzScreen(
                     options = o
                     if (o.models.none { it.id == modelId }) modelId = o.models.firstOrNull()?.id ?: ""
                     if (o.imageModels.none { it.id == imageModelId }) imageModelId = o.imageModels.firstOrNull()?.id ?: ""
-                    if (o.ratios.none { it == ratio }) ratio = o.ratios.firstOrNull() ?: "9:16"
-                    if (o.resolutions.none { it == resolution }) resolution = o.resolutions.firstOrNull() ?: "720p"
-                    if (o.qualities.none { it == quality }) quality = o.qualities.firstOrNull() ?: "1K"
-                    if (duration != null && o.durations.none { it == duration }) duration = o.durations.firstOrNull()
+                    // Nilai awal mengikuti batasan model default (bukan gabungan semua model).
+                    val vSpec = o.specOf(modelId, video = true)
+                    val iSpec = o.specOf(imageModelId, video = false)
+                    ratio = (iSpec ?: vSpec)?.clampRatio(ratio)
+                        ?: o.ratios.firstOrNull() ?: "9:16"
+                    resolution = vSpec?.clampResolution(resolution)
+                        ?: o.resolutions.firstOrNull() ?: "720p"
+                    quality = iSpec?.clampQuality(quality) ?: o.qualities.firstOrNull() ?: "1K"
+                    if (duration != null) {
+                        duration = vSpec?.clampDuration(duration)
+                            ?: o.durations.firstOrNull()
+                    }
                 }
                 .onFailure { optionsError = it.message ?: "Gagal memuat konfigurasi MaxAdz." }
             runCatching { MaxAdzRepository.points() }
@@ -490,18 +498,35 @@ fun MaxAdzScreen(
         genTab = tab
         error = ""; info = ""; estimate = null
         val o = options ?: return
-        when (tab) {
-            "video" -> if (o.ratios.none { it == ratio }) ratio = o.ratios.firstOrNull() ?: "9:16"
-            "gambar" -> if (o.imageRatios.none { it == ratio }) ratio = o.imageRatios.firstOrNull() ?: "1:1"
-        }
+        val video = tab != "gambar"
+        val list = o.ratiosFor(if (video) modelId else imageModelId, video)
+        if (list.isNotEmpty() && list.none { it == ratio }) ratio = list.first()
         if (tab != "template") refreshHistory()
     }
 
 
 
+    // ---- Parameter EFEKTIF mengikuti batasan model terpilih ------------------
+    // MaxAdz memvalidasi kiriman terhadap model yang dipilih (ratio, resolution,
+    // quality, rentang durasi). Chip di UI dan nilai yang dikirim harus memakai
+    // daftar per model ini, bukan gabungan semua model.
+    val isImageTab = genTab == "gambar"
+    val activeModelId = if (isImageTab) imageModelId else modelId
+    val ratioOptions = options?.ratiosFor(activeModelId, !isImageTab) ?: emptyList()
+    val resolutionOptions = if (isImageTab) emptyList() else (options?.resolutionsFor(activeModelId) ?: emptyList())
+    val qualityOptions = if (isImageTab) (options?.qualitiesFor(activeModelId) ?: emptyList()) else emptyList()
+    // Model yang hanya mendukung SATU durasi tetap (mis. 8 dtk) tetap perlu
+    // ditampilkan, jadi chip muncul bila ada info durasi (walau cuma satu nilai).
+    val durationOptions = if (isImageTab) emptyList() else (options?.durationsFor(activeModelId) ?: emptyList())
+    val modelSpec = options?.specOf(activeModelId, !isImageTab)
+    val effRatio = modelSpec?.clampRatio(ratio) ?: ratio
+    val effResolution = if (isImageTab) null else (modelSpec?.clampResolution(resolution) ?: resolution)
+    val effQuality = if (isImageTab) (modelSpec?.clampQuality(quality) ?: quality) else null
+    val effDuration = if (isImageTab) null else (modelSpec?.clampDuration(duration) ?: duration)
+
     // Estimasi poin otomatis saat parameter berubah (debounce).
     // refImageCount: ≥1 = image-to-image (harga berbeda dari text-to-image) — jumlah foto ikut dihitung.
-    val refCount = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX)
+    val refCount = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX).coerceAtMost(modelSpec?.maxRefImages?.takeIf { it > 0 } ?: REF_IMAGE_MAX)
     LaunchedEffect(options, genTab, modelId, imageModelId, ratio, quality, resolution, duration, refCount) {
         if (options == null || genTab == "template") return@LaunchedEffect
         delay(700)
@@ -509,12 +534,12 @@ fun MaxAdzScreen(
         runCatching {
             MaxAdzRepository.estimate(
                 modelId = (if (img) imageModelId else modelId).ifBlank { null },
-                ratio = ratio,
-                resolution = if (img) null else resolution,
-                duration = if (img) null else duration,
+                ratio = effRatio,
+                resolution = if (img) null else effResolution,
+                duration = if (img) null else effDuration,
                 refImageCount = refCount,
                 mode = if (img) 1 else 2,
-                quality = if (img) quality else null
+                quality = if (img) effQuality else null
             )
         }.onSuccess { estimate = it }
     }
@@ -676,6 +701,8 @@ fun MaxAdzScreen(
     fun generate() {
         if (!hasActiveSubscription) { onRequireSubscription(); return }
         val img = genTab == "gambar"
+        // Batas referensi model terpilih (model tertentu lebih ketat dari 10).
+        val refCap = opts?.maxRefImagesFor(if (img) imageModelId else modelId, !img) ?: REF_IMAGE_MAX
         val videoRef = if (img) null else refVideo
         // Penanda @gambarN / @video1 dirapikan lebih dulu: yang terkirim harus
         // selalu cocok dengan referensi yang ikut di-submit (tidak ada nomor yatim).
@@ -688,6 +715,8 @@ fun MaxAdzScreen(
         when {
             p.isEmpty() -> { error = if (img) "Tulis deskripsi gambar dulu." else "Tulis deskripsi video iklan dulu."; return }
             p.length > 4000 -> { error = "Prompt maksimal 4000 karakter."; return }
+            (templateRefs.size + refImages.size) > refCap ->
+                { error = "Model ini menerima maksimal $refCap foto referensi — lepas ${templateRefs.size + refImages.size - refCap} foto dulu."; return }
             generating -> { error = "Masih ada generate yang diproses. Tunggu selesai dulu."; return }
         }
         overlayDismissed = false
@@ -701,21 +730,21 @@ fun MaxAdzScreen(
                     refs.add(MaxAdzRepository.upload(ref.bytes, ref.mime, ref.name))
                 }
                 val video = videoRef
-                if (video != null && refs.size < REF_IMAGE_MAX) {
+                if (video != null && refs.size < refCap) {
                     playingLabel = "Mengambil frame dari video referensi…"
-                    videoRefFrameUrls(video).forEach { u -> if (refs.size < REF_IMAGE_MAX) refs.add(u) }
+                    videoRefFrameUrls(video).forEach { u -> if (refs.size < refCap) refs.add(u) }
                 }
                 playingLabel = "Mengirim ke MaxAdz…"
                 // 2) Submit generate (1=gambar, 2=video) → record_id.
                 MaxAdzRepository.submit(
                     prompt = p,
                     modelId = (if (img) imageModelId else modelId).ifBlank { null },
-                    ratio = ratio,
-                    resolution = if (img) null else resolution,
-                    duration = if (img) null else duration,
+                    ratio = effRatio,
+                    resolution = if (img) null else effResolution,
+                    duration = if (img) null else effDuration,
                     refImages = refs,
                     mode = if (img) 1 else 2,
-                    quality = if (img) quality else null,
+                    quality = if (img) effQuality else null,
                     templateId = templateId.ifBlank { null }
                 )
             }.onSuccess { submitted ->
@@ -1240,6 +1269,19 @@ fun MaxAdzScreen(
                                 onClick = {
                                     if (genTab == "gambar") imageModelId = m.id else modelId = m.id
                                     modelMenuOpen = false
+                                    // Rasio/resolusi/kualitas/durasi ikut batasan model baru.
+                                    val next = opts.specOf(m.id, genTab != "gambar")
+                                    if (next != null) {
+                                        next.clampRatio(ratio)?.let { ratio = it }
+                                        if (genTab != "gambar") {
+                                            next.clampResolution(resolution)?.let { resolution = it }
+                                            val clamped = next.clampDuration(duration)
+                                            duration = if (duration == null) null else clamped
+                                        } else {
+                                            next.clampQuality(quality)?.let { quality = it }
+                                        }
+                                    }
+                                    estimate = null
                                 }
                             )
                         }
@@ -1247,32 +1289,51 @@ fun MaxAdzScreen(
                 }
 
                 // ---- Rasio / Resolusi / Durasi (video) · Rasio + Kualitas (gambar) ----
+                // Daftar chip = batasan model terpilih (bukan gabungan semua model).
                 OptionLabel("RASIO")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (if (genTab == "gambar") opts.imageRatios else opts.ratios).forEach { r ->
-                        Chip(r, r == ratio) { ratio = r }
+                    ratioOptions.forEach { r ->
+                        Chip(r, r == effRatio) { ratio = r }
                     }
                 }
                 if (genTab == "gambar") {
-                    OptionLabel("KUALITAS")
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        opts.qualities.forEach { q -> Chip(q, q == quality) { quality = q } }
+                    if (qualityOptions.isNotEmpty()) {
+                        OptionLabel("KUALITAS")
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            qualityOptions.forEach { q -> Chip(q, q == effQuality) { quality = q } }
+                        }
                     }
                 } else {
-                    OptionLabel("RESOLUSI")
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        opts.resolutions.forEach { r -> Chip(r, r == resolution) { resolution = r } }
+                    if (resolutionOptions.isNotEmpty()) {
+                        OptionLabel("RESOLUSI")
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            resolutionOptions.forEach { r -> Chip(r, r == effResolution) { resolution = r } }
+                        }
                     }
-                    if (opts.durations.size > 1) {
+                    if (durationOptions.isNotEmpty()) {
                         OptionLabel("DURASI")
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            opts.durations.forEach { d ->
-                                Chip("${d} dtk", duration == d || (duration == null && d == opts.durations.first())) {
-                                    duration = if (duration == d) null else d
-                                }
+                            durationOptions.forEach { d ->
+                                Chip("${d} dtk", d == effDuration) { duration = if (duration == d) null else d }
                             }
                         }
                     }
+                }
+                // Info batasan model terpilih (durasi & referensi) — transparan ke pengguna.
+                if (!isImageTab && modelSpec != null && (durationOptions.isNotEmpty() || modelSpec.maxRefImages > 0)) {
+                    Text(
+                        buildList {
+                            if (durationOptions.isNotEmpty() && modelSpec.minDuration != null) {
+                                add(
+                                    if (modelSpec.minDuration == modelSpec.maxDuration) "durasi ${modelSpec.minDuration} dtk"
+                                    else "durasi ${modelSpec.minDuration}–${modelSpec.maxDuration} dtk"
+                                )
+                            }
+                            if (modelSpec.maxRefImages > 0) add("maks ${modelSpec.maxRefImages} foto referensi")
+                            if (modelSpec.capabilities.isNotEmpty()) add(modelSpec.capabilities.joinToString(" · "))
+                        }.joinToString(" · "),
+                        color = MzMuted, fontSize = 9.sp
+                    )
                 }
 
                 // ---- Estimasi ----
