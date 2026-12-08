@@ -853,7 +853,7 @@ fun MaxAdzScreen(
                     }
                     if (templateRefs.isNotEmpty()) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            templateRefs.forEach { url ->
+                            templateRefs.forEachIndexed { tplIndex, url ->
                                 Box(
                                     Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
                                         .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
@@ -865,7 +865,7 @@ fun MaxAdzScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            MaxAdzRefTags.imageTag(index),
+                                            MaxAdzRefTags.imageTag(tplIndex),
                                             color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
                                         )
                                     }
