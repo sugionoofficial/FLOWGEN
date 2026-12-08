@@ -32,8 +32,16 @@ data class MaxAdzModel(val id: String, val name: String)
  * jatuh ke default yang masuk akal bila bagiannya tidak dikenali.
  */
 data class MaxAdzOptions(
+    /** Model video (dipakai tab Video). */
     val models: List<MaxAdzModel>,
+    /** Model gambar (dipakai tab Gambar). */
+    val imageModels: List<MaxAdzModel>,
+    /** Rasio video: 9:16 / 16:9 / … */
     val ratios: List<String>,
+    /** Rasio/ukuran gambar: 1:1 / 16:9 / 2:3 / … */
+    val imageRatios: List<String>,
+    /** Kualitas gambar: 1K / 2K / 4K. */
+    val qualities: List<String>,
     val resolutions: List<String>,
     val durations: List<Int>,
     val maxRefImages: Int
@@ -41,7 +49,10 @@ data class MaxAdzOptions(
     companion object {
         val DEFAULT = MaxAdzOptions(
             models = listOf(MaxAdzModel("", "Model default")),
+            imageModels = listOf(MaxAdzModel("", "Model default")),
             ratios = listOf("9:16", "1:1", "16:9"),
+            imageRatios = listOf("1:1", "9:16", "16:9"),
+            qualities = listOf("1K", "2K", "4K"),
             resolutions = listOf("720p", "1080p"),
             durations = listOf(5, 10),
             maxRefImages = 4
@@ -50,7 +61,99 @@ data class MaxAdzOptions(
         private val RATIO_RE = Regex("^\\d{1,2}:\\d{1,2}$")
         private val RES_RE = Regex("^\\d{3,4}[pP]$")
 
+        /**
+         * Bentuk baru (diketahui pasti): top-level `imageModels` + `videoModels`
+         * dengan schemesByMode/schemes → parsing terpisah per jenis generate.
+         */
         fun from(raw: JSONObject?): MaxAdzOptions {
+            if (raw == null) return DEFAULT
+            val videoArr = raw.optJSONArray("videoModels")
+            val imageArr = raw.optJSONArray("imageModels")
+            if (videoArr == null && imageArr == null) return legacyFrom(raw)
+
+            fun modelsOf(arr: JSONArray?): List<MaxAdzModel> {
+                val out = linkedMapOf<String, MaxAdzModel>()
+                for (i in 0 until (arr?.length() ?: 0)) {
+                    val o = arr?.optJSONObject(i) ?: continue
+                    val id = o.optString("modelId")
+                    if (id.isBlank()) continue
+                    val name = o.optString("displayName").ifBlank { o.optString("modelName") }
+                    out[id] = MaxAdzModel(id, name.ifBlank { id })
+                }
+                return out.values.toList().ifEmpty { DEFAULT.models }
+            }
+
+            val ratios = linkedSetOf<String>()
+            val imageRatios = linkedSetOf<String>()
+            val resolutions = linkedSetOf<String>()
+            val qualities = linkedSetOf<String>()
+            val durations = linkedSetOf<Int>()
+            var maxRef = 0
+
+            fun readSchemes(schemes: JSONArray?, video: Boolean) {
+                for (i in 0 until (schemes?.length() ?: 0)) {
+                    val s = schemes?.optJSONObject(i) ?: continue
+                    val c = s.optJSONObject("constraints")
+                    fun arr(key: String): List<String> {
+                        val a = c?.optJSONArray(key) ?: return emptyList()
+                        return buildList { for (j in 0 until a.length()) a.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
+                    }
+                    if (video) {
+                        ratios.addAll(arr("ratio"))
+                        resolutions.addAll(arr("resolution"))
+                    } else {
+                        imageRatios.addAll(arr("size"))
+                        qualities.addAll(arr("quality"))
+                    }
+                    val dr = s.optJSONObject("durationRange")
+                    if (dr != null) {
+                        val min = dr.optInt("min"); val max = dr.optInt("max")
+                        if (min in 1..120) durations.add(min)
+                        if (max in 1..120) durations.add(max)
+                    }
+                    val skus = s.optJSONArray("skus")
+                    for (j in 0 until (skus?.length() ?: 0)) {
+                        val sku = skus?.optJSONObject(j) ?: continue
+                        listOf(sku.optInt("min_duration"), sku.optInt("max_duration")).forEach {
+                            if (it in 1..120) durations.add(it)
+                        }
+                    }
+                }
+            }
+
+            for (i in 0 until (videoArr?.length() ?: 0)) {
+                val m = videoArr?.optJSONObject(i) ?: continue
+                if (m.optInt("maxRefImages") in 1..10) maxRef = maxOf(maxRef, m.optInt("maxRefImages"))
+                readSchemes(m.optJSONArray("schemes"), video = true)
+            }
+            for (i in 0 until (imageArr?.length() ?: 0)) {
+                val m = imageArr?.optJSONObject(i) ?: continue
+                if (m.optInt("maxRefImages") in 1..10) maxRef = maxOf(maxRef, m.optInt("maxRefImages"))
+                val byMode = m.optJSONObject("schemesByMode") ?: continue
+                val it2 = byMode.keys()
+                while (it2.hasNext()) readSchemes(byMode.optJSONArray(it2.next()), video = false)
+            }
+
+            fun order(list: Set<String>, pref: List<String>): List<String> =
+                list.sortedBy { pref.indexOf(it).let { i -> if (i < 0) 99 else i } }
+
+            val ratioPref = listOf("9:16", "16:9", "1:1", "4:3", "3:4", "21:9")
+            val sizePref = listOf("1:1", "9:16", "16:9", "4:3", "3:4", "2:3", "3:2", "16:9")
+            val qualityPref = listOf("1K", "2K", "4K")
+            return MaxAdzOptions(
+                models = modelsOf(videoArr).ifEmpty { DEFAULT.models },
+                imageModels = modelsOf(imageArr).ifEmpty { DEFAULT.imageModels },
+                ratios = order(ratios, ratioPref).ifEmpty { DEFAULT.ratios },
+                imageRatios = order(imageRatios, sizePref).ifEmpty { order(ratios, ratioPref).ifEmpty { DEFAULT.imageRatios } },
+                qualities = order(qualities, qualityPref).ifEmpty { DEFAULT.qualities },
+                resolutions = resolutions.sorted().ifEmpty { DEFAULT.resolutions },
+                durations = durations.sorted().ifEmpty { DEFAULT.durations },
+                maxRefImages = if (maxRef in 1..10) maxRef else 10
+            )
+        }
+
+        /** Fallback parser lama bila respons tidak punya imageModels/videoModels. */
+        private fun legacyFrom(raw: JSONObject?): MaxAdzOptions {
             if (raw == null) return DEFAULT
             val models = linkedMapOf<String, MaxAdzModel>()
             val ratios = linkedSetOf<String>()
@@ -115,7 +218,10 @@ data class MaxAdzOptions(
             val modelList = models.values.toList().ifEmpty { DEFAULT.models }
             return MaxAdzOptions(
                 models = modelList,
+                imageModels = DEFAULT.imageModels,
                 ratios = ratioList,
+                imageRatios = ratioList.ifEmpty { DEFAULT.imageRatios },
+                qualities = DEFAULT.qualities,
                 resolutions = resList,
                 durations = durList,
                 maxRefImages = if (maxRef in 1..10) maxRef else 10
@@ -136,6 +242,8 @@ data class MaxAdzRecord(
     val id: String,
     /** Akun MaxAdz pemilik record (polling status wajib ke akun yang sama). */
     val accountId: Int,
+    /** 1=gambar, 2=video. */
+    val type: Int,
     val status: Int,
     val prompt: String,
     val resultUrl: String,
@@ -143,13 +251,42 @@ data class MaxAdzRecord(
     val errorMsg: String,
     val modelName: String,
     val ratio: String,
+    val quality: String,
     val resolution: String,
     val duration: Int,
     val createdAt: String
 ) {
     val done: Boolean get() = status == 1 || status == 2
     val success: Boolean get() = status == 1
+    val isImage: Boolean get() = type == 1
 }
+
+/** Item daftar template (type: 1=gambar 2=video). */
+data class MaxAdzTemplate(
+    val id: String,
+    val type: Int,
+    val name: String,
+    val coverUrl: String,
+    val previewVideoUrl: String,
+    val likes: Long
+)
+
+data class MaxAdzTemplateCategory(val id: Int, val name: String)
+
+/** Detail template — preset yang diisi ke form generate. */
+data class MaxAdzTemplateDetail(
+    val id: String,
+    val type: Int,
+    val name: String,
+    val prompt: String,
+    val modelId: String,
+    val ratio: String,
+    val quality: String,
+    val resolution: String,
+    val duration: Int,
+    val refImages: List<String>,
+    val guideText: String
+)
 
 /** Hasil submit: recordId + akun MaxAdz yang menjalankannya. */
 data class MaxAdzSubmit(val recordId: String, val accountId: Int)
@@ -192,12 +329,14 @@ object MaxAdzRepository {
         email: String,
         password: String,
         verificationCode: String? = null,
-        purpose: String? = null
+        purpose: String? = null,
+        inviteCode: String? = null
     ): Int = withContext(Dispatchers.IO) {
         val body = JSONObject().put("action", "create").put("label", label)
             .put("email", email).put("password", password)
         if (!verificationCode.isNullOrBlank()) body.put("verification_code", verificationCode.trim())
         if (!purpose.isNullOrBlank()) body.put("purpose", purpose)
+        if (!inviteCode.isNullOrBlank()) body.put("invite_code", inviteCode.trim())
         call(body, timeoutMs = 90_000)
             .optInt("id").also { require(it > 0) { "Server tidak mengembalikan ID akun." } }
     }
@@ -256,11 +395,14 @@ object MaxAdzRepository {
         ratio: String?,
         resolution: String?,
         duration: Int?,
-        refImageCount: Int
+        refImageCount: Int,
+        mode: Int = 2,
+        quality: String? = null
     ): MaxAdzEstimate = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("action", "estimate").put("mode", 2).put("ref_image_count", refImageCount)
+        val body = JSONObject().put("action", "estimate").put("mode", mode).put("ref_image_count", refImageCount)
         if (!modelId.isNullOrBlank()) body.put("model_id", modelId)
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
+        if (!quality.isNullOrBlank()) body.put("quality", quality)
         if (!resolution.isNullOrBlank()) body.put("resolution", resolution)
         if (duration != null && duration > 0) body.put("duration", duration)
         val e = call(body, timeoutMs = 60_000).optJSONObject("estimate") ?: JSONObject()
@@ -272,20 +414,25 @@ object MaxAdzRepository {
         )
     }
 
-    /** Kirim generate video → record_id (poin dibekukan server). */
+    /** Kirim generate (mode 2=video, 1=gambar) → record_id (poin dibekukan server). */
     suspend fun submit(
         prompt: String,
         modelId: String?,
         ratio: String?,
         resolution: String?,
         duration: Int?,
-        refImages: List<String>
+        refImages: List<String>,
+        mode: Int = 2,
+        quality: String? = null,
+        templateId: String? = null
     ): MaxAdzSubmit = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("action", "submit").put("prompt", prompt).put("mode", 2)
+        val body = JSONObject().put("action", "submit").put("prompt", prompt).put("mode", mode)
         if (!modelId.isNullOrBlank()) body.put("model_id", modelId)
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
+        if (!quality.isNullOrBlank()) body.put("quality", quality)
         if (!resolution.isNullOrBlank()) body.put("resolution", resolution)
         if (duration != null && duration > 0) body.put("duration", duration)
+        if (!templateId.isNullOrBlank()) body.put("template_id", templateId)
         if (refImages.isNotEmpty()) body.put("ref_images", JSONArray(refImages))
         val data = call(body, timeoutMs = 120_000)
         val recordId = data.optString("record_id")
@@ -300,8 +447,10 @@ object MaxAdzRepository {
         parseRecord(call(body).optJSONObject("record"))
     }
 
-    suspend fun list(pageNum: Int = 1, pageSize: Int = 20): List<MaxAdzRecord> = withContext(Dispatchers.IO) {
+    /** [type] 1=gambar, 2=video; null → semua jenis. */
+    suspend fun list(pageNum: Int = 1, pageSize: Int = 20, type: Int? = 2): List<MaxAdzRecord> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("action", "list").put("page_num", pageNum).put("page_size", pageSize)
+        if (type != null) body.put("type", type)
         val arr = call(body).optJSONArray("records") ?: JSONArray()
         buildList {
             for (i in 0 until arr.length()) {
@@ -324,6 +473,7 @@ object MaxAdzRepository {
         return MaxAdzRecord(
             id = s("id"),
             accountId = o.optInt("account_id", 0),
+            type = o.optInt("type", 2),
             status = o.optInt("status", 0),
             prompt = s("prompt"),
             resultUrl = s("result_url").takeIf { it.startsWith("http") }.orEmpty(),
@@ -331,9 +481,76 @@ object MaxAdzRepository {
             errorMsg = s("error_msg"),
             modelName = s("model_name"),
             ratio = s("ratio"),
+            quality = s("quality"),
             resolution = s("resolution"),
             duration = o.optInt("duration", 0),
             createdAt = s("created_at")
+        )
+    }
+
+    // ---- Template -------------------------------------------------------------
+    suspend fun templateCategories(): List<MaxAdzTemplateCategory> = withContext(Dispatchers.IO) {
+        val arr = call(JSONObject().put("action", "template_categories"), timeoutMs = 45_000)
+            .optJSONArray("categories") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(MaxAdzTemplateCategory(o.optInt("id"), o.optString("name")))
+            }
+        }
+    }
+
+    suspend fun templates(
+        pageNum: Int = 1,
+        pageSize: Int = 24,
+        type: Int? = null,
+        categoryId: Int? = null,
+        keyword: String? = null
+    ): Pair<List<MaxAdzTemplate>, Int> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("action", "templates")
+            .put("page_num", pageNum).put("page_size", pageSize)
+        if (type != null) body.put("type", type)
+        if (categoryId != null) body.put("category_id", categoryId)
+        if (!keyword.isNullOrBlank()) body.put("keyword", keyword)
+        val data = call(body, timeoutMs = 45_000).optJSONObject("templates") ?: JSONObject()
+        val arr = data.optJSONArray("records") ?: JSONArray()
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
+                add(
+                    MaxAdzTemplate(
+                        id = s("id"), type = o.optInt("type", 2), name = s("name"),
+                        coverUrl = s("coverUrl").takeIf { it.startsWith("http") }.orEmpty(),
+                        previewVideoUrl = s("previewVideoUrl").takeIf { it.startsWith("http") }.orEmpty(),
+                        likes = o.optLong("likes")
+                    )
+                )
+            }
+        }
+        list to data.optInt("total", list.size)
+    }
+
+    suspend fun templateDetail(templateId: String): MaxAdzTemplateDetail = withContext(Dispatchers.IO) {
+        val o = call(
+            JSONObject().put("action", "template_detail").put("template_id", templateId),
+            timeoutMs = 45_000
+        ).optJSONObject("template")
+        requireNotNull(o) { "Detail template tidak ditemukan." }
+        fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
+        val refs = buildList {
+            val a = o.optJSONArray("refImages") ?: return@buildList
+            for (i in 0 until a.length()) {
+                val r = a.optJSONObject(i) ?: continue
+                val u = r.optString("imageUrl").ifBlank { r.optString("url") }
+                if (u.startsWith("http")) add(u)
+            }
+        }
+        MaxAdzTemplateDetail(
+            id = s("id"), type = o.optInt("type", 2), name = s("name"),
+            prompt = s("prompt"), modelId = s("modelId"), ratio = s("ratio"),
+            quality = s("quality"), resolution = s("resolution"),
+            duration = o.optInt("duration"), refImages = refs, guideText = s("guideText")
         )
     }
 

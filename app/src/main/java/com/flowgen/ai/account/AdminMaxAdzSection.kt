@@ -67,13 +67,15 @@ fun MaxAdzProviderBlock() {
     var busyId by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf("") }
 
-    var label by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    /** Konfirmasi sandi (mode daftar). */
+    var password2 by remember { mutableStateOf("") }
+    /** Kode undangan opsional (mode daftar). */
+    var inviteCode by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    // Mode tambah akun: password (uji login) atau OTP email MaxAdz.
-    var mode by remember { mutableStateOf("password") }        // password | otp
-    var otpPurpose by remember { mutableStateOf("reset") }     // reset (akun ada) | register (akun baru)
+    // Cara tambah akun: login (email+sandi), daftar (OTP), atau lupa sandi (reset OTP).
+    var mode by remember { mutableStateOf("login") }        // login | register | reset
     var code by remember { mutableStateOf("") }
     var cooldown by remember { mutableStateOf(0) }
     var sendingCode by remember { mutableStateOf(false) }
@@ -244,79 +246,70 @@ fun MaxAdzProviderBlock() {
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            // Cara utama: login langsung di situs resmi MaxAdz lewat WebView,
-            // token hasil login disimpan ke Supabase (tanpa password).
+            Spacer(Modifier.height(12.dp))
+            // Pintasan: login lewat situs resmi (WebView) — token divalidasi
+            // server lalu disimpan ke Supabase (tanpa password).
             Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
                     .background(if (email.isNotBlank()) MzOrange.copy(alpha = 0.12f) else MzFieldDark)
-                    .border(1.dp, if (email.isNotBlank()) MzOrange else MzOutlineDark, RoundedCornerShape(10.dp))
+                    .border(1.dp, if (email.isNotBlank()) MzOrange else MzOutlineDark, RoundedCornerShape(9.dp))
                     .clickable(enabled = email.isNotBlank() && !savingSession) { showSiteLogin = true }
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Default.Language, null,
                         tint = if (email.isNotBlank()) MzOrange else MzMuted,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(7.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        if (email.isNotBlank()) "LOGIN LEWAT SITUS RESMI MAXADZ"
-                        else "ISI EMAIL DULU, LALU LOGIN DI SITUS",
+                        if (email.isNotBlank()) "LOGIN DI SITUS RESMI MAXADZ"
+                        else "ISI EMAIL DULU UNTUK LOGIN DI SITUS",
                         color = if (email.isNotBlank()) MzOrange else MzMuted,
-                        fontSize = 11.sp, fontWeight = FontWeight.Black
+                        fontSize = 10.sp, fontWeight = FontWeight.Black
                     )
                 }
             }
-            Text(
-                "Cara paling andal: isi email di bawah, buka situs resmi, login seperti biasa, lalu tekan SIMPAN SESI — token divalidasi server lalu disimpan ke Supabase.",
-                color = MzMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp)
+            Spacer(Modifier.height(6.dp))
+            // Email bersama untuk semua cara tambah akun.
+            OutlinedTextField(
+                value = email, onValueChange = { email = it },
+                label = { Text("Email akun MaxAdz", fontSize = 10.sp) },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                colors = darkFieldColors()
             )
-            Spacer(Modifier.height(8.dp))
-            // Alternatif: login server-side (password / OTP email).
+            Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MzChip("Password", mode == "password") { mode = "password"; code = "" }
-                MzChip("OTP email", mode == "otp") { mode = "otp" }
+                MzChip("Login", mode == "login") { mode = "login"; code = "" }
+                MzChip("Daftar", mode == "register") { mode = "register"; code = "" }
+                MzChip("Lupa sandi", mode == "reset") { mode = "reset"; code = "" }
             }
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = label, onValueChange = { label = it },
-                    label = { Text("Label", fontSize = 10.sp) },
-                    singleLine = true, modifier = Modifier.weight(1f),
-                    colors = darkFieldColors()
-                )
-                OutlinedTextField(
-                    value = email, onValueChange = { email = it },
-                    label = { Text("Email akun MaxAdz", fontSize = 10.sp) },
-                    singleLine = true, modifier = Modifier.weight(1.6f),
-                    colors = darkFieldColors()
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            if (mode == "password") {
+            when (mode) {
+                "login" -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = password, onValueChange = { password = it },
-                        label = { Text("Password", fontSize = 10.sp) },
+                        label = { Text("Sandi", fontSize = 10.sp) },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1.6f), colors = darkFieldColors()
+                        modifier = Modifier.weight(1f), colors = darkFieldColors()
                     )
                     Box(
-                        Modifier.clip(RoundedCornerShape(10.dp)).background(MzOrange)
+                        Modifier.clip(RoundedCornerShape(9.dp))
+                            .background(if (email.isNotBlank() && password.isNotBlank()) MzOrange else MzOrange.copy(alpha = 0.4f))
                             .clickable(enabled = email.isNotBlank() && password.isNotBlank()) {
                                 scope.launch {
                                     error = ""
                                     runCatching {
                                         MaxAdzRepository.create(
-                                            label = label.ifBlank { email.substringBefore('@') },
+                                            label = email.trim().substringBefore('@'),
                                             email = email.trim(),
                                             password = password
                                         )
                                     }.onSuccess {
-                                        label = ""; email = ""; password = ""
+                                        email = ""; password = ""
                                         Toast.makeText(context, "Akun MaxAdz ditambahkan & diuji.", Toast.LENGTH_SHORT).show()
                                         load()
                                     }.onFailure { error = it.message ?: "Gagal menambahkan akun." }
@@ -324,52 +317,49 @@ fun MaxAdzProviderBlock() {
                             }
                             .padding(horizontal = 16.dp, vertical = 11.dp)
                     ) {
-                        Text("TAMBAH AKUN", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text("MASUK", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
                     IconButton(onClick = { checking = true; load(); checking = false }) {
                         Icon(Icons.Default.Refresh, "Muat ulang", tint = MzMuted, modifier = Modifier.size(18.dp))
                     }
                 }
-            } else {
-                // ---- OTP email MaxAdz ----
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MzChip("Akun baru (daftar)", otpPurpose == "register") { otpPurpose = "register" }
-                    MzChip("Lupa password (reset)", otpPurpose == "reset") { otpPurpose = "reset" }
+            }
+            "register" -> {
+                // ---- Daftar: sandi + konfirmasi + kode verifikasi + kode undangan ----
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = password, onValueChange = { password = it },
+                        label = { Text("Kata sandi (min 6)", fontSize = 10.sp) },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f), colors = darkFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = password2, onValueChange = { password2 = it },
+                        label = { Text("Ulangi sandi", fontSize = 10.sp) },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f), colors = darkFieldColors()
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (otpPurpose == "register") {
-                        "Belum punya akun MaxAdz? Isi password (min 6), lalu minta kode — akun dibuat + langsung tersimpan."
-                    } else {
-                        "Sudah punya akun tapi lupa password? Kode OTP mereset password lama (password baru diisi di bawah, kosongkan untuk acak)."
-                    },
-                    color = MzMuted, fontSize = 9.sp
-                )
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = password, onValueChange = { password = it },
-                        label = {
-                            Text(
-                                if (otpPurpose == "register") "Password baru (min 6)" else "Password baru (opsional)",
-                                fontSize = 10.sp
-                            )
-                        },
-                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1.6f), colors = darkFieldColors()
+                        value = code, onValueChange = { code = it },
+                        label = { Text("Kode verifikasi", fontSize = 10.sp) },
+                        singleLine = true, modifier = Modifier.weight(1f),
+                        colors = darkFieldColors()
                     )
                     Box(
-                        Modifier.clip(RoundedCornerShape(10.dp))
+                        Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (cooldown > 0 || sendingCode) MzOrange.copy(alpha = 0.45f) else MzOrange)
                             .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode) {
                                 scope.launch {
                                     error = ""; sendingCode = true
-                                    runCatching { MaxAdzRepository.sendCode(email.trim(), otpPurpose) }
+                                    runCatching { MaxAdzRepository.sendCode(email.trim(), "register") }
                                         .onSuccess {
                                             cooldown = 60
-                                            Toast.makeText(context, "Kode OTP dikirim ke email MaxAdz.", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Kode verifikasi dikirim ke email MaxAdz.", Toast.LENGTH_SHORT).show()
                                         }
-                                        .onFailure { error = it.message ?: "Gagal mengirim kode OTP." }
+                                        .onFailure { error = it.message ?: "Gagal mengirim kode." }
                                     sendingCode = false
                                 }
                             }
@@ -381,61 +371,136 @@ fun MaxAdzProviderBlock() {
                                 cooldown > 0 -> "KIRIM ULANG ${cooldown}s"
                                 else -> "KIRIM KODE"
                             },
-                            color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black
+                            color = MzInkDark, fontSize = 10.sp, fontWeight = FontWeight.Black
                         )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = inviteCode, onValueChange = { inviteCode = it },
+                    label = { Text("Kode undangan (opsional)", fontSize = 10.sp) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    colors = darkFieldColors()
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Belum punya akun? Minta kode verifikasi ke email, isi sandi + ulangi sandi, lalu Daftar.",
+                    color = MzMuted, fontSize = 9.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                val registerEnabled = email.isNotBlank() && code.isNotBlank() &&
+                    password.length >= 6 && password == password2
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                        .background(if (registerEnabled) MzOrange else MzOrange.copy(alpha = 0.4f))
+                        .clickable(enabled = registerEnabled) {
+                            scope.launch {
+                                error = ""
+                                runCatching {
+                                    MaxAdzRepository.create(
+                                        label = email.trim().substringBefore('@'),
+                                        email = email.trim(),
+                                        password = password,
+                                        verificationCode = code.trim(),
+                                        purpose = "register",
+                                        inviteCode = inviteCode.trim()
+                                    )
+                                }.onSuccess {
+                                    email = ""; password = ""; password2 = ""; code = ""; inviteCode = ""
+                                    Toast.makeText(context, "Akun MaxAdz terdaftar via OTP ✓", Toast.LENGTH_SHORT).show()
+                                    load()
+                                }.onFailure { error = it.message ?: "Gagal mendaftar akun MaxAdz." }
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("DAFTAR & SIMPAN", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                }
+            }
+            else -> {
+                // ---- Lupa sandi: reset password via OTP ----
+                Text(
+                    "Punya akun tapi lupa sandi? Minta kode, masukkan kode + sandi baru (kosongkan sandi untuk acak).",
+                    color = MzMuted, fontSize = 9.sp
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = code, onValueChange = { code = it },
-                        label = { Text("Kode OTP dari email", fontSize = 10.sp) },
-                        singleLine = true, modifier = Modifier.weight(1.6f),
+                        label = { Text("Kode verifikasi", fontSize = 10.sp) },
+                        singleLine = true, modifier = Modifier.weight(1f),
                         colors = darkFieldColors()
                     )
-                    val saveEnabled = email.isNotBlank() && code.isNotBlank() &&
-                        (otpPurpose != "register" || password.length >= 6)
                     Box(
-                        Modifier.clip(RoundedCornerShape(10.dp))
-                            .background(if (saveEnabled) MzOrange else MzOrange.copy(alpha = 0.4f))
-                            .clickable(enabled = saveEnabled) {
+                        Modifier.clip(RoundedCornerShape(9.dp))
+                            .background(if (cooldown > 0 || sendingCode) MzOrange.copy(alpha = 0.45f) else MzOrange)
+                            .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode) {
                                 scope.launch {
-                                    error = ""
-                                    val pwd = when {
-                                        otpPurpose == "register" -> password
-                                        password.isNotBlank() -> password
-                                        else -> java.util.UUID.randomUUID().toString()
-                                            .replace("-", "").take(16)
-                                    }
-                                    runCatching {
-                                        MaxAdzRepository.create(
-                                            label = label.ifBlank { email.substringBefore('@') },
-                                            email = email.trim(),
-                                            password = pwd,
-                                            verificationCode = code.trim(),
-                                            purpose = otpPurpose
-                                        )
-                                    }.onSuccess {
-                                        label = ""; email = ""; password = ""; code = ""
-                                        Toast.makeText(
-                                            context,
-                                            if (otpPurpose == "register") "Akun MaxAdz terdaftar via OTP ✓"
-                                            else "Password direset & akun tersimpan ✓",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        load()
-                                    }.onFailure { error = it.message ?: "Gagal menyimpan akun via OTP." }
+                                    error = ""; sendingCode = true
+                                    runCatching { MaxAdzRepository.sendCode(email.trim(), "reset") }
+                                        .onSuccess {
+                                            cooldown = 60
+                                            Toast.makeText(context, "Kode verifikasi dikirim ke email MaxAdz.", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { error = it.message ?: "Gagal mengirim kode." }
+                                    sendingCode = false
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 11.dp)
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
-                        Text("SIMPAN AKUN", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            when {
+                                sendingCode -> "MENGIRIM…"
+                                cooldown > 0 -> "KIRIM ULANG ${cooldown}s"
+                                else -> "KIRIM KODE"
+                            },
+                            color = MzInkDark, fontSize = 10.sp, fontWeight = FontWeight.Black
+                        )
                     }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text("Sandi baru (opsional — kosongkan untuk acak)", fontSize = 10.sp) },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(), colors = darkFieldColors()
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                        .background(if (email.isNotBlank() && code.isNotBlank()) MzOrange else MzOrange.copy(alpha = 0.4f))
+                        .clickable(enabled = email.isNotBlank() && code.isNotBlank()) {
+                            scope.launch {
+                                error = ""
+                                val pwd = password.ifBlank {
+                                    java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                                }
+                                runCatching {
+                                    MaxAdzRepository.create(
+                                        label = email.trim().substringBefore('@'),
+                                        email = email.trim(),
+                                        password = pwd,
+                                        verificationCode = code.trim(),
+                                        purpose = "reset"
+                                    )
+                                }.onSuccess {
+                                    email = ""; password = ""; code = ""
+                                    Toast.makeText(context, "Sandi direset & akun tersimpan ✓", Toast.LENGTH_SHORT).show()
+                                    load()
+                                }.onFailure { error = it.message ?: "Gagal reset sandi." }
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("SIMPAN SANDI BARU", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 }
                 Text(
                     "Kode dikirim ke inbox email MaxAdz (cek juga folder spam).",
                     color = MzMuted, fontSize = 9.sp
                 )
+            }
             }
         }
     }
@@ -450,7 +515,7 @@ fun MaxAdzProviderBlock() {
                     savingSession = true
                     runCatching {
                         MaxAdzRepository.saveSession(
-                            label = label.ifBlank { email.substringBefore('@') },
+                            label = email.trim().substringBefore('@'),
                             email = email.trim(),
                             accessToken = accessToken,
                             refreshToken = refreshToken
@@ -458,7 +523,7 @@ fun MaxAdzProviderBlock() {
                     }.onSuccess {
                         Toast.makeText(context, "Sesi MaxAdz tersimpan ✓", Toast.LENGTH_SHORT).show()
                         showSiteLogin = false
-                        label = ""; email = ""; password = ""; code = ""
+                        email = ""; password = ""; password2 = ""; code = ""; inviteCode = ""
                         load()
                     }.onFailure {
                         Toast.makeText(context, it.message ?: "Gagal menyimpan sesi MaxAdz.", Toast.LENGTH_LONG).show()
