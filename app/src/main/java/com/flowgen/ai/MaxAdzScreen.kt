@@ -59,6 +59,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -815,6 +816,8 @@ fun MaxAdzScreen(
         overlayDismissed = false
         scope.launch {
             submitting = true; error = ""; info = ""
+            // Audio referensi yang terkirim (URL MaxAdz) — diingat per record.
+            var audioRefUrl: String? = null
             runCatching {
                 // 1) Susun referensi: preset template + foto pengguna + frame video referensi.
                 val refs = mutableListOf<String>()
@@ -823,7 +826,6 @@ fun MaxAdzScreen(
                     refs.add(MaxAdzRepository.upload(ref.bytes, ref.mime, ref.name))
                 }
                 var video = videoRef
-                var audioRefUrl: String? = null
                 if (video != null && refs.size < refCap) {
                     // Audio referensi: tempel audio pilihan pengguna ke video, atau
                     // pakai audio bawaan video supaya acuan suara ikut terkirim.
