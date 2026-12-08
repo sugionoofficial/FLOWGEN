@@ -1,11 +1,11 @@
 {
-  "versionCode": 147,
-  "versionName": "0.5.34",
+  "versionCode": 148,
+  "versionName": "0.5.35",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Template MaxAdz sekarang menyesuaikan presetnya dengan model yang dipilih: rasio, resolusi, kualitas, dan durasi dari template dirapatkan ke nilai yang benar-benar didukung model, dan jumlah foto referensi template mengikuti batas model. Melanjutkan perbaikan parameter generate per model di v0.5.33.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.34/flowgen-0.5.34.apk",
-  "sha256": "c75a5bd6091ccdbeb318fe2f02024632788aca1bfb9bee4e6f7570c64f591cb8",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.34",
-  "updatedAt": "2026-12-08T17:09:35Z"
+  "releaseNotes": "Video referensi kini lebih akurat: frame acuan diambil dari momen adegan yang tepat (30% & 75% durasi) dan audio referensi ikut dikirim — ada pilihan audio acuan sendiri plus tombol PAKAI AUDIO REF pada hasil video. Hasil dan riwayat MaxAdz tidak lagi tampil kotak hitam kosong: thumbnail video muncul dengan tombol putar, termasuk di petak riwayat. Kartu akun Freebeat di Admin Center juga dirapikan supaya tidak memanjang ke bawah.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.35/flowgen-0.5.35.apk",
+  "sha256": "379e82806f6d1ad3033f86e92ab048a78c1672669bada8d226f3dddb32ef45b2",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.35",
+  "updatedAt": "2026-12-08T17:34:35Z"
 }
