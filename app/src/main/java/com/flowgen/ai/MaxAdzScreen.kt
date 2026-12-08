@@ -580,6 +580,23 @@ fun MaxAdzScreen(
 
     val opts = options
     val generating = pendingId != null
+    // ---- Parameter EFEKTIF mengikuti batasan model terpilih ------------------
+    // MaxAdz memvalidasi kiriman terhadap model yang dipilih (ratio, resolution,
+    // quality, rentang durasi). Chip di UI dan nilai yang dikirim harus memakai
+    // daftar per model ini, bukan gabungan semua model.
+    val isImageTab = genTab == "gambar"
+    val activeModelId = if (isImageTab) imageModelId else modelId
+    val ratioOptions = opts?.ratiosFor(activeModelId, !isImageTab) ?: emptyList()
+    val resolutionOptions = if (isImageTab) emptyList() else (opts?.resolutionsFor(activeModelId) ?: emptyList())
+    val qualityOptions = if (isImageTab) (opts?.qualitiesFor(activeModelId) ?: emptyList()) else emptyList()
+    // Model yang hanya mendukung SATU durasi tetap (mis. 8 dtk) tetap perlu
+    // ditampilkan, jadi chip muncul bila ada info durasi (walau cuma satu nilai).
+    val durationOptions = if (isImageTab) emptyList() else (opts?.durationsFor(activeModelId) ?: emptyList())
+    val modelSpec = opts?.specOf(activeModelId, !isImageTab)
+    val effRatio = modelSpec?.clampRatio(ratio) ?: ratio
+    val effResolution = if (isImageTab) null else (modelSpec?.clampResolution(resolution) ?: resolution)
+    val effQuality = if (isImageTab) (modelSpec?.clampQuality(quality) ?: quality) else null
+    val effDuration = if (isImageTab) null else (modelSpec?.clampDuration(duration) ?: duration)
     /** Video referensi hanya berlaku di tab Video — tab Gambar memakai fotonya saja. */
     val hasVideoRef = genTab == "video" && refVideo != null
 
