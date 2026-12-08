@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 139
-        versionName = "0.5.26"
+        versionCode = 140
+        versionName = "0.5.27"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

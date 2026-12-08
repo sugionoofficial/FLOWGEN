@@ -69,6 +69,8 @@ import com.flowgen.ai.account.MaxAdzEstimate
 import com.flowgen.ai.account.MaxAdzOptions
 import com.flowgen.ai.account.MaxAdzRecord
 import com.flowgen.ai.account.MaxAdzRepository
+import com.flowgen.ai.account.MaxAdzTemplate
+import com.flowgen.ai.account.MaxAdzTemplateCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -130,6 +132,17 @@ private fun prettyDate(iso: String): String {
     return iso.substring(0, 16).replace('T', ' ')
 }
 
+/** "9:16" → 0.5625 untuk tinggi gambar hasil generate. */
+private fun ratioFloat(r: String): Float {
+    val parts = r.split(":")
+    if (parts.size == 2) {
+        val a = parts[0].toFloatOrNull()
+        val b = parts[1].toFloatOrNull()
+        if (a != null && b != null && b > 0f) return a / b
+    }
+    return 1f
+}
+
 /**
  * Generate → MaxAdz Video. Prompt + foto referensi → video iklan AI dikerjakan
  * oleh akun MaxAdz yang dikelola admin, lewat edge function `maxadz` (kredensial
@@ -153,10 +166,25 @@ fun MaxAdzScreen(
     var prompt by remember { mutableStateOf("") }
     var refUri by remember { mutableStateOf<Uri?>(null) }
     var refBytes by remember { mutableStateOf<ByteArray?>(null) }
+    /** Tab generate: video | gambar | template. */
+    var genTab by remember { mutableStateOf("video") }
     var modelId by remember { mutableStateOf("") }
+    var imageModelId by remember { mutableStateOf("") }
     var ratio by remember { mutableStateOf("9:16") }
     var resolution by remember { mutableStateOf("720p") }
     var duration by remember { mutableStateOf<Int?>(null) }
+    /** Kualitas gambar: 1K / 2K / 4K. */
+    var quality by remember { mutableStateOf("1K") }
+    /** Template yang sedang diterapkan (ikut disubmit). */
+    var templateId by remember { mutableStateOf("") }
+    var templateName by remember { mutableStateOf("") }
+    var templateRefs by remember { mutableStateOf<List<String>>(emptyList()) }
+    // ---- State tab Template ----
+    var tplCategories by remember { mutableStateOf<List<MaxAdzTemplateCategory>>(emptyList()) }
+    var tplCategory by remember { mutableStateOf<Int?>(null) }
+    var tplType by remember { mutableStateOf<Int?>(null) } // null=semua, 1=gambar, 2=video
+    var templates by remember { mutableStateOf<List<MaxAdzTemplate>>(emptyList()) }
+    var tplLoading by remember { mutableStateOf(false) }
 
     var estimate by remember { mutableStateOf<MaxAdzEstimate?>(null) }
     var submitting by remember { mutableStateOf(false) }
@@ -178,15 +206,17 @@ fun MaxAdzScreen(
                 .onSuccess { o ->
                     options = o
                     if (o.models.none { it.id == modelId }) modelId = o.models.firstOrNull()?.id ?: ""
+                    if (o.imageModels.none { it.id == imageModelId }) imageModelId = o.imageModels.firstOrNull()?.id ?: ""
                     if (o.ratios.none { it == ratio }) ratio = o.ratios.firstOrNull() ?: "9:16"
                     if (o.resolutions.none { it == resolution }) resolution = o.resolutions.firstOrNull() ?: "720p"
+                    if (o.qualities.none { it == quality }) quality = o.qualities.firstOrNull() ?: "1K"
                     if (duration != null && o.durations.none { it == duration }) duration = o.durations.firstOrNull()
                 }
                 .onFailure { optionsError = it.message ?: "Gagal memuat konfigurasi MaxAdz." }
             runCatching { MaxAdzRepository.points() }
                 .onSuccess { balance = it }
                 .onFailure { /* saldo menyusul */ }
-            runCatching { MaxAdzRepository.list(1, 15) }
+            runCatching { MaxAdzRepository.list(1, 15, type = if (genTab == "gambar") 1 else 2) }
                 .onSuccess { history = it }
                 .onFailure { if (optionsError.isBlank()) optionsError = it.message ?: "" }
             loading = false
@@ -197,24 +227,57 @@ fun MaxAdzScreen(
     fun refreshHistory() {
         scope.launch {
             historyLoading = true
-            runCatching { MaxAdzRepository.list(1, 15) }.onSuccess { history = it }
+            runCatching { MaxAdzRepository.list(1, 15, type = if (genTab == "gambar") 1 else 2) }
+                .onSuccess { history = it }
             runCatching { MaxAdzRepository.points() }.onSuccess { balance = it }
             historyLoading = false
         }
     }
 
+    // Muat data template saat tab Template aktif.
+    LaunchedEffect(genTab, tplCategory, tplType) {
+        if (genTab != "template") return@LaunchedEffect
+        tplLoading = true
+        if (tplCategories.isEmpty()) {
+            runCatching { MaxAdzRepository.templateCategories() }
+                .onSuccess { tplCategories = it }
+        }
+        runCatching {
+            MaxAdzRepository.templates(pageNum = 1, pageSize = 24, type = tplType, categoryId = tplCategory)
+        }.onSuccess { templates = it.first }
+            .onFailure { error = it.message ?: "Gagal memuat template." }
+        tplLoading = false
+    }
+
+    // Ganti tab → rapikan pilihan rasio agar tetap valid untuk jenis generate itu.
+    fun switchTab(tab: String) {
+        genTab = tab
+        error = ""; info = ""; estimate = null
+        val o = options ?: return
+        when (tab) {
+            "video" -> if (o.ratios.none { it == ratio }) ratio = o.ratios.firstOrNull() ?: "9:16"
+            "gambar" -> if (o.imageRatios.none { it == ratio }) ratio = o.imageRatios.firstOrNull() ?: "1:1"
+        }
+        if (tab != "template") refreshHistory()
+    }
+
+
+
     // Estimasi poin otomatis saat parameter berubah (debounce).
-    val refCount = if (refBytes != null) 1 else 0
-    LaunchedEffect(options, modelId, ratio, resolution, duration, refCount) {
-        if (options == null) return@LaunchedEffect
+    val refCount = if (refBytes != null || templateRefs.isNotEmpty()) 1 else 0
+    LaunchedEffect(options, genTab, modelId, imageModelId, ratio, quality, resolution, duration, refCount) {
+        if (options == null || genTab == "template") return@LaunchedEffect
         delay(700)
+        val img = genTab == "gambar"
         runCatching {
             MaxAdzRepository.estimate(
-                modelId = modelId.ifBlank { null },
+                modelId = (if (img) imageModelId else modelId).ifBlank { null },
                 ratio = ratio,
-                resolution = resolution,
-                duration = duration,
-                refImageCount = refCount
+                resolution = if (img) null else resolution,
+                duration = if (img) null else duration,
+                refImageCount = refCount,
+                mode = if (img) 1 else 2,
+                quality = if (img) quality else null
             )
         }.onSuccess { estimate = it }
     }
@@ -231,8 +294,8 @@ fun MaxAdzScreen(
                 current = rec
                 if (rec.done) {
                     if (rec.success) {
-                        info = "Video selesai dibuat 🎬"
-                        Toast(context, "Video MaxAdz selesai dibuat.")
+                        info = if (rec.isImage) "Gambar selesai dibuat 🖼️" else "Video selesai dibuat 🎬"
+                        Toast(context, if (rec.isImage) "Gambar MaxAdz selesai dibuat." else "Video MaxAdz selesai dibuat.")
                     } else {
                         error = rec.errorMsg.ifBlank { "Generate gagal. Coba ubah prompt atau model." }
                     }
@@ -272,34 +335,40 @@ fun MaxAdzScreen(
     fun generate() {
         if (!hasActiveSubscription) { onRequireSubscription(); return }
         val p = prompt.trim()
+        val img = genTab == "gambar"
         when {
-            p.isEmpty() -> { error = "Tulis deskripsi video iklan dulu."; return }
+            p.isEmpty() -> { error = if (img) "Tulis deskripsi gambar dulu." else "Tulis deskripsi video iklan dulu."; return }
             p.length > 4000 -> { error = "Prompt maksimal 4000 karakter."; return }
-            generating -> { error = "Masih ada video yang diproses. Tunggu selesai dulu."; return }
+            generating -> { error = "Masih ada generate yang diproses. Tunggu selesai dulu."; return }
         }
         scope.launch {
             submitting = true; error = ""; info = ""
             runCatching {
                 // 1) Upload foto referensi bila ada → URL permanen MaxAdz.
                 val refs = mutableListOf<String>()
+                templateRefs.forEach { refs.add(it) } // preset referensi dari template
                 refBytes?.let { b ->
                     refs.add(MaxAdzRepository.upload(b))
                 }
-                // 2) Submit generate → record_id.
+                // 2) Submit generate (1=gambar, 2=video) → record_id.
                 MaxAdzRepository.submit(
                     prompt = p,
-                    modelId = modelId.ifBlank { null },
+                    modelId = (if (img) imageModelId else modelId).ifBlank { null },
                     ratio = ratio,
-                    resolution = resolution,
-                    duration = duration,
-                    refImages = refs
+                    resolution = if (img) null else resolution,
+                    duration = if (img) null else duration,
+                    refImages = refs,
+                    mode = if (img) 1 else 2,
+                    quality = if (img) quality else null,
+                    templateId = templateId.ifBlank { null }
                 )
             }.onSuccess { submitted ->
                 pendingId = submitted.recordId
                 pendingAccountId = submitted.accountId
                 current = null
-                info = "Generate dikirim — poin dibekukan selama proses."
-            }.onFailure { error = it.message ?: "Generate video gagal." }
+                info = if (img) "Generate gambar dikirim — poin dibekukan selama proses."
+ else "Generate video dikirim — poin dibekukan selama proses."
+            }.onFailure { error = it.message ?: if (img) "Generate gambar gagal." else "Generate video gagal." }
             submitting = false
         }
     }
@@ -338,9 +407,15 @@ fun MaxAdzScreen(
                 }
             }
             Text(
-                "Video iklan AI dari prompt & foto produk — dikerjakan di balik layar oleh MaxAdz.",
+                "Video & gambar iklan AI dari prompt — dikerjakan di balik layar oleh MaxAdz. Pakai template siap pakai bila perlu.",
                 color = MzMuted, fontSize = 10.sp
             )
+            // ---- Tab: Video | Gambar | Template ----
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip("Video", genTab == "video") { switchTab("video") }
+                Chip("Gambar", genTab == "gambar") { switchTab("gambar") }
+                Chip("Template", genTab == "template") { switchTab("template") }
+            }
 
             if (loading) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
@@ -366,6 +441,93 @@ fun MaxAdzScreen(
             }
 
             if (!loading && opts != null) {
+                if (genTab == "template") {
+                    // ---- Tab Template: pilih template siap pakai ----
+                    if (templateName.isNotBlank()) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                                .background(MzAccent.copy(alpha = 0.12f))
+                                .border(1.dp, MzAccent, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Template: $templateName", color = MzAccent, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "Preset terisi di form — buka tab Video/Gambar untuk generate.",
+                                    color = MzMuted, fontSize = 9.sp
+                                )
+                            }
+                            Icon(
+                                Icons.Default.Close, "Lepas template",
+                                tint = MzMuted,
+                                modifier = Modifier.size(15.dp).clickable {
+                                    templateId = ""; templateName = ""; templateRefs = emptyList()
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    OptionLabel("TIPE")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("Semua", tplType == null) { tplType = null }
+                        Chip("Gambar", tplType == 1) { tplType = 1 }
+                        Chip("Video", tplType == 2) { tplType = 2 }
+                    }
+                    OptionLabel("KATEGORI")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("Semua", tplCategory == null) { tplCategory = null }
+                        tplCategories.forEach { c ->
+                            Chip(c.name, tplCategory == c.id) { tplCategory = c.id }
+                        }
+                    }
+                    if (tplLoading) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MzAccent, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
+                        }
+                    } else if (templates.isEmpty()) {
+                        Text("Belum ada template. Coba ubah kategori atau tipe.", color = MzMuted, fontSize = 10.sp)
+                    }
+                    templates.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { t ->
+                                TemplateCard(
+                                    t,
+                                    Modifier.weight(1f)
+                                ) {
+                                    if (tplLoading) return@TemplateCard
+                                    scope.launch {
+                                        tplLoading = true
+                                        runCatching { MaxAdzRepository.templateDetail(t.id) }
+                                            .onSuccess { d ->
+                                                if (d.prompt.isNotBlank()) prompt = d.prompt
+                                                if (d.modelId.isNotBlank()) {
+                                                    if (d.type == 1) imageModelId = d.modelId else modelId = d.modelId
+                                                }
+                                                if (d.ratio.isNotBlank()) ratio = d.ratio
+                                                if (d.quality.isNotBlank()) quality = d.quality
+                                                if (d.resolution.isNotBlank()) resolution = d.resolution
+                                                if (d.duration > 0) duration = d.duration
+                                                templateId = d.id.ifBlank { t.id }
+                                                templateName = d.name.ifBlank { t.name }
+                                                templateRefs = d.refImages
+                                                switchTab(if (d.type == 1) "gambar" else "video")
+                                                info = "Template \"${d.name.ifBlank { t.name }}\" diterapkan. Cek form lalu tekan Generate."
+                                                Toast(context, "Template diterapkan ✓")
+                                            }
+                                            .onFailure { error = it.message ?: "Gagal memuat detail template." }
+                                        tplLoading = false
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                } else {
                 // ---- Prompt ----
                 OutlinedTextField(
                     value = prompt,
@@ -385,6 +547,30 @@ fun MaxAdzScreen(
                     ),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
                 )
+
+                // ---- Badge template yang sedang diterapkan ----
+                if (templateName.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(MzAccent.copy(alpha = 0.12f))
+                            .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Template: $templateName", color = MzAccent, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Default.Close, "Lepas template",
+                            tint = MzMuted,
+                            modifier = Modifier.size(14.dp).clickable {
+                                templateId = ""; templateName = ""; templateRefs = emptyList()
+                            }
+                        )
+                    }
+                }
 
                 // ---- Foto referensi ----
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,29 +614,41 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // ---- Model ----
-                OptionLabel("MODEL")
+                // ---- Model (per jenis generate) ----
+                OptionLabel(if (genTab == "gambar") "MODEL GAMBAR" else "MODEL VIDEO")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    opts.models.forEach { m ->
-                        Chip(m.name.ifBlank { "Default" }, m.id == modelId) { modelId = m.id }
+                    (if (genTab == "gambar") opts.imageModels else opts.models).forEach { m ->
+                        val mid = m.id
+                        Chip(m.name.ifBlank { "Default" }, mid == (if (genTab == "gambar") imageModelId else modelId)) {
+                            if (genTab == "gambar") imageModelId = mid else modelId = mid
+                        }
                     }
                 }
 
-                // ---- Rasio / Resolusi / Durasi ----
+                // ---- Rasio / Resolusi / Durasi (video) · Rasio + Kualitas (gambar) ----
                 OptionLabel("RASIO")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    opts.ratios.forEach { r -> Chip(r, r == ratio) { ratio = r } }
+                    (if (genTab == "gambar") opts.imageRatios else opts.ratios).forEach { r ->
+                        Chip(r, r == ratio) { ratio = r }
+                    }
                 }
-                OptionLabel("RESOLUSI")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    opts.resolutions.forEach { r -> Chip(r, r == resolution) { resolution = r } }
-                }
-                if (opts.durations.size > 1) {
-                    OptionLabel("DURASI")
+                if (genTab == "gambar") {
+                    OptionLabel("KUALITAS")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        opts.durations.forEach { d ->
-                            Chip("${d} dtk", duration == d || (duration == null && d == opts.durations.first())) {
-                                duration = if (duration == d) null else d
+                        opts.qualities.forEach { q -> Chip(q, q == quality) { quality = q } }
+                    }
+                } else {
+                    OptionLabel("RESOLUSI")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        opts.resolutions.forEach { r -> Chip(r, r == resolution) { resolution = r } }
+                    }
+                    if (opts.durations.size > 1) {
+                        OptionLabel("DURASI")
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            opts.durations.forEach { d ->
+                                Chip("${d} dtk", duration == d || (duration == null && d == opts.durations.first())) {
+                                    duration = if (duration == d) null else d
+                                }
                             }
                         }
                     }
@@ -499,7 +697,10 @@ fun MaxAdzScreen(
                         } else {
                             Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("GENERATE VIDEO", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                if (genTab == "gambar") "GENERATE GAMBAR" else "GENERATE VIDEO",
+                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black
+                            )
                         }
                     }
                 }
@@ -519,7 +720,10 @@ fun MaxAdzScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(color = MzAccent, strokeWidth = 2.5.dp, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Video sedang dibuat di MaxAdz…", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (genTab == "gambar") "Gambar sedang dibuat di MaxAdz…" else "Video sedang dibuat di MaxAdz…",
+                                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                                )
                             }
                             Text(
                                 "Biasanya 1–10 menit tergantung model. Boleh tinggalkan halaman ini — buka lagi untuk melihat hasilnya.",
@@ -538,7 +742,15 @@ fun MaxAdzScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (rec.success && rec.resultUrl.isNotBlank()) {
-                                MzVideoPlayer(rec.resultUrl)
+                                if (rec.isImage) {
+                                    CoverImage(
+                                        rec.resultUrl,
+                                        Modifier.fillMaxWidth().aspectRatio(ratioFloat(rec.ratio))
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                } else {
+                                    MzVideoPlayer(rec.resultUrl)
+                                }
                                 Text(
                                     rec.prompt.ifBlank { prompt }.take(220),
                                     color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, maxLines = 4,
@@ -571,7 +783,10 @@ fun MaxAdzScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.History, null, tint = MzMuted, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("RIWAYAT VIDEO", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text(
+                        if (genTab == "gambar") "RIWAYAT GAMBAR" else "RIWAYAT VIDEO",
+                        color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black
+                    )
                     Spacer(Modifier.weight(1f))
                     if (historyLoading) {
                         CircularProgressIndicator(color = MzAccent, strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
@@ -584,7 +799,11 @@ fun MaxAdzScreen(
                     }
                 }
                 if (history.isEmpty()) {
-                    Text("Belum ada video. Hasil generate akan muncul di sini.", color = MzMuted, fontSize = 10.sp)
+                    Text(
+                        if (genTab == "gambar") "Belum ada gambar. Hasil generate akan muncul di sini."
+                        else "Belum ada video. Hasil generate akan muncul di sini.",
+                        color = MzMuted, fontSize = 10.sp
+                    )
                 }
                 history.forEach { item ->
                     HistoryRow(item) {
@@ -597,6 +816,7 @@ fun MaxAdzScreen(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
+                } // else (tab Video/Gambar)
             }
         }
     }
@@ -649,6 +869,52 @@ private fun MzVideoPlayer(url: String) {
     )
 }
 
+/** Kartu template di tab Template (cover + nama + tipe + likes). */
+@Composable
+private fun TemplateCard(t: MaxAdzTemplate, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MzPanel)
+            .border(1.dp, MzLine, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+    ) {
+        if (t.coverUrl.isNotBlank()) {
+            CoverImage(t.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f))
+        } else {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f).background(MzField),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(22.dp)) }
+        }
+        Column(Modifier.padding(8.dp)) {
+            Text(
+                t.name.ifBlank { "Template" },
+                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(if (t.type == 1) MzAccent.copy(alpha = 0.2f) else Color(0xFF3D6BFF).copy(alpha = 0.2f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        if (t.type == 1) "GAMBAR" else "VIDEO",
+                        color = if (t.type == 1) MzAccent else Color(0xFF7EA2FF),
+                        fontSize = 8.sp, fontWeight = FontWeight.Black
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text("♥ ${t.likes}", color = MzMuted, fontSize = 9.sp)
+            }
+        }
+    }
+}
+
 @Composable
 private fun HistoryRow(item: MaxAdzRecord, onClick: () -> Unit) {
     val (statusColor, statusLabel) = when {
@@ -669,7 +935,12 @@ private fun HistoryRow(item: MaxAdzRecord, onClick: () -> Unit) {
             Box(
                 Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(MzField),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Default.Movie, null, tint = MzMuted, modifier = Modifier.size(16.dp)) }
+            ) {
+                Icon(
+                    if (item.isImage) Icons.Default.Image else Icons.Default.Movie,
+                    null, tint = MzMuted, modifier = Modifier.size(16.dp)
+                )
+            }
         }
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
@@ -680,8 +951,10 @@ private fun HistoryRow(item: MaxAdzRecord, onClick: () -> Unit) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    listOf(item.modelName, item.ratio, item.resolution).filter { it.isNotBlank() }
-                        .joinToString(" · ").ifBlank { "video" },
+                    (if (item.isImage) listOf(item.modelName, item.ratio, item.quality)
+                    else listOf(item.modelName, item.ratio, item.resolution))
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ").ifBlank { if (item.isImage) "gambar" else "video" },
                     color = MzMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(prettyDate(item.createdAt), color = MzMuted, fontSize = 9.sp)

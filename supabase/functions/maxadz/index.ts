@@ -4,9 +4,10 @@
 // POST JSON { action, ... } (Authorization: Bearer <JWT user FLOWGEN>):
 //   Staff (owner/admin) — Admin Center → Provider → MaxAdz:
 //     accounts                      → daftar akun (tanpa password/token)
-//     create {label,email,password,verification_code?,purpose?}
+//     create {label,email,password,verification_code?,purpose?,invite_code?}
 //                                   → tanpa kode: uji login lalu simpan akun;
-//                                     purpose=register + kode: daftar via OTP;
+//                                     purpose=register + kode: daftar via OTP
+//                                     (invite_code opsional);
 //                                     purpose=reset + kode: reset password via
 //                                     OTP lalu login (untuk akun lupa password)
 //     send_code {email,purpose}     → kirim kode OTP email MaxAdz
@@ -27,8 +28,13 @@
 //     status {record_id,account_id?}
 //                                   → detail record (0=berjalan 1=sukses 2=gagal);
 //                                     account_id = akun pemilik record (wajib saat multi-akun)
-//     list {page_num?,page_size?,status?}
-//                                   → riwayat type=video, DIGABUNG dari semua akun aktif
+//     list {page_num?,page_size?,type?}
+//                                   → riwayat DIGABUNG dari semua akun aktif;
+//                                     type 1=gambar 2=video (default video)
+//     template_categories           → kategori template → {categories}
+//     templates {page_num?,page_size?,type?,category_id?,keyword?}
+//                                   → daftar template terbit → {templates}
+//     template_detail {template_id} → detail template (preset form) → {template}
 //     upload {image_base64,mime?}   → upload gambar referensi → {url}
 //     points                        → saldo poin akun terpilih
 //
@@ -319,13 +325,16 @@ async function adminCreate(body: Record<string, unknown>): Promise<unknown> {
   const label = requireStr(body.label, "Label akun", 80);
   const email = requireStr(body.email, "Email", 320);
   const password = requireStr(body.password, "Password", 200);
-  const code = typeof body.verification_code === "string" ? body.verification_code.trim() : "";
+    const code = typeof body.verification_code === "string" ? body.verification_code.trim() : "";
   const purpose = body.purpose === "register" ? "register" : "reset";
+  const inviteCode = typeof body.invite_code === "string" ? body.invite_code.trim() : "";
 
   let login: Record<string, unknown>;
   if (code) {
     if (purpose === "register") {
-      login = await mxCred("/auth/email/register", { email, password, verificationCode: code }, 60_000) as Record<string, unknown>;
+      const reg: Record<string, unknown> = { email, password, verificationCode: code };
+      if (inviteCode) reg.inviteCode = inviteCode;
+      login = await mxCred("/auth/email/register", reg, 60_000) as Record<string, unknown>;
     } else {
       await mxCred("/auth/email/password/reset", { email, verificationCode: code, newPassword: password }, 60_000);
       login = await mxLogin(email, password);
@@ -457,6 +466,7 @@ async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
   const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2) };
   if (body.model_id) payload.modelId = String(body.model_id);
   if (body.ratio) payload.ratio = String(body.ratio);
+  if (body.quality) payload.quality = String(body.quality);
   if (body.resolution) payload.resolution = String(body.resolution);
   if (body.duration != null) payload.duration = Number(body.duration);
   if (body.ref_image_count != null) payload.refImageCount = Number(body.ref_image_count);
@@ -471,8 +481,10 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
   const payload: Record<string, unknown> = { mode: Number(body.mode ?? 2), prompt };
   if (body.model_id) payload.modelId = String(body.model_id);
   if (body.ratio) payload.ratio = String(body.ratio);
+  if (body.quality) payload.quality = String(body.quality);
   if (body.resolution) payload.resolution = String(body.resolution);
   if (body.duration != null) payload.duration = Number(body.duration);
+  if (body.template_id) payload.templateId = String(body.template_id);
   if (Array.isArray(body.ref_images) && body.ref_images.length) {
     payload.refImages = body.ref_images.slice(0, 10).map((u, i) => ({
       imageUrl: String(u), sortOrder: i, name: `Gambar ${i + 1}`,
@@ -521,6 +533,7 @@ async function userStatus(body: Record<string, unknown>): Promise<unknown> {
     record: {
       id: String(pick("id", "recordId") ?? recordId),
       account_id: acc.id,
+      type: typeof r.type === "number" ? r.type : 2,
       status: Number.isFinite(status) ? status : 0,
       prompt: String(pick("prompt") ?? ""),
       result_url: pick("resultUrl", "result_url", "videoUrl"),
@@ -528,6 +541,7 @@ async function userStatus(body: Record<string, unknown>): Promise<unknown> {
       error_msg: pick("errorMsg", "error_msg", "errorMessage"),
       model_name: pick("modelName", "model_name"),
       ratio: pick("ratio"),
+      quality: pick("quality"),
       resolution: pick("resolution"),
       duration: pick("duration"),
       created_at: pick("createdAt", "created_at"),
@@ -540,7 +554,8 @@ async function userList(body: Record<string, unknown>): Promise<unknown> {
   const payload: Record<string, unknown> = {
     pageNum: Math.max(1, Number(body.page_num ?? 1) || 1),
     pageSize,
-    type: 2, // video
+    // type: 1=gambar 2=video; tanpa kiriman → default video (kompatibel lama).
+    type: body.type != null ? Number(body.type) : 2,
   };
   if (body.status != null) payload.status = Number(body.status);
   // Riwayat = gabungan SEMUA akun aktif (record bersifat per-akun di MaxAdz).
@@ -567,6 +582,7 @@ async function userList(body: Record<string, unknown>): Promise<unknown> {
         all.push({
           id: String(pick("id") ?? ""),
           account_id: acc.id,
+          type: typeof r.type === "number" ? r.type : 2,
           status: typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? 0),
           prompt: String(pick("prompt") ?? ""),
           result_url: pick("resultUrl", "result_url"),
@@ -574,6 +590,7 @@ async function userList(body: Record<string, unknown>): Promise<unknown> {
           error_msg: pick("errorMsg", "error_msg"),
           model_name: pick("modelName", "model_name"),
           ratio: pick("ratio"),
+          quality: pick("quality"),
           resolution: pick("resolution"),
           duration: pick("duration"),
           created_at: pick("createdAt", "created_at"),
@@ -614,6 +631,37 @@ async function userUpload(body: Record<string, unknown>): Promise<unknown> {
   const url = String(data?.url ?? "");
   if (!url.startsWith("http")) throw new HttpError("Upload gambar referensi gagal.", 502);
   return { url };
+}
+
+// ---- Template (创作模板: kategori, daftar, detail) ----
+/** Kategori template — endpoint publik, tanpa token. */
+async function userTemplateCategories(): Promise<unknown> {
+  const data = await mxCall("/creation/template/category/list", { timeoutMs: 30_000 });
+  return { categories: Array.isArray(data) ? data : [] };
+}
+
+/** Daftar template terbit (type: 1=gambar 2=video, categoryId?, keyword?). */
+async function userTemplates(body: Record<string, unknown>): Promise<unknown> {
+  const payload: Record<string, unknown> = {
+    pageNum: Math.max(1, Number(body.page_num ?? 1) || 1),
+    pageSize: Math.min(100, Math.max(1, Number(body.page_size ?? 24) || 24)),
+  };
+  if (body.type != null) payload.type = Number(body.type);
+  if (body.category_id != null) payload.categoryId = Number(body.category_id);
+  if (typeof body.keyword === "string" && body.keyword.trim()) payload.keyword = body.keyword.trim();
+  const acc = await pickAccount();
+  const data = await withToken(acc, (t) =>
+    mxCall("/creation/template/list", { method: "POST", body: payload, token: t, timeoutMs: 30_000 }));
+  return { templates: data ?? {} };
+}
+
+/** Detail template (preset prompt/model/ratio/duration — diisi ke form generate). */
+async function userTemplateDetail(body: Record<string, unknown>): Promise<unknown> {
+  const id = requireStr(body.template_id, "template_id", 64);
+  const acc = await pickAccount();
+  const data = await withToken(acc, (t) =>
+    mxCall(`/creation/template/${encodeURIComponent(id)}`, { token: t, timeoutMs: 30_000 }));
+  return { template: data ?? {} };
 }
 
 // ------------------------------------------------------------------- entry ---
@@ -690,6 +738,15 @@ async function handle(req: Request): Promise<Response> {
       case "upload":
         if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
         return json(await userUpload(body));
+      case "template_categories":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userTemplateCategories());
+      case "templates":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userTemplates(body));
+      case "template_detail":
+        if (!canGenerate) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
+        return json(await userTemplateDetail(body));
       default:
         return json({ error: `Aksi tidak dikenal: ${action || "(kosong)"}` }, 400);
     }
