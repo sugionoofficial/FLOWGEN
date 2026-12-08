@@ -45,6 +45,10 @@ internal object MaxAdzMediaPrep {
 
     private fun Double.roundTenth(): Double = Math.round(this * 10) / 10.0
 
+    /** Nilai angka pada [key]; 0 bila tidak ada (mis. KEY_DURATION jarang terisi). */
+    private fun MediaFormat.getLongOrZero(key: String): Long =
+        if (containsKey(key)) runCatching { getLong(key) }.getOrDefault(0L) else 0L
+
     /** true bila berkas video punya trek audio (AAC/Opus/…). */
     fun hasAudio(file: File): Boolean = runCatching {
         val ex = MediaExtractor()
@@ -133,7 +137,7 @@ internal object MaxAdzMediaPrep {
                 if (!vEx.advance()) break
             }
             // Audio dipotong sepanjang video agar hasil tidak "menggantung".
-            val videoUs = vEx.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val videoUs = vFormat.getLongOrZero(MediaFormat.KEY_DURATION).takeIf { it > 0 } ?: Long.MAX_VALUE
             var aBase = -1L
             while (true) {
                 val size = aEx.readSampleData(buf, 0)
