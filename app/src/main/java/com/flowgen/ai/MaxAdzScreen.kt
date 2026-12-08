@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -326,6 +327,10 @@ fun MaxAdzScreen(
     var tplDetailError by remember { mutableStateOf("") }
     /** Penanda referensi yang ditambahkan otomatis, supaya bisa dilepas lagi. */
     var autoTags by remember { mutableStateOf<List<String>>(emptyList()) }
+    /** Link TikTok/Facebook untuk video referensi + status unduhannya. */
+    var refVideoUrl by remember { mutableStateOf("") }
+    var refVideoUrlFor by remember { mutableStateOf<String?>(null) }
+    var refVideoUrlBusy by remember { mutableStateOf(false) }
     /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
     var overlayDismissed by remember { mutableStateOf(false) }
 
@@ -593,6 +598,81 @@ fun MaxAdzScreen(
         if (uri != null) pickRefVideo(uri)
     }
 
+    /**
+     * Video hasil unduhan link TikTok/Facebook (WebView layanan) → video referensi.
+     * Format AV1/VP9 dikonversi ke H.264 agar bisa diputar & diterima MaxAdz.
+     */
+    fun importRefVideo(uri: Uri, url: String) {
+        scope.launch {
+            refVideoUrlBusy = true
+            info = "Menyiapkan video referensi dari link…"
+            // Video panjang (TikTok/FB sering > 60 MB) dipendekkan dulu di HP.
+            playingLabel = "Menyiapkan video referensi…"
+            overlayDismissed = false
+            val r = runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    buildList {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.File(context.cacheDir, "maxadz-import-src-${System.currentTimeMillis()}.mp4")
+                            out.outputStream().use { o -> input.copyTo(o, 256 * 1024) }
+                            add(out)
+                        }
+                    }
+                }.firstOrNull() ?: error("Video hasil unduhan tidak bisa dibaca.")
+                try {
+                    val mime = MotionUrlSource.videoMime(raw)
+                    val mp4 = if (mime.isNotBlank() && !MotionUrlSource.isCompatibleMime(mime)) {
+                        playingLabel = "Mengubah ${MotionUrlSource.codecLabel(mime)} → MP4 H.264…"
+                        require(MotionTranscoder.canDecode(mime)) {
+                            "Video berformat ${MotionUrlSource.codecLabel(mime)} dan HP ini tidak bisa mengonversinya. Pilih video lain."
+                        }
+                        val converted = java.io.File(context.cacheDir, "maxadz-import-h264-${System.currentTimeMillis()}.mp4")
+                        withContext(Dispatchers.IO) { MotionTranscoder.toH264(raw, converted, { }) }
+                        raw.delete()
+                        converted
+                    } else raw
+                    if (mp4.length() > REF_VIDEO_MAX_BYTES) {
+                        error(
+                            "Video ${mp4.length() / 1048576} MB, melebihi batas 60 MB. " +
+                                "Pakai video yang lebih pendek (≤ 30 detik) lalu coba lagi."
+                        )
+                    }
+                    MaxAdzRef(
+                        bytes = withContext(Dispatchers.IO) { mp4.readBytes() },
+                        mime = "video/mp4",
+                        name = "ref-${System.currentTimeMillis()}.mp4",
+                        isVideo = true,
+                        preview = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val mmr = android.media.MediaMetadataRetriever()
+                                try {
+                                    mmr.setDataSource(mp4.absolutePath)
+                                    mmr.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                } finally { mmr.release() }
+                            }.getOrNull()
+                        },
+                        label = context.displayName(uri).let { if (it == "berkas") "video dari link" else it },
+                        fromUrl = url
+                    )
+                } finally {
+                    runCatching { if (raw.exists()) raw.delete() }
+                }
+            }
+            playingLabel = ""
+            refVideoUrlBusy = false
+            r.onSuccess {
+                refVideo = it
+                refVideoUrl = ""
+                error = ""
+                syncTags()
+                info = "Video referensi dari link siap — dirujuk @video1, frame acuannya diambil saat generate."
+            }.onFailure {
+                error = it.message ?: "Video dari link tidak bisa dipakai."
+                info = ""
+            }
+        }
+    }
+
     fun generate() {
         if (!hasActiveSubscription) { onRequireSubscription(); return }
         val img = genTab == "gambar"
@@ -852,21 +932,58 @@ fun MaxAdzScreen(
                         )
                     }
                     if (templateRefs.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Foto dari template — bisa dilepas bila tidak ingin hasil meniru template.",
+                                color = MzMuted, fontSize = 9.sp, modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "HAPUS SEMUA", color = MzRed, fontSize = 9.sp, fontWeight = FontWeight.Black,
+                                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                    .border(1.dp, MzRed.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        // Foto template dilepas; preset prompt/model tetap ada.
+                                        templateRefs = emptyList()
+                                        syncTags()
+                                        info = "Foto template dilepas — prompt & preset tetap terpasang."
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             templateRefs.forEachIndexed { tplIndex, url ->
-                                Box(
-                                    Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
-                                        .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                ) {
-                                    CoverImage(url, Modifier.fillMaxSize())
+                                Box(Modifier.size(56.dp)) {
                                     Box(
-                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                            .background(Color.Black.copy(alpha = 0.55f)),
+                                        Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                    ) {
+                                        CoverImage(url, Modifier.fillMaxSize())
+                                        Box(
+                                            Modifier.align(Alignment.BottomStart)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                MaxAdzRefTags.imageTag(tplIndex),
+                                                color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+                                    // Hapus satu foto template — nomor penanda lain ikut bergeser.
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(18.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                templateRefs = templateRefs.filterIndexed { i, _ -> i != tplIndex }
+                                                syncTags()
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            MaxAdzRefTags.imageTag(tplIndex),
-                                            color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                        Icon(
+                                            Icons.Default.Close, "Hapus foto template ${tplIndex + 1}",
+                                            tint = Color.White, modifier = Modifier.size(11.dp)
                                         )
                                     }
                                 }
@@ -957,6 +1074,14 @@ fun MaxAdzScreen(
                                     .background(Color(0xFF3D6BFF).copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) { Icon(Icons.Default.Movie, null, tint = Color(0xFF7EA2FF), modifier = Modifier.size(17.dp)) }
+                            val thumb = video.preview
+                            if (thumb != null) {
+                                Image(
+                                    thumb.asImageBitmap(), contentDescription = null,
+                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(7.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     video.label.ifBlank { "Video referensi" }, color = Color.White,
@@ -964,7 +1089,8 @@ fun MaxAdzScreen(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "${video.sizeText} · dirujuk @video1 · 2 frame acuan diambil saat generate",
+                                    "${video.sizeText}" + (if (video.fromUrl.isNotBlank()) " · dari link" else "") +
+                                        " · dirujuk @video1 · 2 frame acuan diambil saat generate",
                                     color = MzMuted, fontSize = 9.sp
                                 )
                             }
@@ -978,7 +1104,7 @@ fun MaxAdzScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                    .clickable { videoPicker.launch(arrayOf("video/*")) }
+                                    .clickable(enabled = !refVideoUrlBusy) { videoPicker.launch(arrayOf("video/*")) }
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -989,8 +1115,61 @@ fun MaxAdzScreen(
                             Spacer(Modifier.weight(1f))
                             Text("MP4 · maks 60 MB", color = MzMuted, fontSize = 9.sp)
                         }
+                        // ---- Dari link TikTok / Facebook ----
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = refVideoUrl,
+                                onValueChange = { refVideoUrl = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                enabled = !refVideoUrlBusy,
+                                leadingIcon = {
+                                    Icon(Icons.Default.Link, null, tint = MzMuted, modifier = Modifier.size(15.dp))
+                                },
+                                placeholder = {
+                                    Text("…atau tempel link TikTok / Facebook / .mp4", color = MzMuted.copy(alpha = 0.7f), fontSize = 10.sp)
+                                },
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, color = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF7EA2FF),
+                                    unfocusedBorderColor = MzLine,
+                                    focusedContainerColor = MzField,
+                                    unfocusedContainerColor = MzField,
+                                    cursorColor = Color(0xFF7EA2FF)
+                                )
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (refVideoUrl.trim().startsWith("http") && !refVideoUrlBusy)
+                                            Brush.linearGradient(listOf(Color(0xFF3D6BFF), Color(0xFF7EA2FF)))
+                                        else Brush.linearGradient(listOf(MzField, MzField))
+                                    )
+                                    .clickable(enabled = refVideoUrl.trim().startsWith("http") && !refVideoUrlBusy) {
+                                        refVideoUrlFor = MotionUrlSource.extractUrl(refVideoUrl)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (refVideoUrlBusy) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(13.dp))
+                                } else {
+                                    Text("AMBIL", color = if (refVideoUrl.trim().startsWith("http")) Color.White else MzMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
+                        if (refVideoUrl.isNotBlank()) {
+                            Text(
+                                if (!refVideoUrl.trim().startsWith("http")) "Link tidak dikenali — tempel link TikTok/Facebook atau URL video yang diawali https://"
+                                else "Terdeteksi: " + (MotionUrlSource.detect(MotionUrlSource.extractUrl(refVideoUrl))?.label ?: "link video langsung") + " · diunduh lalu diubah ke MP4 H.264",
+                                color = if (!refVideoUrl.trim().startsWith("http")) MzRed else MzMuted,
+                                fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
-                            "Video acuan gerakan/adegan. MaxAdz belum menerima video mentah — aplikasi mengirim 2 frame terbaiknya sebagai acuan.",
+                            "Video acuan gerakan/adegan. MaxAdz belum menerima video mentah — aplikasi mengirim 2 frame terbaiknya sebagai acuan. Video dari link berformat AV1/VP9 diubah otomatis ke H.264; batas 60 MB.",
                             color = MzMuted, fontSize = 9.sp
                         )
                     }
@@ -1305,15 +1484,37 @@ fun MaxAdzScreen(
         }
 
         // ---- Overlay loading premium (proses generate) ----
-        if ((submitting || generating) && !overlayDismissed) {
+        if ((submitting || generating || refVideoUrlBusy) && !overlayDismissed) {
             PremiumGeneratingOverlay(
-                title = if (submitting) "Menyiapkan permintaan" else if (genTab == "gambar") "Melukis gambar iklan" else "Merender video iklan",
+                title = when {
+                    refVideoUrlBusy -> "Menyiapkan video referensi"
+                    submitting -> "Menyiapkan permintaan"
+                    genTab == "gambar" -> "Melukis gambar iklan"
+                    else -> "Merender video iklan"
+                },
                 stage = playingLabel.ifBlank {
-                    if (submitting) "Mengunggah referensi & memvalidasi model…"
-                    else "Antrian MaxAdz · hasil muncul otomatis di bawah"
+                    when {
+                        refVideoUrlBusy -> "Memeriksa format video · konversi H.264 bila perlu"
+                        submitting -> "Mengunggah referensi & memvalidasi model…"
+                        else -> "Antrian MaxAdz · hasil muncul otomatis di bawah"
+                    }
                 },
                 points = estimate?.points,
                 onDismiss = { overlayDismissed = true }
+            )
+        }
+
+        // ---- Unduh video referensi dari link (TikTok / Facebook / mp4) ----
+        refVideoUrlFor?.let { url ->
+            MotionUrlDownloadDialog(
+                url = url,
+                // Browser layanan hanya terlihat untuk staf dengan mode layar Google Flow ON.
+                showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
+                onDone = { uri, name ->
+                    refVideoUrlFor = null
+                    importRefVideo(uri, url)
+                },
+                onCancel = { refVideoUrlFor = null }
             )
         }
 
