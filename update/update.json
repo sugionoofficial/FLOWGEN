@@ -1,11 +1,11 @@
 {
-  "versionCode": 138,
-  "versionName": "0.5.25",
+  "versionCode": 139,
+  "versionName": "0.5.26",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center: tambah akun MaxAdz kini lewat kartu login situs resmi (WebView) — login seperti biasa, sesi otomatis divalidasi lalu disimpan ke Supabase. Metode password & OTP email tetap tersedia.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.25/flowgen-0.5.25.apk",
-  "sha256": "8bd9f5e81736a6933b343f04ad7cfad42ac49e2c578f64059c8e7456e85d3136",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.25",
-  "updatedAt": "2026-12-07T20:20:00Z"
+  "releaseNotes": "Perbaikan kartu login MaxAdz: halaman situs kini tampil (perbaikan blank putih — SSL, cookie, JavaScript), status muat terlihat jelas.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.26/flowgen-0.5.26.apk",
+  "sha256": "2a918a7154066ae002d5c95d78764fea7cabe7c743d7a652dc29cb0b54f0dff5",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.26",
+  "updatedAt": "2026-12-08T07:05:00Z"
 }
