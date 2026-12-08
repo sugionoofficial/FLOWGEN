@@ -1,11 +1,11 @@
 {
-  "versionCode": 144,
-  "versionName": "0.5.31",
+  "versionCode": 145,
+  "versionName": "0.5.32",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Template MaxAdz kini dibuka sebagai kartu mengambang: ketuk kartu template → video contohnya langsung autoplay, lalu tekan GUNAKAN untuk langsung masuk ke halaman generate video/gambar dengan preset (prompt, model, rasio, kualitas, foto acuan) sudah terisi. Penanda referensi juga selalu sinkron: @gambar1, @gambar2, … dan @video1 mengikuti referensi yang terpasang, otomatis digeser saat referensi dihapus, dan dirapikan sebelum generate.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.31/flowgen-0.5.31.apk",
-  "sha256": "a2f5c1203bdbe6a3d19f265bcee2cd418aee56a99505b589469d6a8c4d2f416d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.31",
-  "updatedAt": "2026-12-08T13:50:30Z"
+  "releaseNotes": "Foto bawaan template MaxAdz sekarang bisa dihapus di halaman generate (satu per satu atau HAPUS SEMUA) tanpa kehilangan preset prompt/model, jadi hasil tidak lagi dipaksa meniru template. Generate video kini menerima video referensi dari link TikTok/Facebook (atau URL .mp4) langsung dari kolom link, dikonversi otomatis ke MP4 H.264. Riwayat MaxAdz tidak lagi tampil dobel, dan aplikasi tidak crash lagi saat membuka menu History.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.32/flowgen-0.5.32.apk",
+  "sha256": "30faaee6de6e2dabd27f76fc37adc397a91463be6cd2f8a224de30ce8c3a895f",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.32",
+  "updatedAt": "2026-12-08T14:09:53Z"
 }
