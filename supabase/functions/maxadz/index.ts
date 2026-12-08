@@ -736,7 +736,14 @@ async function userVideoFrames(body: Record<string, unknown>): Promise<unknown> 
   const frames = rawFrames.map((raw) => {
     const f = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
     const url = String(f.url ?? f.imageUrl ?? "");
-    return { url, timestamp_sec: Number(f.timestampSec ?? f.timestamp_sec ?? 0) };
+    // Bentuk respons tidak dijanjikan stabil: durasi/timestamp bisa dalam
+    // detik (timestampSec) atau milidetik (timestampMs / *Millis).
+    const sec = f.timestampSec ?? f.timestamp_sec;
+    const ms = f.timestampMs ?? f.timestamp_ms ?? f.timeMillis ?? f.timestampMillis ?? f.timeMs;
+    const timestamp_sec = typeof sec === "number"
+      ? sec
+      : typeof ms === "number" ? ms / 1000 : 0;
+    return { url, timestamp_sec };
   }).filter((f) => f.url.startsWith("http"));
   if (!frames.length) {
     throw new HttpError(

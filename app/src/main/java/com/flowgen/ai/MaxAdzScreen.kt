@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,6 +89,7 @@ import com.flowgen.ai.account.MaxAdzRef
 import com.flowgen.ai.account.MaxAdzRepository
 import com.flowgen.ai.account.MaxAdzTemplate
 import com.flowgen.ai.account.MaxAdzTemplateCategory
+import com.flowgen.ai.account.MaxAdzTemplateDetail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -316,10 +318,21 @@ fun MaxAdzScreen(
     var playingLabel by remember { mutableStateOf("") }
     /** Dropdown pemilihan model (premium). */
     var modelMenuOpen by remember { mutableStateOf(false) }
+    /** Template yang diketuk → kartu mengambang pratinjau (video autoplay). */
+    var tplPreview by remember { mutableStateOf<MaxAdzTemplate?>(null) }
+    /** Detail template di dalam kartu mengambang (null = masih memuat). */
+    var tplDetail by remember { mutableStateOf<MaxAdzTemplateDetail?>(null) }
+    var tplDetailLoading by remember { mutableStateOf(false) }
+    var tplDetailError by remember { mutableStateOf("") }
+    /** Penanda referensi yang ditambahkan otomatis, supaya bisa dilepas lagi. */
+    var autoTags by remember { mutableStateOf<List<String>>(emptyList()) }
     /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
     var overlayDismissed by remember { mutableStateOf(false) }
 
-    BackHandler { onBack() }
+    // Tombol kembali: tutup kartu mengambang dulu, baru keluar halaman.
+    BackHandler {
+        if (tplPreview != null) { tplPreview = null; tplDetail = null } else onBack()
+    }
 
     fun loadBootstrap() {
         scope.launch {
@@ -369,6 +382,102 @@ fun MaxAdzScreen(
         }.onSuccess { templates = it.first }
             .onFailure { error = it.message ?: "Gagal memuat template." }
         tplLoading = false
+    }
+
+    // ---- Penanda referensi otomatis: @gambar1… / @video1 ----------------------
+    /** Singkronkan penanda di prompt dengan referensi yang benar-benar terpasang. */
+    fun syncTags() {
+        val imgs = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX)
+        // Video referensi hanya berlaku di tab Video — tab Gambar memakai fotonya saja.
+        val vids = if (genTab == "video" && refVideo != null) 1 else 0
+        if (prompt.isNotBlank()) prompt = MaxAdzRefTags.normalize(prompt, imgs, vids)
+        autoTags = MaxAdzRefTags.tags(imgs, vids)
+    }
+
+    /** Tambahkan penanda [tag] di kursor/akhir prompt (dipakai tombol penanda). */
+    fun insertTag(tag: String) {
+        val p = prompt.trimEnd()
+        prompt = when {
+            p.isEmpty() -> tag
+            MaxAdzRefTags.present(p).contains(tag) -> p
+            else -> "$p $tag "
+        }
+    }
+
+    /**
+     * Terapkan preset template ke form. [templateImages] = foto referensi dari
+     * template (menggantikan foto template sebelumnya, foto milik pengguna tetap).
+     */
+    fun applyTemplate(
+        type: Int,
+        id: String,
+        name: String,
+        templatePrompt: String,
+        model: String,
+        tRatio: String,
+        tQuality: String,
+        tResolution: String,
+        tDuration: Int,
+        templateImages: List<String>
+    ) {
+        val isImage = type == 1
+        val shownName = name.ifBlank { "Template" }
+        templateId = id
+        templateName = shownName
+        // Foto acuan milik pengguna tetap; foto dari template diganti yang baru.
+        // Referensi template ditaruh paling depan, jadi penandanya @gambar1… dst.
+        templateRefs = templateImages.filter { it.startsWith("http") }
+            .take((REF_IMAGE_MAX - refImages.size).coerceAtLeast(0))
+        if (templatePrompt.isNotBlank()) prompt = templatePrompt
+        if (model.isNotBlank()) {
+            if (isImage) imageModelId = model else modelId = model
+        }
+        if (tRatio.isNotBlank()) ratio = tRatio
+        if (isImage) {
+            if (tQuality.isNotBlank()) quality = tQuality
+        } else {
+            if (tResolution.isNotBlank()) resolution = tResolution
+            if (tDuration > 0) duration = tDuration
+        }
+        error = ""; estimate = null
+        genTab = if (isImage) "gambar" else "video"
+        syncTags()
+        refreshHistory()
+        info = "Template \"$shownName\" terpasang — cek form lalu tekan Generate."
+        Toast(context, "Template siap dipakai ✓")
+    }
+
+    fun openTemplatePreview(t: MaxAdzTemplate) {
+        tplPreview = t
+        tplDetail = null
+        tplDetailError = ""
+        tplDetailLoading = true
+        scope.launch {
+            runCatching { MaxAdzRepository.templateDetail(t.id) }
+                .onSuccess { tplDetail = it }
+                .onFailure { tplDetailError = it.message ?: "Gagal memuat detail template." }
+            tplDetailLoading = false
+        }
+    }
+
+    /** "Gunakan" di kartu mengambang → langsung ke halaman generate yang sesuai. */
+    fun useTemplatePreview() {
+        val t = tplPreview ?: return
+        val d = tplDetail
+        applyTemplate(
+            type = d?.type?.takeIf { it == 1 || it == 2 } ?: t.type,
+            id = d?.id?.ifBlank { t.id } ?: t.id,
+            name = d?.name?.ifBlank { t.name } ?: t.name,
+            templatePrompt = d?.prompt.orEmpty(),
+            model = d?.modelId.orEmpty(),
+            tRatio = d?.ratio.orEmpty(),
+            tQuality = d?.quality.orEmpty(),
+            tResolution = d?.resolution.orEmpty(),
+            tDuration = d?.duration ?: 0,
+            templateImages = d?.refImages.orEmpty()
+        )
+        tplPreview = null
+        tplDetail = null
     }
 
     // Ganti tab → rapikan pilihan rasio agar tetap valid untuk jenis generate itu.
@@ -441,6 +550,8 @@ fun MaxAdzScreen(
 
     val opts = options
     val generating = pendingId != null
+    /** Video referensi hanya berlaku di tab Video — tab Gambar memakai fotonya saja. */
+    val hasVideoRef = genTab == "video" && refVideo != null
 
     /** Tambah 1..n foto referensi (multi-pilih dari galeri/dokumen). */
     fun addRefImages(uris: List<Uri>) {
@@ -457,7 +568,9 @@ fun MaxAdzScreen(
             } else {
                 refImages = refImages + picked
                 error = ""
-                if (uris.size > room) info = "Hanya $room foto pertama yang dipakai (maks $REF_IMAGE_MAX)."
+                syncTags()
+                info = if (uris.size > room) "Hanya $room foto pertama yang dipakai (maks $REF_IMAGE_MAX)."
+                else "Foto referensi ditambahkan — penanda ${MaxAdzRefTags.imageTag(templateRefs.size + refImages.size - 1)} siap dipakai di prompt."
             }
         }
     }
@@ -468,7 +581,11 @@ fun MaxAdzScreen(
     fun pickRefVideo(uri: Uri) {
         scope.launch {
             val r = withContext(Dispatchers.IO) { readRefVideo(context, uri) }
-            r.onSuccess { refVideo = it; error = ""; info = "Video referensi siap — frame acuannya diambil saat Generate." }
+            r.onSuccess {
+                refVideo = it; error = ""
+                syncTags()
+                info = "Video referensi siap — dirujuk sebagai @video1, frame acuannya diambil saat Generate."
+            }
                 .onFailure { error = it.message ?: "Video referensi tidak bisa dibaca." }
         }
     }
@@ -478,8 +595,16 @@ fun MaxAdzScreen(
 
     fun generate() {
         if (!hasActiveSubscription) { onRequireSubscription(); return }
-        val p = prompt.trim()
         val img = genTab == "gambar"
+        val videoRef = if (img) null else refVideo
+        // Penanda @gambarN / @video1 dirapikan lebih dulu: yang terkirim harus
+        // selalu cocok dengan referensi yang ikut di-submit (tidak ada nomor yatim).
+        if (prompt.isNotBlank()) prompt = MaxAdzRefTags.normalize(
+            prompt,
+            (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX),
+            if (videoRef != null) 1 else 0
+        )
+        val p = prompt.trim()
         when {
             p.isEmpty() -> { error = if (img) "Tulis deskripsi gambar dulu." else "Tulis deskripsi video iklan dulu."; return }
             p.length > 4000 -> { error = "Prompt maksimal 4000 karakter."; return }
@@ -495,8 +620,8 @@ fun MaxAdzScreen(
                 for (ref in refImages) {
                     refs.add(MaxAdzRepository.upload(ref.bytes, ref.mime, ref.name))
                 }
-                val video = refVideo
-                if (!img && video != null && refs.size < REF_IMAGE_MAX) {
+                val video = videoRef
+                if (video != null && refs.size < REF_IMAGE_MAX) {
                     playingLabel = "Mengambil frame dari video referensi…"
                     videoRefFrameUrls(video).forEach { u -> if (refs.size < REF_IMAGE_MAX) refs.add(u) }
                 }
@@ -609,7 +734,7 @@ fun MaxAdzScreen(
                                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "Preset terisi di form — buka tab Video/Gambar untuk generate.",
+                                    "Preset terisi di form — ketuk tab Video/Gambar untuk generate.",
                                     color = MzMuted, fontSize = 9.sp
                                 )
                             }
@@ -618,6 +743,7 @@ fun MaxAdzScreen(
                                 tint = MzMuted,
                                 modifier = Modifier.size(15.dp).clickable {
                                     templateId = ""; templateName = ""; templateRefs = emptyList()
+                                    syncTags()
                                 }
                             )
                         }
@@ -646,34 +772,8 @@ fun MaxAdzScreen(
                     templates.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pair.forEach { t ->
-                                TemplateCard(
-                                    t,
-                                    Modifier.weight(1f)
-                                ) {
-                                    if (tplLoading) return@TemplateCard
-                                    scope.launch {
-                                        tplLoading = true
-                                        runCatching { MaxAdzRepository.templateDetail(t.id) }
-                                            .onSuccess { d ->
-                                                if (d.prompt.isNotBlank()) prompt = d.prompt
-                                                if (d.modelId.isNotBlank()) {
-                                                    if (d.type == 1) imageModelId = d.modelId else modelId = d.modelId
-                                                }
-                                                if (d.ratio.isNotBlank()) ratio = d.ratio
-                                                if (d.quality.isNotBlank()) quality = d.quality
-                                                if (d.resolution.isNotBlank()) resolution = d.resolution
-                                                if (d.duration > 0) duration = d.duration
-                                                templateId = d.id.ifBlank { t.id }
-                                                templateName = d.name.ifBlank { t.name }
-                                                templateRefs = d.refImages
-                                                switchTab(if (d.type == 1) "gambar" else "video")
-                                                info = "Template \"${d.name.ifBlank { t.name }}\" diterapkan. Cek form lalu tekan Generate."
-                                                Toast(context, "Template diterapkan ✓")
-                                            }
-                                            .onFailure { error = it.message ?: "Gagal memuat detail template." }
-                                        tplLoading = false
-                                    }
-                                }
+                                // Ketuk kartu → kartu mengambang: video autoplay + tombol Gunakan.
+                                TemplateCard(t, Modifier.weight(1f)) { openTemplatePreview(t) }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -681,6 +781,11 @@ fun MaxAdzScreen(
                     }
                 } else {
                 // ---- Prompt ----
+                if (autoTags.isNotEmpty()) ReferenceTagStrip(
+                    tags = autoTags,
+                    prompt = prompt,
+                    onInsert = { tag -> insertTag(tag) }
+                )
                 OutlinedTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
@@ -698,6 +803,11 @@ fun MaxAdzScreen(
                         cursorColor = MzAccent
                     ),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
+                )
+                if (autoTags.isNotEmpty()) Text(
+                    "Penanda " + autoTags.joinToString(" ") +
+                        " mengikuti urutan referensi terpasang — sisipkan ke prompt dengan mengetuk chip di atas.",
+                    color = MzMuted, fontSize = 9.sp
                 )
 
                 // ---- Badge template yang sedang diterapkan ----
@@ -719,6 +829,7 @@ fun MaxAdzScreen(
                             tint = MzMuted,
                             modifier = Modifier.size(14.dp).clickable {
                                 templateId = ""; templateName = ""; templateRefs = emptyList()
+                                syncTags()
                             }
                         )
                     }
@@ -753,7 +864,10 @@ fun MaxAdzScreen(
                                             .background(Color.Black.copy(alpha = 0.55f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("TPL", color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black)
+                                        Text(
+                                            MaxAdzRefTags.imageTag(index),
+                                            color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                        )
                                     }
                                 }
                             }
@@ -784,7 +898,10 @@ fun MaxAdzScreen(
                                                 .background(Color.Black.copy(alpha = 0.6f))
                                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                                         ) {
-                                            Text("${index + 1}", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                                            Text(
+                                                MaxAdzRefTags.imageTag(templateRefs.size + index),
+                                                color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                            )
                                         }
                                     }
                                     Box(
@@ -792,7 +909,10 @@ fun MaxAdzScreen(
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(Color.Black.copy(alpha = 0.72f))
                                             .border(1.dp, MzLine, RoundedCornerShape(999.dp))
-                                            .clickable { refImages = refImages.filterIndexed { i, _ -> i != index } },
+                                            .clickable {
+                                                refImages = refImages.filterIndexed { i, _ -> i != index }
+                                                syncTags()
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(Icons.Default.Close, "Hapus foto ${index + 1}", tint = Color.White, modifier = Modifier.size(11.dp))
@@ -844,14 +964,14 @@ fun MaxAdzScreen(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "${video.sizeText} · 2 frame acuan diambil saat generate",
+                                    "${video.sizeText} · dirujuk @video1 · 2 frame acuan diambil saat generate",
                                     color = MzMuted, fontSize = 9.sp
                                 )
                             }
                             Icon(
                                 Icons.Default.Close, "Hapus video referensi",
                                 tint = MzMuted,
-                                modifier = Modifier.size(17.dp).clickable { refVideo = null }
+                                modifier = Modifier.size(17.dp).clickable { refVideo = null; syncTags() }
                             )
                         }
                     } else {
@@ -1196,6 +1316,18 @@ fun MaxAdzScreen(
                 onDismiss = { overlayDismissed = true }
             )
         }
+
+        // ---- Kartu mengambang template (video autoplay + tombol Gunakan) ----
+        tplPreview?.let { t ->
+            TemplatePreviewSheet(
+                template = t,
+                detail = tplDetail,
+                loading = tplDetailLoading,
+                error = tplDetailError,
+                onDismiss = { tplPreview = null; tplDetail = null; tplDetailError = "" },
+                onUse = { useTemplatePreview() }
+            )
+        }
     }
 }
 
@@ -1320,16 +1452,32 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Pemutar video MaxAdz. [autoPlayLoop] dipakai kartu pratinjau template: video
+ * langsung jalan (senyap tidak dipaksakan — MaxAdz butuh audio untuk cek musik,
+ * jadi audio dibiarkan apa adanya) dan berulang terus.
+ */
 @Composable
-private fun MzVideoPlayer(url: String) {
+private fun MzVideoPlayer(
+    url: String,
+    modifier: Modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f),
+    showController: Boolean = true,
+    autoPlayLoop: Boolean = false
+) {
     AndroidView(
         factory = { ctx ->
             VideoView(ctx).apply {
                 tag = url
-                val controller = MediaController(ctx)
-                controller.setAnchorView(this)
-                setMediaController(controller)
-                setOnPreparedListener { player -> player.isLooping = true }
+                if (showController) {
+                    val controller = MediaController(ctx)
+                    controller.setAnchorView(this)
+                    setMediaController(controller)
+                }
+                setOnPreparedListener { player ->
+                    player.isLooping = autoPlayLoop
+                    if (autoPlayLoop) player.start()
+                }
+                setOnCompletionListener { view -> if (autoPlayLoop) view.start() }
                 setVideoURI(Uri.parse(url))
             }
         },
@@ -1337,12 +1485,262 @@ private fun MzVideoPlayer(url: String) {
             if (view.tag != url) {
                 view.tag = url
                 view.setVideoURI(Uri.parse(url))
+                if (autoPlayLoop) view.start()
             }
         },
         onRelease = { view -> runCatching { view.stopPlayback() } },
-        modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(10.dp)).background(Color.Black)
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black)
     )
+}
+
+/** Chip penanda referensi (@gambar1 / @video1) — ketuk untuk menyisip ke prompt. */
+@Composable
+private fun ReferenceTagStrip(tags: List<String>, prompt: String, onInsert: (String) -> Unit) {
+    val present = MaxAdzRefTags.present(prompt).toSet()
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        tags.forEach { tag ->
+            val used = tag in present
+            Row(
+                Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(if (used) MzAccent.copy(alpha = 0.18f) else MzField)
+                    .border(
+                        1.dp,
+                        if (used) MzAccent.copy(alpha = 0.8f) else MzLine,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clickable { onInsert(tag) }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tag,
+                    color = if (used) MzAccent else Color.White,
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+                if (!used) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("+", color = MzMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Kartu mengambang pratinjau template: video autoplay (atau gambar cover), lalu
+ * tombol GUNAKAN yang langsung membuka halaman generate video/gambar dengan preset
+ * sudah terisi. Ketuk latar gelap atau tombol tutup untuk kembali ke daftar.
+ */
+@Composable
+private fun TemplatePreviewSheet(
+    template: MaxAdzTemplate,
+    detail: MaxAdzTemplateDetail?,
+    loading: Boolean,
+    error: String,
+    onDismiss: () -> Unit,
+    onUse: () -> Unit
+) {
+    val type = detail?.type?.takeIf { it == 1 || it == 2 } ?: template.type
+    val isImage = type == 1
+    val videoUrl = template.playableVideoUrl
+    val coverUrl = detail?.refImages?.firstOrNull().orEmpty().ifBlank { template.coverUrl }
+    // Rasio media: ikuti preset template (9:16 paling umum), fallback 9:16 / 1:1.
+    val ratio = detail?.ratio?.takeIf { it.contains(":") }?.let { ratioFloat(it) }
+        ?: if (isImage) 1f else 9f / 16f
+    val t = rememberInfiniteTransition(label = "mz-tpl-sheet")
+    val glow by t.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+    )
+
+    Box(
+        Modifier.fillMaxSize().background(Color(0xF00B0906))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.92f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MzPanel)
+                .border(
+                    1.dp,
+                    Brush.linearGradient(listOf(MzAccent.copy(alpha = glow), Color(0xFFFF5E2B).copy(alpha = glow))),
+                    RoundedCornerShape(18.dp)
+                )
+                // Ketukan di dalam kartu jangan menutup kartu.
+                .clickable(enabled = true) {}
+                .verticalScroll(rememberScrollState())
+        ) {
+            // ---- Media: video autoplay / gambar cover ----
+            Box(
+                Modifier.fillMaxWidth()
+                    .aspectRatio(ratio.coerceIn(0.62f, 1.9f))
+                    .background(Color.Black)
+            ) {
+                when {
+                    videoUrl.isNotBlank() -> MzVideoPlayer(
+                        videoUrl,
+                        modifier = Modifier.fillMaxSize(),
+                        showController = false,
+                        autoPlayLoop = true
+                    )
+                    coverUrl.isNotBlank() -> CoverImage(coverUrl, Modifier.fillMaxSize())
+                    else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(34.dp))
+                    }
+                }
+                // Label tipe + indikator autoplay
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (isImage) MzAccent.copy(alpha = 0.9f) else Color(0xFF3D6BFF).copy(alpha = 0.9f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (isImage) "TEMPLATE GAMBAR" else "TEMPLATE VIDEO",
+                            color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Black
+                        )
+                    }
+                    if (!isImage && videoUrl.isNotBlank()) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, tint = MzOk, modifier = Modifier.size(10.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("AUTOPLAY", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                        .clickable { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Default.Close, "Tutup pratinjau", tint = Color.White, modifier = Modifier.size(14.dp)) }
+            }
+
+            // ---- Info + tombol Gunakan ----
+            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(
+                    detail?.name?.ifBlank { template.name } ?: template.name.ifBlank { "Template" },
+                    color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = MzAccent, strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Memuat preset template…", color = MzMuted, fontSize = 10.sp)
+                    }
+                }
+                if (error.isNotBlank()) {
+                    Text(error, color = MzRed, fontSize = 10.sp)
+                }
+                detail?.let { d ->
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            d.modelId,
+                            if (isImage) d.quality else d.resolution,
+                            d.ratio,
+                            if (!isImage && d.duration > 0) "${d.duration} dtk" else ""
+                        ).filter { it.isNotBlank() }.forEach { meta ->
+                            Box(
+                                Modifier.clip(RoundedCornerShape(999.dp)).background(MzField)
+                                    .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) { Text(meta, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    if (d.refImages.isNotEmpty()) {
+                        Text(
+                            "${d.refImages.size} foto acuan template · penanda @gambar1…",
+                            color = MzMuted, fontSize = 9.sp
+                        )
+                        // Template gambar: tampilkan semua foto acuannya (urut = nomor penanda).
+                        if (isImage) {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                d.refImages.forEachIndexed { i, url ->
+                                    Box(
+                                        Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    ) {
+                                        CoverImage(url, Modifier.fillMaxSize())
+                                        Box(
+                                            Modifier.align(Alignment.BottomEnd)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                                .padding(horizontal = 3.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                MaxAdzRefTags.imageTag(i),
+                                                color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (d.prompt.isNotBlank()) {
+                        Text("PROMPT PRESET", color = MzMuted, fontSize = 8.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                        Text(
+                            d.prompt, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                // Tombol utama: buka halaman generate dengan preset terpasang.
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (loading) Brush.linearGradient(
+                                listOf(MzAccent.copy(alpha = 0.45f), Color(0xFFFF5E2B).copy(alpha = 0.45f))
+                            ) else Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B), MzAccent))
+                        )
+                        .clickable(enabled = !loading && error.isBlank()) { onUse() }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (loading) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("MENYIAPKAN…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        } else {
+                            Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (isImage) "GUNAKAN — GENERATE GAMBAR" else "GUNAKAN — GENERATE VIDEO",
+                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Preset (prompt, model, rasio, foto acuan) langsung terisi di halaman generate. " +
+                        "Penanda @gambar1/@video1 ikut tersinkron.",
+                    color = MzMuted, fontSize = 9.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
 }
 
 /** Kartu template di tab Template (cover + nama + tipe + likes). */
@@ -1356,7 +1754,17 @@ private fun TemplateCard(t: MaxAdzTemplate, modifier: Modifier = Modifier, onCli
             .clickable { onClick() }
     ) {
         if (t.coverUrl.isNotBlank()) {
-            CoverImage(t.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f))
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                CoverImage(t.coverUrl, Modifier.fillMaxSize())
+                if (t.type != 1) {
+                    Box(
+                        Modifier.align(Alignment.Center).size(30.dp).clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp)),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Default.PlayArrow, "Pratinjau video", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                }
+            }
         } else {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(1f).background(MzField),
