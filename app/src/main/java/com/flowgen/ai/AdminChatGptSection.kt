@@ -149,7 +149,7 @@ internal fun ChatGptProviderBlock() {
             Column(Modifier.weight(1f)) {
                 Text("ChatGPT", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Chat AI · Login Google · ${accounts.size} akun" + if (accounts.isNotEmpty()) " · $activeCount aktif" else "",
+                    "Chat-GPT · Login Google · ${accounts.size} akun" + if (accounts.isNotEmpty()) " · $activeCount aktif" else "",
                     color = GptMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -212,7 +212,7 @@ internal fun ChatGptProviderBlock() {
             if (error.isNotBlank()) Text(error, color = GptRed, fontSize = 10.sp, lineHeight = 13.sp)
             if (info.isNotBlank()) Text(info, color = GptOk, fontSize = 10.sp, lineHeight = 13.sp)
             Text(
-                "Akun yang aktif dipakai bergiliran oleh Chat AI. Bila sesi berakhir, tekan \"Login ulang\".",
+                "Akun yang aktif dipakai bergiliran oleh Chat-GPT. Bila sesi berakhir, tekan \"Login ulang\".",
                 color = GptMuted, fontSize = 8.sp, lineHeight = 11.sp
             )
         }

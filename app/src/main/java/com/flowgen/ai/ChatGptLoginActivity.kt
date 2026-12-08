@@ -193,7 +193,7 @@ class ChatGptLoginActivity : ComponentActivity() {
                     }
                 }
                 Text(
-                    "Login seperti biasa (Continue with Google). Sesi akun disimpan aman di server FLOWGEN untuk Chat AI.",
+                    "Login seperti biasa (Continue with Google). Sesi akun disimpan aman di server FLOWGEN untuk Chat-GPT.",
                     color = Color(0xFF96969F), fontSize = 8.sp, lineHeight = 11.sp,
                     modifier = Modifier.fillMaxWidth().background(Color(0xFF17171C)).padding(horizontal = 10.dp, vertical = 5.dp)
                 )
