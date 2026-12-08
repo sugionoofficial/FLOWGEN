@@ -10,6 +10,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -42,8 +45,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONTokener
 
 /**
@@ -102,6 +111,12 @@ class FreebeatLoginActivity : ComponentActivity() {
         redirectUri = intent.getStringExtra(EXTRA_REDIRECT_URI).orEmpty()
         state = intent.getStringExtra(EXTRA_STATE).orEmpty()
         val authorizeUrl = intent.getStringExtra(EXTRA_AUTHORIZE_URL).orEmpty()
+
+        // Kode verifikasi otomatis dari kotak masuk (cadangan bila banner mail
+        // masuk tidak sempat tampil): tinggal ketuk untuk menempel di kolom kode.
+        val otp = androidx.compose.runtime.mutableStateOf("")
+        val otpStatus = androidx.compose.runtime.mutableStateOf("")
+        val otpBusy = androidx.compose.runtime.mutableStateOf(false)
 
         val wv = WebView(this).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -161,6 +176,7 @@ class FreebeatLoginActivity : ComponentActivity() {
         }
 
         setContent {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
             BackHandler {
                 val w = webView
                 if (w != null && w.canGoBack() && outcome.isEmpty() && !callbackSeen) w.goBack() else cancel()
@@ -175,7 +191,59 @@ class FreebeatLoginActivity : ComponentActivity() {
                         Text("Login Freebeat", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(status, color = Color(0xFF96969F), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    // Ambil kode verifikasi langsung dari kotak masuk (cadangan
+                    // banner mail masuk): kode disalin otomatis & bisa disisipkan
+                    // ke kolom kode pada halaman login.
+                    Surface(
+                        onClick = {
+                            if (!otpBusy.value) {
+                                otpBusy.value = true
+                                otpStatus.value = "Mencari kode di kotak masuk…"
+                                scope.launch {
+                                    val found = withContext(Dispatchers.IO) { findVerificationCode() }
+                                    otpBusy.value = false
+                                    if (found != null) {
+                                        otp.value = found
+                                        otpStatus.value = "Kode ditemukan & disalin"
+                                        copyCode(found)
+                                    } else {
+                                        otpStatus.value = "Belum ada email kode. Tunggu sebentar lalu coba lagi."
+                                    }
+                                }
+                            }
+                        },
+                        color = Color(0x22FFFFFF), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (otpBusy.value) CircularProgressIndicator(color = FreebeatPink, strokeWidth = 2.dp, modifier = Modifier.size(11.dp))
+                            else Text("KODE", color = FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     IconButton(onClick = { webView?.reload() }) { Icon(Icons.Default.Refresh, "Muat ulang", tint = Color.White) }
+                }
+                // Kode terbaru: ketuk untuk salin lagi.
+                if (otp.value.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().background(Color(0xFF141418)).padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Kode verifikasi:", color = Color(0xFF96969F), fontSize = 9.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            otp.value, color = Color(0xFF22D3EE), fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                copyCode(otp.value)
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("ketuk untuk salin", color = Color(0xFF96969F), fontSize = 8.sp)
+                    }
+                } else if (otpStatus.value.isNotBlank()) {
+                    Text(
+                        otpStatus.value, color = Color(0xFF96969F), fontSize = 8.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = FreebeatPink, trackColor = Color.Transparent)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -219,6 +287,29 @@ class FreebeatLoginActivity : ComponentActivity() {
         }
         // Mail masuk (kode/link verifikasi) tampil di atas layar — tidak perlu keluar dari login.
         com.flowgen.ai.mail.MailBanner.attach(this) { url -> webView?.loadUrl(url) }
+    }
+
+    /** Salin kode ke clipboard (tinggal tempel di kolom kode halaman login). */
+    private fun copyCode(code: String) {
+        runCatching {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("Kode verifikasi", code))
+            android.widget.Toast.makeText(this, "Kode $code disalin", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * Cari kode verifikasi terbaru untuk email akun di kotak masuk Mail
+     * (IMAP Gmail dari fitur Mail). null = belum ada email / Mail belum diatur.
+     */
+    private fun findVerificationCode(): String? {
+        val watch = com.flowgen.ai.mail.MailWatch.target(this) ?: return null
+        val config = com.flowgen.ai.mail.MailVault.load(this)
+        val acc = config.account(watch) ?: config.inboxAccount ?: return null
+        val msgs = runCatching {
+            kotlinx.coroutines.runBlocking { com.flowgen.ai.mail.MailEngine.messagesFor(acc, watch, 5) }
+        }.getOrNull() ?: return null
+        return msgs.sortedByDescending { it.date }.firstNotNullOfOrNull { it.code }
     }
 
     private fun isCallback(url: String?): Boolean =

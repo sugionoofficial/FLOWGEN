@@ -46,6 +46,38 @@ data class MailAlias(
 )
 
 /**
+ * Penanda "sedang menunggu kode verifikasi" untuk email tertentu. Dipakai banner
+ * mail masuk & halaman login provider supaya kode terbaru untuk email ini
+ * ditampilkan/diambil tanpa bergantung pada alias Mail.
+ */
+object MailWatch {
+    private const val PREFS = "flowgen_mail_watch"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Email yang ditunggu; null bila tidak ada (atau sudah kedaluwarsa). */
+    fun target(context: Context): String? {
+        val email = prefs(context).getString("email", "").orEmpty().trim()
+        if (email.isBlank()) return null
+        val until = prefs(context).getLong("until", 0L)
+        if (until in 1L until System.currentTimeMillis()) return null
+        return email
+    }
+
+    fun start(context: Context, email: String, minutes: Int = 30) {
+        if (email.isBlank()) return
+        prefs(context).edit()
+            .putString("email", email.trim())
+            .putLong("until", System.currentTimeMillis() + minutes * 60_000L)
+            .apply()
+    }
+
+    fun stop(context: Context) {
+        prefs(context).edit().remove("email").remove("until").apply()
+    }
+}
+
+/**
  * Penyimpanan data Mail di perangkat ini. App Password & API key dienkripsi
  * AES-256-GCM dengan kunci Android Keystore (tidak pernah keluar dari HP).
  */

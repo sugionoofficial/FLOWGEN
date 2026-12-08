@@ -257,6 +257,31 @@ object MailEngine {
     /** Folder yang dicari untuk alias: All Mail (atau INBOX) + Spam + Sampah. */
     private fun searchFolders(f: GmailFolders): List<String> = listOfNotNull(f.all ?: f.inbox, f.spam, f.trash).distinct()
 
+    /**
+     * Pesan terbaru untuk alamat [email] (alias ATAU email asli pendaftaran),
+     * di Inbox/Spam/Sampah/All Mail — termasuk email yang di-*forward*.
+     * Dipakai saat menunggu kode verifikasi provider (mis. Freebeat) yang
+     * dikirim ke email akun, bukan ke alias Mail.
+     */
+    suspend fun messagesFor(account: MailAccount, email: String, limit: Int = 5): List<MailMessage> = withStore(account) { s ->
+        val f = folders(s, account.email)
+        val out = ArrayList<MailMessage>()
+        for (name in searchFolders(f)) {
+            val folder = runCatching { s.getFolder(name) }.getOrNull() ?: continue
+            if (runCatching { folder.open(Folder.READ_ONLY) }.isFailure) continue
+            try {
+                val msgs = matchAlias(folder, email)
+                msgs.sortedByDescending { it.messageNumber }.take(limit).forEach { out.add(toMail(folder, f, it, withBody = true)) }
+            } finally {
+                runCatching { folder.close(false) }
+            }
+        }
+        out.distinctBy { it.messageId.ifBlank { it.key } }.sortedByDescending { it.date }.take(limit)
+    }
+
+    /** Alamat email dari akun Gmail yang dipakai (untuk menyamakan pengirim). */
+    fun inboxAddress(account: MailAccount): String = account.email
+
     private fun matchAlias(folder: Folder, alias: String): Array<Message> {
         val term = OrTerm(
             RecipientStringTerm(Message.RecipientType.TO, alias),
