@@ -336,41 +336,65 @@ private fun FreebeatAccountCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             val initial = account.email.firstOrNull()?.uppercaseChar()?.toString() ?: "${index + 1}"
             Box(
-                Modifier.size(30.dp).clip(CircleShape).background(Brush.linearGradient(listOf(FreebeatPurple, FreebeatPink))),
+                Modifier.size(26.dp).clip(CircleShape).background(Brush.linearGradient(listOf(FreebeatPurple, FreebeatPink))),
                 contentAlignment = Alignment.Center
-            ) { Text(initial, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.width(8.dp))
+            ) { Text(initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(7.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Email satu baris tegas (softWrap=false): dulu teks panjang terlipat
+                // ke bawah sehingga blok akun jadi tinggi dan berantakan.
                 Text(
                     account.email.ifBlank { account.label.ifBlank { "Akun Freebeat #${index + 1}" } },
-                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                        Text(label, color = color, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                        Text(
+                            label, color = color, fontSize = 7.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+                        )
                     }
                     account.balance?.let {
-                        Text("${formatCredits(it)} kredit", color = FreebeatCyan, fontSize = 8.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable(enabled = connected && !busy, onClick = onBalance))
+                        Text(
+                            "${formatCredits(it)} kredit", color = FreebeatCyan, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false,
+                            modifier = Modifier.clickable(enabled = connected && !busy, onClick = onBalance)
+                        )
                     }
-                    if (account.useCount > 0) Text("${account.useCount}× dipakai", color = FbMuted, fontSize = 8.sp)
+                    if (account.useCount > 0) Text(
+                        "${account.useCount}×", color = FbMuted, fontSize = 8.sp,
+                        maxLines = 1, softWrap = false
+                    )
                 }
             }
             if (busy) {
                 CircularProgressIndicator(color = FreebeatPink, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
             } else {
+                // Tombol kanan dibuat ringkas: label teks hanya saat perlu login,
+                // selebihnya ikon — supaya email di kiri tetap dapat ruang lega.
                 Surface(
                     onClick = onLogin,
-                    color = if (needLogin) FreebeatPink else FreebeatPink.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(7.dp), modifier = Modifier.height(26.dp)
+                    color = if (needLogin) FreebeatPink else Color.Transparent,
+                    shape = RoundedCornerShape(7.dp), modifier = Modifier.height(24.dp)
                 ) {
-                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Login, null, tint = if (needLogin) Color.White else FreebeatPink, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (account.status == "pending") "Login" else "Login ulang",
-                            color = if (needLogin) Color.White else FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold
+                    Row(
+                        Modifier.padding(horizontal = if (needLogin) 8.dp else 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Login, "Login ulang",
+                            tint = if (needLogin) Color.White else FreebeatPurple, modifier = Modifier.size(13.dp)
                         )
+                        if (needLogin) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (account.status == "pending") "Login" else "Login ulang",
+                                color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, softWrap = false
+                            )
+                        }
                     }
                 }
                 if (connected) {
