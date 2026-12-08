@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
@@ -107,17 +108,28 @@ private fun compressImage(context: Context, uri: Uri): ByteArray? = runCatching 
     out.toByteArray()
 }.getOrNull()
 
-/** Gambar dari URL (cover hasil generate). */
+/** Gambar dari URL (cover hasil generate / template). Muat di thread IO —
+ *  jaringan di main thread dibuang Android (NetworkOnMainThreadException). */
 @Composable
 private fun CoverImage(url: String, modifier: Modifier = Modifier) {
     val bmp by produceState<ImageBitmap?>(initialValue = null, url) {
-        value = runCatching {
-            val conn = URL(url).openConnection().apply {
-                connectTimeout = 15_000
-                readTimeout = 20_000
+        if (url.isNotBlank()) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = URL(url).openConnection().apply {
+                        connectTimeout = 15_000
+                        readTimeout = 20_000
+                        // CDN MaxAdz bisa menolak User-Agent bawaan Dalvik.
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+                        )
+                        setRequestProperty("Referer", "https://maxadz.com/")
+                    }
+                    conn.getInputStream().use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                }.getOrNull()
             }
-            conn.getInputStream().use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
-        }.getOrNull()
+        }
     }
     val image = bmp
     if (image != null) {
@@ -756,13 +768,47 @@ fun MaxAdzScreen(
                                     color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
-                                        listOf(rec.modelName, rec.ratio, rec.resolution,
+                                        listOf(rec.modelName, rec.ratio, rec.resolution, rec.quality,
                                             rec.duration.takeIf { it > 0 }?.let { "$it dtk" } ?: "")
                                             .filter { it.isNotBlank() }.joinToString(" · "),
-                                        color = MzMuted, fontSize = 9.sp
+                                        color = MzMuted, fontSize = 9.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    // Unduh hasil (video/gambar) ke galeri.
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(8.dp))
+                                            .background(MzAccent.copy(alpha = 0.14f))
+                                            .border(1.dp, MzAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val clean = rec.resultUrl.substringBefore('?')
+                                                val ext = clean.substringAfterLast('.', "").lowercase()
+                                                    .takeIf { it in setOf("png", "jpg", "jpeg", "webp", "mp4", "m4v", "webm", "mov") }
+                                                    ?: if (rec.isImage) "jpg" else "mp4"
+                                                downloadHistoryMedia(
+                                                    context,
+                                                    HistoryMedia(
+                                                        key = "maxadz-${rec.id}",
+                                                        url = rec.resultUrl,
+                                                        isVideo = !rec.isImage,
+                                                        fileName = "flowgen_maxadz_${rec.id}.$ext"
+                                                    )
+                                                )
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Download, null, tint = MzAccent, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("UNDUH", color = MzAccent, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                        }
+                                    }
                                 }
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

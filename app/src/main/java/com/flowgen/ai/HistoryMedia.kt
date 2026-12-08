@@ -99,7 +99,12 @@ data class HistoryMedia(
     /** Signed/HTTPS URL; null when the file is no longer available. */
     val url: String?,
     val isVideo: Boolean,
-    val fileName: String
+    val fileName: String,
+    /**
+     * Thumbnail statis bila ada (mis. cover MaxAdz) — dipakai untuk petak riwayat
+     * agar tidak mengekstrak frame video dari jarak jauh. Null = perilaku lama.
+     */
+    val thumbUrl: String? = null
 ) {
     val mimeType: String
         get() = when (fileName.substringAfterLast('.', "").lowercase()) {
@@ -131,7 +136,12 @@ object HistoryMediaLoader {
         val cacheKey = media.key + "@" + maxPx
         cache.get(cacheKey)?.let { return@withContext it }
         val bitmap = runCatching {
-            if (media.isVideo) videoFrame(url, maxPx) else decodeImage(download(url), maxPx)
+            val thumb = media.thumbUrl
+            when {
+                thumb != null -> decodeImage(download(thumb), maxPx)
+                media.isVideo -> videoFrame(url, maxPx)
+                else -> decodeImage(download(url), maxPx)
+            }
         }.getOrNull()
         if (bitmap != null) cache.put(cacheKey, bitmap)
         bitmap
@@ -142,6 +152,9 @@ object HistoryMediaLoader {
             connectTimeout = 20000
             readTimeout = 60000
             instanceFollowRedirects = true
+            // Beberapa CDN (MaxAdz dsb.) menolak User-Agent bawaan Dalvik.
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+            setRequestProperty("Referer", "https://maxadz.com/")
         }
         try {
             check(connection.responseCode in 200..299) { "HTTP " + connection.responseCode }
