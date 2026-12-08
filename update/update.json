@@ -1,11 +1,11 @@
 {
-  "versionCode": 145,
-  "versionName": "0.5.32",
+  "versionCode": 146,
+  "versionName": "0.5.33",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Foto bawaan template MaxAdz sekarang bisa dihapus di halaman generate (satu per satu atau HAPUS SEMUA) tanpa kehilangan preset prompt/model, jadi hasil tidak lagi dipaksa meniru template. Generate video kini menerima video referensi dari link TikTok/Facebook (atau URL .mp4) langsung dari kolom link, dikonversi otomatis ke MP4 H.264. Riwayat MaxAdz tidak lagi tampil dobel, dan aplikasi tidak crash lagi saat membuka menu History.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.32/flowgen-0.5.32.apk",
-  "sha256": "30faaee6de6e2dabd27f76fc37adc397a91463be6cd2f8a224de30ce8c3a895f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.32",
-  "updatedAt": "2026-12-08T14:09:53Z"
+  "releaseNotes": "Parameter generate MaxAdz sekarang mengikuti batasan tiap model: pilihan rasio, resolusi, kualitas, dan durasi yang tampil hanya yang benar-benar didukung model yang dipilih, jadi tidak lagi ditolak atau diam-diam diganti default oleh server. Batas jumlah foto referensi juga mengikuti model (sebelumnya bisa kena error 3038), dan estimasi poin memakai parameter yang sama dengan saat generate.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.33/flowgen-0.5.33.apk",
+  "sha256": "459fd930cc35312fe409c9d85a826d3e2bda5f92946daa71cbdfb2070aa6120f",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.33",
+  "updatedAt": "2026-12-08T16:52:25Z"
 }
