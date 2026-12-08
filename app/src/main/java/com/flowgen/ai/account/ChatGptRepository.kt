@@ -24,7 +24,7 @@ data class ChatGptAccount(
     val useCount: Long
 )
 
-/** Sesi ChatGPT yang dipinjamkan server ke Chat AI. */
+/** Sesi ChatGPT yang dipinjamkan server ke Chat-GPT. */
 data class ChatGptSession(val id: String, val email: String, val cookies: String)
 
 /**

@@ -879,7 +879,7 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
 private enum class Tab(val label: String, val icon: ImageVector) {
     Dashboard("Dashboard", Icons.Default.Home),
     Generate("Generate", Icons.Default.Add),
-    ChatAI("Chat AI", Icons.Default.Chat),
+    ChatAI("Chat-GPT", Icons.Default.Chat),
     History("History", Icons.Default.Collections),
     Tools("Tools", Icons.Default.Build),
     Skill("Skill", Icons.Default.Edit),
@@ -934,15 +934,20 @@ private fun FlowGenApp(
     }
 
     // Floating "subscribe first" gate — shown when a user without an active
-    // subscription tries to generate content or use Chat AI.
+    // subscription tries to generate content or use Chat-GPT.
     var showSubscriptionGate by remember { mutableStateOf(false) }
 
     fun openTab(tab: Tab) {
         showAdminCenter = false
         // All tabs are reachable; the subscription gate is shown only when a
-        // user without an active subscription tries to Generate or Chat AI.
+        // user without an active subscription tries to Generate or Chat-GPT.
         selectedTab = tab
-        scope.launch { drawerState.close() }
+        // Di Chat-GPT tidak ada gesture tepi (lihat drawerSwipeEnabled), jadi
+        // drawer harus benar-benar tertutup — bukan sekadar dianimasikan.
+        scope.launch {
+            drawerState.close()
+            if (tab == Tab.ChatAI) drawerState.snapTo(DrawerValue.Closed)
+        }
     }
 
     fun logout() {
@@ -953,9 +958,14 @@ private fun FlowGenApp(
         }
     }
 
+    // Halaman Chat-GPT menampilkan web ChatGPT penuh: geser dari tepi kiri saat
+    // scroll tidak boleh membuka drawer (dulu drawer ikut muncul ke samping dan
+    // mengganggu scroll atas-bawah). Drawer tetap bisa dibuka lewat tombol menu.
+    val drawerSwipeEnabled = !(selectedTab == Tab.ChatAI && !showAdminCenter)
+
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = true,
+        gesturesEnabled = drawerSwipeEnabled,
         drawerContent = {
             BoxWithConstraints {
                 Surface(
@@ -1004,7 +1014,7 @@ private fun FlowGenApp(
 
                         FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
                         FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
-                        FlowGenDrawerItem("Chat AI", Icons.Default.Chat, selectedTab == Tab.ChatAI && !showAdminCenter) { openTab(Tab.ChatAI) }
+                        FlowGenDrawerItem("Chat-GPT", Icons.Default.Chat, selectedTab == Tab.ChatAI && !showAdminCenter) { openTab(Tab.ChatAI) }
                         FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
                         FlowGenDrawerItem("Tools", Icons.Default.Build, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
                         FlowGenDrawerItem("Skill", Icons.Default.Edit, selectedTab == Tab.Skill && !showAdminCenter) { openTab(Tab.Skill) }
@@ -1092,7 +1102,7 @@ private fun FlowGenApp(
                         onOpenHistory = { selectedTab = Tab.History }
                     )
                     Tab.ChatAI -> if (!hasActiveSubscription) {
-                        // Chat AI requires an active subscription — show the gate.
+                        // Chat-GPT requires an active subscription — show the gate.
                         SubscriptionGateDialog(
                             onDismiss = { selectedTab = Tab.Dashboard },
                             onOpenSubscription = { selectedTab = Tab.Langganan }
@@ -1270,7 +1280,7 @@ private fun SubscriptionPlanCard(plan: SubscriptionPlan, isPremium: Boolean, mod
 
 /**
  * Floating "subscribe first" gate — shown when a user without an active
- * subscription tries to Generate or use Chat AI. Lists the available
+ * subscription tries to Generate or use Chat-GPT. Lists the available
  * subscription plans. Compact: small font and small blocks.
  */
 @Composable

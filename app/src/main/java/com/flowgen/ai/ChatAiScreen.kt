@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
- * Chat AI — halaman ChatGPT asli ditampilkan langsung (tanpa desain FLOWGEN).
+ * Chat-GPT — halaman ChatGPT asli ditampilkan langsung (tanpa desain FLOWGEN).
  * Sesi akun dipinjam dari server (Admin Center → Provider → ChatGPT, dirotasi)
  * oleh [ChatGptEngine]; selama menghubungkan hanya tampil layar memuat.
  */
