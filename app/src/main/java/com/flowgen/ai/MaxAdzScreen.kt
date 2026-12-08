@@ -271,9 +271,19 @@ fun MaxAdzScreen(
     var autoTags by remember { mutableStateOf<List<String>>(emptyList()) }
     /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
     var overlayDismissed by remember { mutableStateOf(false) }
+    // Kartu premium (bukan dialog generik) saat akun belum berpaket.
+    var showPremiumGate by remember { mutableStateOf(false) }
     // Tombol kembali: tutup kartu mengambang dulu, baru keluar halaman.
     BackHandler {
         if (tplPreview != null) { tplPreview = null; tplDetail = null } else onBack()
+    }
+    if (showPremiumGate) {
+        PremiumGateDialog(
+            featureName = "MaxAdz",
+            description = "Generate video & gambar iklan AI dari prompt dan foto referensi.",
+            onDismiss = { showPremiumGate = false },
+            onOpenSubscription = { showPremiumGate = false; onRequireSubscription() }
+        )
     }
 
     fun loadBootstrap() {
@@ -545,7 +555,7 @@ fun MaxAdzScreen(
     }
 
     fun generate() {
-        if (!hasActiveSubscription) { onRequireSubscription(); return }
+        if (!hasActiveSubscription) { showPremiumGate = true; return }
         val img = genTab == "gambar"
         // Batas referensi model terpilih (model tertentu lebih ketat dari 10).
         val refCap = opts?.maxRefImagesFor(if (img) imageModelId else modelId, !img) ?: REF_IMAGE_MAX
@@ -1877,7 +1887,7 @@ private fun Toast(context: Context, message: String) {
 
 /** Kartu "MAXADZ" di halaman Generate (di bawah FREEBEAT MUSIC). */
 @Composable
-fun MaxAdzEntryCard(onClick: () -> Unit) {
+fun MaxAdzEntryCard(onClick: () -> Unit, locked: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF241608), Color(0xFF2A1509), Color(0xFF14100B))))
@@ -1897,16 +1907,19 @@ fun MaxAdzEntryCard(onClick: () -> Unit) {
                 Text("MAXADZ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "BETA", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(MzAccent)
+                    if (locked) "PREMIUM" else "BETA",
+                    color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(if (locked) Color(0xFFFF3038) else MzAccent)
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
             Text(
-                "Video & gambar iklan AI dari prompt dan foto referensi",
+                if (locked) "Khusus pelanggan paket — lihat paket langganan"
+                else "Video & gambar iklan AI dari prompt dan foto referensi",
                 color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
             )
         }
-        Text("BUKA  ›", color = MzAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(if (locked) "PAKET  ›" else "BUKA  ›", color = MzAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
 }

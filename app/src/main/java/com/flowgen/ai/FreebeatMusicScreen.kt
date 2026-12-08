@@ -150,9 +150,19 @@ fun FreebeatMusicScreen(
     /** Jumlah karakter lirik yang diterima Freebeat (task dibuat) — tampil di bawah tombol. */
     var sentLyricsLen by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf("") }
+    // Kartu premium (bukan dialog generik) saat akun belum berpaket.
+    var showPremiumGate by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) { onDispose { FreebeatPlayer.stop() } }
     BackHandler { onBack() }
+    if (showPremiumGate) {
+        PremiumGateDialog(
+            featureName = "Freebeat Music",
+            description = "Generate lagu AI dengan vokal, lirik, atau instrumental dari provider Freebeat.",
+            onDismiss = { showPremiumGate = false },
+            onOpenSubscription = { showPremiumGate = false; onRequireSubscription() }
+        )
+    }
 
     fun loadConfig() {
         scope.launch {
@@ -209,7 +219,7 @@ fun FreebeatMusicScreen(
     val generating = music?.let { !it.done } ?: (activeId != null)
 
     fun generate() {
-        if (!hasActiveSubscription) { onRequireSubscription(); return }
+        if (!hasActiveSubscription) { showPremiumGate = true; return }
         val p = prompt.trim()
         when {
             // Mode Instrumental menyembunyikan kolom lirik — jangan kirim lirik tersembunyi diam-diam.
@@ -701,7 +711,7 @@ private fun MusicGeneratingCard(startedAt: Long, modelName: String) {
 
 /** Kartu "FREEBEAT MUSIC" di halaman Generate (di bawah GOOGLE FLOW). */
 @Composable
-fun FreebeatEntryCard(onClick: () -> Unit) {
+fun FreebeatEntryCard(onClick: () -> Unit, locked: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF241536), Color(0xFF2A1022), Color(0xFF0F2229))))
@@ -720,12 +730,19 @@ fun FreebeatEntryCard(onClick: () -> Unit) {
                 Text("FREEBEAT MUSIC", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "NEW", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(FreebeatPink).padding(horizontal = 5.dp, vertical = 1.dp)
+                    if (locked) "PREMIUM" else "NEW",
+                    color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(if (locked) Color(0xFFFF3038) else FreebeatPink)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
-            Text("Generate lagu AI — vokal, lirik & instrumental", color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
+            Text(
+                if (locked) "Khusus pelanggan paket — lihat paket langganan"
+                else "Generate lagu AI — vokal, lirik & instrumental",
+                color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
+            )
         }
-        Text("BUKA  ›", color = FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(if (locked) "PAKET  ›" else "BUKA  ›", color = FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
 }

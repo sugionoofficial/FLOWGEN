@@ -1028,7 +1028,7 @@ fun BulkFlowScreen(
             }
             if (!hasActiveSubscription) {
                 Text(
-                    "Bulk Flow memerlukan langganan aktif. Lakukan langganan untuk menggunakan skill ini.",
+                    "Bulk Flow khusus pelanggan paket. Buka halaman Skill → Bulk Flow untuk melihat paket langganan.",
                     color = BulkBad, fontSize = 9.sp
                 )
             }

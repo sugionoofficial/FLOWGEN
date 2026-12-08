@@ -673,7 +673,7 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                 Text(
                     when {
                         isForgotPassword -> "Masukkan email akun Anda. Kami akan mengirim tautan pemulihan."
-                        isRegister -> "Daftar untuk mulai menggunakan workspace FLOWGEN."
+                        isRegister -> "Daftar langsung aktif — tanpa verifikasi email. Akun gratis dibatasi: 1 akun Google dan fitur premium terkunci."
                         else -> "Login untuk melanjutkan ke workspace FLOWGEN."
                     },
                     color = Color(0xFFB8B8C2),
@@ -786,7 +786,9 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                                 try {
                                     if (isRegister) {
                                         AuthRepository.signUp(cleanEmail, password)
-                                        message = "Registrasi berhasil dikirim. Periksa email untuk verifikasi akun sebelum login."
+                                        // Konfirmasi email dimatikan di server (mailer_autoconfirm),
+                                        // jadi akun langsung aktif setelah daftar — tanpa cek inbox.
+                                        message = "Registrasi berhasil. Akun langsung aktif — silakan login."
                                         messageIsError = false
                                         isRegister = false
                                         password = ""
@@ -919,6 +921,9 @@ private fun FlowGenApp(
 
     val subscription = profile?.subscription
     val hasActiveSubscription = subscription?.isActive == true
+    // Fitur premium (Freebeat, MaxAdz, Bulk Flow, Chat-GPT) hanya untuk paket aktif;
+    // Admin/Owner tetap bisa mengakses untuk pengujian.
+    val premiumUnlocked = hasActiveSubscription || FlowGenSession.isStaff
 
     val runtimeLabel = formatRemainingRuntime(
         expiresAt = subscription?.expiresAt,
@@ -1098,13 +1103,16 @@ private fun FlowGenApp(
                         updateAvailable = updateAvailable,
                         onUpdateClick = onUpdateClick,
                         hasActiveSubscription = hasActiveSubscription,
+                        premiumUnlocked = premiumUnlocked,
                         onRequireSubscription = { showSubscriptionGate = true },
                         onOpenHistory = { selectedTab = Tab.History }
                     )
-                    Tab.ChatAI -> if (!hasActiveSubscription) {
-                        // Chat-GPT requires an active subscription — show the gate.
-                        SubscriptionGateDialog(
-                            onDismiss = { selectedTab = Tab.Dashboard },
+                    Tab.ChatAI -> if (!premiumUnlocked) {
+                        // Chat-GPT terkunci: yang tampil hanya kartu premium + daftar paket.
+                        PremiumLockedScreen(
+                            title = "Chat-GPT",
+                            featureName = "Chat-GPT",
+                            description = "Akses asisten Chat-GPT di dalam FLOWGEN (chat, upload file, dan riwayat percakapan).",
                             onOpenSubscription = { selectedTab = Tab.Langganan }
                         )
                     } else {
@@ -1126,6 +1134,7 @@ private fun FlowGenApp(
                         planName = subscription?.planName,
                         maxBulkAccounts = subscription?.maxBulkAccounts,
                         hasActiveSubscription = hasActiveSubscription,
+                        premiumUnlocked = premiumUnlocked,
                         onRequireSubscription = { showSubscriptionGate = true },
                         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration
                     )
@@ -1143,7 +1152,10 @@ private fun FlowGenApp(
     }
 
     if (showSubscriptionGate) {
-        SubscriptionGateDialog(
+        // Kartu premium yang sama dengan halaman fitur terkunci: daftar paket.
+        PremiumGateDialog(
+            featureName = "Fitur Premium",
+            description = "Fitur ini membutuhkan paket langganan aktif di FLOWGEN.",
             onDismiss = { showSubscriptionGate = false },
             onOpenSubscription = {
                 showSubscriptionGate = false
@@ -1273,91 +1285,6 @@ private fun SubscriptionPlanCard(plan: SubscriptionPlan, isPremium: Boolean, mod
             Text(planPriceLabel(plan), color = if (isPremium) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
             plan.description.takeIf { it.isNotBlank() }?.let {
                 Text(it, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-            }
-        }
-    }
-}
-
-/**
- * Floating "subscribe first" gate — shown when a user without an active
- * subscription tries to Generate or use Chat-GPT. Lists the available
- * subscription plans. Compact: small font and small blocks.
- */
-@Composable
-private fun SubscriptionGateDialog(
-    onDismiss: () -> Unit,
-    onOpenSubscription: () -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
-
-    LaunchedEffect(Unit) {
-        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = Panel,
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 16.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth().padding(24.dp)
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(28.dp).background(Accent.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(Modifier.size(8.dp))
-                    Text("BERLANGGANAN DULU", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Muted, modifier = Modifier.size(16.dp))
-                    }
-                }
-                Text(
-                    "Fitur ini membutuhkan langganan aktif. Pilih paket di bawah untuk melanjutkan.",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-
-                if (plans.isEmpty()) {
-                    Text("Belum ada paket langganan yang tersedia.", color = Muted, fontSize = 11.sp)
-                } else {
-                    plans.forEach { plan ->
-                        Surface(
-                            color = Color(0xFF1E1E24),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenSubscription() }
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(plan.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text(
-                                        planPriceLabel(plan),
-                                        color = Accent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (plan.description.isNotBlank()) {
-                                    Text(plan.description, color = Muted, fontSize = 9.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                TextButton(onClick = onOpenSubscription, modifier = Modifier.fillMaxWidth()) {
-                    Text("Lihat paket langganan", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
             }
         }
     }
@@ -1932,12 +1859,25 @@ private fun CreateScreen(
     updateAvailable: Boolean = false,
     onUpdateClick: () -> Unit = {},
     hasActiveSubscription: Boolean = true,
+    premiumUnlocked: Boolean = true,
     onRequireSubscription: () -> Unit = {},
     onOpenHistory: () -> Unit = {}
 ) {
     // Generate → Freebeat Music (halaman premium generate musik).
     var showFreebeat by remember { mutableStateOf(FreebeatUiState.open) }
-    val musicAllowed = hasActiveSubscription || FlowGenSession.isStaff
+    val musicAllowed = premiumUnlocked
+    // Tanpa paket aktif, fitur premium tidak dirender sama sekali: yang tampil
+    // hanya kartu premium berisi daftar paket langganan.
+    if (showFreebeat && !musicAllowed) {
+        BackHandler { FreebeatUiState.open = false; showFreebeat = false }
+        PremiumLockedScreen(
+            title = "Freebeat Music",
+            featureName = "Freebeat Music",
+            description = "Generate lagu AI dengan vokal, lirik, atau instrumental dari provider Freebeat.",
+            onOpenSubscription = onRequireSubscription
+        )
+        return
+    }
     if (showFreebeat) {
         FreebeatMusicScreen(
             padding = padding,
@@ -1950,6 +1890,16 @@ private fun CreateScreen(
     }
     // Generate → MaxAdz Video (halaman premium generate video iklan AI).
     var showMaxAdz by remember { mutableStateOf(MaxAdzUiState.open) }
+    if (showMaxAdz && !musicAllowed) {
+        BackHandler { MaxAdzUiState.open = false; showMaxAdz = false }
+        PremiumLockedScreen(
+            title = "MaxAdz",
+            featureName = "MaxAdz",
+            description = "Generate video & gambar iklan AI dari prompt dan foto referensi.",
+            onOpenSubscription = onRequireSubscription
+        )
+        return
+    }
     if (showMaxAdz) {
         MaxAdzScreen(
             padding = padding,
@@ -1967,12 +1917,10 @@ private fun CreateScreen(
         onUpdateClick = onUpdateClick,
         hasActiveSubscription = hasActiveSubscription,
         onRequireSubscription = onRequireSubscription,
-        onOpenFreebeat = {
-            if (musicAllowed) { FreebeatUiState.open = true; showFreebeat = true } else onRequireSubscription()
-        },
-        onOpenMaxAdz = {
-            if (musicAllowed) { MaxAdzUiState.open = true; showMaxAdz = true } else onRequireSubscription()
-        }
+        // Kartu Freebeat/MaxAdz tetap terlihat; tanpa paket klik membuka kartu premium.
+        onOpenFreebeat = { FreebeatUiState.open = true; showFreebeat = true },
+        onOpenMaxAdz = { MaxAdzUiState.open = true; showMaxAdz = true },
+        premiumUnlocked = musicAllowed
     )
 }
 

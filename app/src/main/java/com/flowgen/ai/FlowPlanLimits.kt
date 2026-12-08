@@ -19,6 +19,10 @@ enum class FlowPlanTier(val label: String) {
  * | Turbo    | tanpa batas      | tanpa batas       | akun × 5 (semua model Veo)        |
  *
  * Akun dengan credit < 50 tidak bisa dipilih untuk bulk.
+ *
+ * Akun yang belum berlangganan (tier NONE) hanya boleh punya **1** akun Google
+ * Flow, dan fitur premium (Freebeat Music, MaxAdz, Bulk Flow, Chat-GPT) terkunci
+ * di balik kartu paket langganan.
  */
 object FlowPlanLimits {
     /** Credit minimal akun Google Flow agar bisa dipilih untuk Bulk Flow. */

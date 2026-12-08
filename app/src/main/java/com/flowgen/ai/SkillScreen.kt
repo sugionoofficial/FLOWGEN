@@ -55,11 +55,23 @@ fun SkillScreen(
     planName: String? = null,
     maxBulkAccounts: Int? = null,
     hasActiveSubscription: Boolean = true,
+    premiumUnlocked: Boolean = true,
     onRequireSubscription: () -> Unit = {},
     onStartGoogleFlowGeneration: (String, String) -> Unit = { _, _ -> }
 ) {
     var openBulk by rememberSaveable { mutableStateOf(false) }
     var openSheet by rememberSaveable { mutableStateOf(false) }
+    if (openSheet && !premiumUnlocked) {
+        // Character Sheet juga fitur premium: tampilkan kartu paket.
+        BackHandler { openSheet = false }
+        PremiumLockedScreen(
+            title = "Character Sheet 10 Sudut",
+            featureName = "Character Sheet",
+            description = "Buat character sheet 10 sudut (realistis / anime / sketsa) untuk referensi konsisten.",
+            onOpenSubscription = { openSheet = false; onRequireSubscription() }
+        )
+        return
+    }
     if (openSheet) {
         CharacterSheetScreen(
             padding = padding,
@@ -76,6 +88,17 @@ fun SkillScreen(
     // Column yang bisa di-scroll. Studio punya verticalScroll sendiri; menaruhnya
     // di dalam parent verticalScroll menyebabkan IllegalStateException
     // ("measured with an infinity maximum height constraints") → aplikasi keluar.
+    if (openBulk && !premiumUnlocked) {
+        // Bulk Flow khusus pelanggan paket: tampilkan kartu premium + daftar paket.
+        BackHandler { openBulk = false }
+        PremiumLockedScreen(
+            title = "Bulk Flow",
+            featureName = "Bulk Flow",
+            description = "Jalankan generate Google Flow massal dari banyak akun sekaligus dalam satu antrean.",
+            onOpenSubscription = { openBulk = false; onRequireSubscription() }
+        )
+        return
+    }
     if (openBulk) {
         val closeBulk: () -> Unit = {
             if (BulkFlowController.isRunning) {
@@ -121,28 +144,18 @@ fun SkillScreen(
         ) {
             SkillTile(
                 title = "BULK FLOW",
-                subtitle = "Google Flow • daftar",
+                subtitle = if (premiumUnlocked) "Google Flow • daftar" else "Khusus pelanggan paket",
                 icon = Icons.Default.VideoLibrary,
-                onClick = {
-                    if (!hasActiveSubscription) {
-                        onRequireSubscription()
-                        return@SkillTile
-                    }
-                    openBulk = true
-                }
+                locked = !premiumUnlocked,
+                onClick = { openBulk = true }
             )
         }
         SkillTile(
             title = "CHARACTER SHEET 10 SUDUT",
-            subtitle = "Google Flow • realistis / anime / sketsa",
+            subtitle = if (premiumUnlocked) "Google Flow • realistis / anime / sketsa" else "Khusus pelanggan paket",
             icon = Icons.Default.PersonPin,
-            onClick = {
-                if (!hasActiveSubscription) {
-                    onRequireSubscription()
-                    return@SkillTile
-                }
-                openSheet = true
-            }
+            locked = !premiumUnlocked,
+            onClick = { openSheet = true }
         )
 
         Text(
@@ -158,6 +171,7 @@ private fun SkillTile(
     title: String,
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    locked: Boolean = false,
     onClick: () -> Unit
 ) {
     Card(
@@ -181,7 +195,10 @@ private fun SkillTile(
                 Text(subtitle, color = SkillMuted, fontSize = 10.sp)
             }
             Spacer(Modifier.weight(1f))
-            Text("BUKA ›", color = SkillAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (locked) "PREMIUM ›" else "BUKA ›",
+                color = SkillAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold
+            )
         }
     }
 }
