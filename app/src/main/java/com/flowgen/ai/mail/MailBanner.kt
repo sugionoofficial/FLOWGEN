@@ -124,20 +124,37 @@ class MailBanner private constructor(
     private suspend fun pollOnce(): Long {
         val ctx = activity.applicationContext
         val (config, aliases) = withContext(Dispatchers.IO) { MailVault.load(ctx) to MailVault.aliases(ctx) }
+        // Tanpa akun Gmail di fitur Mail, kode tidak bisa dibaca dari HP.
         if (config.accounts.isEmpty()) return 20_000L
         val now = System.currentTimeMillis()
+
+        // 1) Email yang sedang ditunggu kode verifikasinya (mis. email akun Freebeat).
+        //    Dicari lewat email aslinya, jadi tidak bergantung pada alias Mail.
+        val watched = withContext(Dispatchers.IO) { MailWatch.target(ctx) }
+        // 2) Alias Mail yang dibuat ≤ 30 menit terakhir.
         val active = aliases.filter { now - it.createdAt in 0..WATCH_WINDOW_MS }.sortedByDescending { it.createdAt }.take(4)
-        if (active.isEmpty()) return 10_000L
-        for (alias in active) {
-            val acc = config.account(alias.inbox) ?: config.inboxAccount ?: continue
-            val msgs = runCatching { MailEngine.aliasMessages(acc, alias.email, 5) }.getOrNull() ?: continue
+
+        val targets = buildList {
+            if (!watched.isNullOrBlank()) {
+                val acc = config.account(watched) ?: config.inboxAccount
+                if (acc != null) add(Triple(watched, acc, now - WATCH_WINDOW_MS))
+            }
+            active.forEach { alias ->
+                val acc = config.account(alias.inbox) ?: config.inboxAccount
+                if (acc != null) add(Triple(alias.email, acc, alias.createdAt - 120_000L))
+            }
+        }
+        if (targets.isEmpty()) return 10_000L
+
+        for ((email, acc, minDate) in targets) {
+            val msgs = runCatching { MailEngine.messagesFor(acc, email, 5) }.getOrNull() ?: continue
             // Terlama dulu → banner akhir berisi pesan terbaru.
             for (m in msgs.sortedBy { it.date }) {
-                val id = alias.email.lowercase() + "|" + m.messageId.ifBlank { m.key }
+                val id = email.lowercase() + "|" + m.messageId.ifBlank { m.key }
                 if (withContext(Dispatchers.IO) { isSeen(ctx, id) }) continue
                 withContext(Dispatchers.IO) { markSeen(ctx, id) }
-                val fresh = m.date <= 0L || (now - m.date <= MAX_AGE_MS && m.date >= alias.createdAt - 120_000L)
-                if (fresh) show(alias.email, m)
+                val fresh = m.date <= 0L || (now - m.date <= MAX_AGE_MS && m.date >= minDate)
+                if (fresh) show(email, m)
             }
         }
         return POLL_MS
@@ -219,7 +236,10 @@ class MailBanner private constructor(
         }
         // Baris judul
         val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(text("✉  MAIL MASUK • $alias", 10f, magenta, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(
+            text("✉  MAIL MASUK • $alias", 10f, magenta, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
         head.addView(text("✕", 15f, 0xFF96969F.toInt(), bold = true).apply {
             setPadding(dp(10f), 0, dp(2f), 0)
             setOnClickListener { hide() }

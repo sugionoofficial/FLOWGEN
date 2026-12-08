@@ -85,6 +85,8 @@ internal fun FreebeatProviderBlock() {
     var error by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
     var newPendingId by remember { mutableStateOf("") }
+    /** Email akun yang kode verifikasinya ditunggu (diisi admin sebelum Login). */
+    var watchEmail by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<FreebeatAccount?>(null) }
 
     fun reload() {
@@ -134,6 +136,11 @@ internal fun FreebeatProviderBlock() {
     fun login(id: String) {
         scope.launch {
             busyId = id; error = ""; info = ""
+            // Pantau kode verifikasi untuk email akun ini (banner mail masuk di
+            // atas layar + cadangan tombol "ambil kode" di halaman login).
+            val target = accounts.firstOrNull { it.id == id }?.email?.takeIf { it.isNotBlank() }
+                ?: watchEmail.trim()
+            if (target.isNotBlank()) runCatching { com.flowgen.ai.mail.MailWatch.start(context, target) }
             runCatching { FreebeatRepository.oauthStart(id) }
                 .onSuccess { start ->
                     runCatching {
@@ -217,6 +224,45 @@ internal fun FreebeatProviderBlock() {
                 }
             } else if (accounts.isEmpty()) {
                 Text("Belum ada akun Freebeat. Tekan \"Tambah akun\" lalu login & setujui akses FLOWGEN.", color = FbMuted, fontSize = 10.sp, lineHeight = 13.sp)
+            }
+            // Email yang sedang didaftarkan (dipakai memantau kode verifikasi dari
+            // kotak masuk: kode tampil mengambang di atas layar & tinggal disalin).
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = watchEmail,
+                    onValueChange = { watchEmail = it.trim() },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            "Email akun Freebeat (untuk kode verifikasi)",
+                            color = FbMuted.copy(alpha = 0.8f), fontSize = 9.sp
+                        )
+                    },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, color = Color.White),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FreebeatPink,
+                        unfocusedBorderColor = Color(0x33FFFFFF),
+                        focusedContainerColor = FbCard,
+                        unfocusedContainerColor = FbCard,
+                        cursorColor = FreebeatPink
+                    )
+                )
+                if (watchEmail.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            com.flowgen.ai.mail.MailWatch.start(context, watchEmail)
+                            info = "Memantau kode verifikasi untuk ${watchEmail.trim()} (30 menit)."
+                        },
+                        color = FreebeatPink.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp), modifier = Modifier.height(34.dp)
+                    ) {
+                        Box(Modifier.padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+                            Text("PANTAU", color = FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
             }
             accounts.forEachIndexed { i, a ->
                 FreebeatAccountCard(
