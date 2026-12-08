@@ -362,8 +362,12 @@ private fun FreebeatAccountCard(
     val limited = account.limitedUntil.isNotBlank() && runCatching {
         java.time.OffsetDateTime.parse(account.limitedUntil).toInstant().toEpochMilli() > System.currentTimeMillis()
     }.getOrDefault(false)
+    // Freebeat bisa mencabut "connection" OAuth-nya sendiri walau access token
+    // kita masih berlaku. Deteksi dari last_error supaya admin tahu harus login ulang.
+    val connectionLost = account.lastError.contains("Koneksi akun Freebeat", true)
     val (label, color) = when {
         account.status == "pending" -> "BELUM LOGIN" to FbMuted
+        connectionLost -> "PERLU LOGIN ULANG" to FbRed
         account.status == "expired" -> "SESI BERAKHIR" to FbRed
         account.status == "error" -> "ERROR" to FbRed
         !account.generateAccess -> "TANPA IZIN GENERATE" to FbWarn
@@ -372,7 +376,7 @@ private fun FreebeatAccountCard(
         else -> "AKTIF" to FbOk
     }
     val connected = account.status == "connected"
-    val needLogin = !connected
+    val needLogin = !connected || connectionLost
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(FbCard)
             .border(1.dp, if (label == "AKTIF") FreebeatPink.copy(alpha = 0.45f) else Color.Transparent, RoundedCornerShape(10.dp))
@@ -454,6 +458,18 @@ private fun FreebeatAccountCard(
                     Icon(Icons.Default.DeleteOutline, "Hapus", tint = FbMuted, modifier = Modifier.size(16.dp))
                 }
             }
+        }
+        if (connected && !connectionLost) {
+            Text(
+                when {
+                    account.autoRenew -> "Sesi otomatis diperpanjang (refresh token aktif)"
+                    account.accessValidSeconds != null ->
+                        "Sesi tanpa perpanjangan otomatis · akses berlaku ${account.accessValidSeconds / 60} menit lagi"
+                    else -> "Sesi tanpa perpanjangan otomatis — login ulang bila generate ditolak"
+                },
+                color = if (account.autoRenew) FbMuted else FbWarn,
+                fontSize = 7.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+            )
         }
         if (account.lastError.isNotBlank() && label != "AKTIF") {
             Text(account.lastError, color = FbMuted, fontSize = 8.sp, lineHeight = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

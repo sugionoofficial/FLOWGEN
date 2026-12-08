@@ -23,7 +23,11 @@ data class FreebeatAccount(
     val limitedUntil: String,
     val lastUsedAt: String,
     val lastError: String,
-    val useCount: Long
+    val useCount: Long,
+    /** Sesi bisa diperpanjang sendiri (refresh token + grant refresh_token). */
+    val autoRenew: Boolean = false,
+    /** Sisa umur access token (detik); null bila tidak diketahui. */
+    val accessValidSeconds: Long? = null
 )
 
 /** Model musik Freebeat (bawaan BLEA + katalog live list_music_models). */
@@ -88,7 +92,10 @@ object FreebeatRepository {
                         balance = if (o.isNull("balance_credits")) null else o.optDouble("balance_credits").takeIf { !it.isNaN() },
                         balanceCheckedAt = s("balance_checked_at"),
                         limitedUntil = s("limited_until"), lastUsedAt = s("last_used_at"),
-                        lastError = s("last_error"), useCount = o.optLong("use_count")
+                        lastError = s("last_error"), useCount = o.optLong("use_count"),
+                        autoRenew = o.optBoolean("auto_renew"),
+                        accessValidSeconds = if (o.isNull("access_valid_seconds")) null
+                        else o.optLong("access_valid_seconds")
                     )
                 )
             }

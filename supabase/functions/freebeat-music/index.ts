@@ -40,6 +40,13 @@ const TASK_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ACTIVE_PER_USER = 3;
+// Freebeat memverifikasi "connection" OAuth-nya sendiri di sisi mereka. Koneksi
+// bisa dicabut dari akun Freebeat / kedaluwarsa walau access token kita masih
+// berlaku — gejalanya: handshake MCP sukses, tapi setiap tool call ditolak
+// "connection could not be verified". Setelah reconnect yang sukses, koneksi
+// baru pulih; akun dengan error ini ditandai perlu login ulang (tidak di-failover
+// diam-diam karena generate selalu berakhir di akun yang sama).
+const CONNECTION_LOST_RE = /could not be verified|connection (?:has )?(?:expired|revoked|invalid)|reconnect (?:your|the) account|unauthori[sz]ed|access[ _-]denied|permission[ _-]denied|invalid[ _-](?:access[ _-])?token|(?:expired|revoked)[ _-](?:access[ _-])?token|token[ _-](?:expired|invalid|revoked)|not[ _-](?:authenticated|logged[ _-]in)/i;
 const MAX_PROVIDER_CREDITS = Number(Deno.env.get("FREEBEAT_MUSIC_MAX_PROVIDER_CREDITS") ?? "") || 5000;
 
 const BUILTIN_MODELS = [
@@ -385,6 +392,15 @@ function isBalanceExhausted(payload: unknown, depth = 0): boolean {
   return false;
 }
 
+/** Koneksi OAuth Freebeat dicabut/kedaluwarsa di sisi provider → wajib login ulang. */
+function connectionLostError(): HttpError {
+  return new HttpError(
+    "Koneksi akun Freebeat sudah tidak diverifikasi oleh Freebeat (bisa kedaluwarsa atau dicabut dari akun Freebeat). Buka Admin Center → Provider → Freebeat lalu tekan Login pada akun tersebut.",
+    409,
+    { failover: false },
+  );
+}
+
 function mcpError(stage: string, kind: string, status?: number): HttpError {
   const msg = kind === "timeout" ? "MCP Freebeat tidak merespons."
     : kind === "network" ? "Tidak dapat terhubung ke MCP Freebeat."
@@ -724,12 +740,22 @@ function extractFailure(src: any): string {
 async function actionAccounts() {
   const rows = await restJson<Array<Record<string, unknown>>>(
     "freebeat_accounts?select=id,label,email,status,is_active,generate_access,balance_credits,balance_checked_at," +
-      "limited_until,last_used_at,last_login_at,last_error,use_count,token_expires_at,refresh_token,created_at&order=created_at.asc",
+      "limited_until,last_used_at,last_login_at,last_error,use_count,token_expires_at,token_issued_at,refresh_token,created_at&order=created_at.asc",
   );
+  const now = Date.now();
   return {
     accounts: (rows ?? []).map((r) => {
       const { refresh_token, ...rest } = r;
-      return { ...rest, has_session: !!refresh_token || r.status === "connected" };
+      // auto_renew = sesi bisa diperpanjang tanpa login ulang (ada refresh token
+      // + client OAuth terdaftar untuk grant refresh_token).
+      const autoRenew = !!refresh_token;
+      const expires = typeof r.token_expires_at === "string" ? Date.parse(r.token_expires_at) : NaN;
+      return {
+        ...rest,
+        has_session: !!refresh_token || r.status === "connected",
+        auto_renew: autoRenew,
+        access_valid_seconds: Number.isFinite(expires) ? Math.max(0, Math.round((expires - now) / 1000)) : null,
+      };
     }),
     redirect_uri: redirectUri(),
   };
@@ -1000,6 +1026,16 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
   let lastError: HttpError | null = null;
   let sawExhausted = false;
   for (const raw of pool) {
+    // Generate musik itu mahal & lambat: jangan pernah memakai ulang task_id
+    // dari kiriman sebelumnya yang hasilnya tidak diketahui. Klaim akun dengan
+    // batas waktu sampai proses di dalam try selesai (termasuk submit).
+    const CLAIM_MS = 180_000;
+    const claimUntil = new Date(Date.now() + CLAIM_MS).toISOString();
+    await patch("freebeat_accounts", `id=eq.${raw.id}`, {
+      limited_until: claimUntil,
+      last_error: null,
+      updated_at: nowIso(),
+    }).catch(() => {});
     let opened: { account: Account; headers: Record<string, string> } | null = null;
     let params = base.params;
     let modelName = builtinName;
@@ -1011,7 +1047,12 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
       const v = validateMusic(body, catalog);
       params = v.params;
       if (v.model?.name) modelName = v.model.name;
-      const q = await callTool(token, opened.headers, "quote_generation", { tool: "generate_music", parameters: params }, "quote");
+      const q = await callTool(token, opened.headers, "quote_generation", { tool: "generate_music", parameters: params }, "quote", true);
+      // Quote bisa ditolak karena koneksi OAuth Freebeat sudah tidak valid lagi.
+      if (q?.isError || q?.error) {
+        const qt = JSON.stringify(q).slice(0, 4000);
+        if (CONNECTION_LOST_RE.test(qt)) throw connectionLostError();
+      }
       const qc = modelContent(q);
       if (isBalanceExhausted(qc)) {
         sawExhausted = true;
@@ -1027,6 +1068,13 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
     } catch (e) {
       const err = e as HttpError;
       const exhausted = err?.balanceExhausted === true || isBalanceExhausted(err?.message);
+      const connectionLost = err?.status === 409 && /Koneksi akun Freebeat/.test(err.message);
+      if (connectionLost) {
+        await recordOutcome(raw, false, err.message, { limited_until: null });
+      } else if (!err?.failover && !exhausted) {
+        // Gagal di tahap quote/validasi (bukan salah akun) → lepas klaim akun.
+        await patch("freebeat_accounts", `id=eq.${raw.id}`, { limited_until: null }).catch(() => {});
+      }
       if (err?.failover || exhausted) {
         if (exhausted) sawExhausted = true;
         await recordOutcome(raw, false, err?.message ?? "Akun gagal", exhausted ? { limited_until: new Date(Date.now() + 30 * 60000).toISOString() } : {});
@@ -1043,6 +1091,10 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
       const result = await callTool(token, opened.headers, "generate_music", { ...params, max_credits: quote }, "generate", true);
       const content = modelContent(result);
       if (result?.isError || isBalanceExhausted(result)) {
+        // Koneksi OAuth Freebeat tidak lagi diverifikasi server mereka.
+        if (CONNECTION_LOST_RE.test(JSON.stringify(content ?? result?.error ?? result).slice(0, 4000))) {
+          throw connectionLostError();
+        }
         if (isBalanceExhausted(result) || isBalanceExhausted(content)) {
           sawExhausted = true;
           await recordOutcome(raw, false, "Saldo Freebeat habis saat generate musik.", { limited_until: new Date(Date.now() + 30 * 60000).toISOString() });
@@ -1068,7 +1120,7 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
         },
         updated_at: nowIso(),
       });
-      await recordOutcome(raw, true);
+      await recordOutcome(raw, true, null, { limited_until: null });
       return { id: row.id, status: "processing", model_name: modelName, quote };
     } catch (e) {
       const err = e as HttpError;
@@ -1077,6 +1129,7 @@ async function actionGenerate(caller: Caller, body: Record<string, unknown>) {
         lastError = err;
         continue;
       }
+      await patch("freebeat_accounts", `id=eq.${raw.id}`, { limited_until: null }).catch(() => {});
       await fail(err?.message ?? "Generate musik gagal.");
       throw err;
     }
