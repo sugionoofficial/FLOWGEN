@@ -68,6 +68,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import com.flowgen.ai.account.MaxAdzRecord
+import com.flowgen.ai.account.MaxAdzRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +156,52 @@ private fun HistoryEntry.toReuseRequest(): FlowReuseRequest = FlowReuseRequest(
     referenceNames = if (expired) emptyList() else referenceNames,
     expired = expired
 )
+
+/** Entri riwayat dari record MaxAdz (id diawali "maxadz-" — bukan milik Google Flow). */
+private fun MaxAdzRecord.toHistoryEntry(category: String): HistoryEntry {
+    val hasResult = resultUrl.isNotBlank()
+    val ext = resultUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
+        .takeIf { it in setOf("png", "jpg", "jpeg", "webp", "mp4", "m4v", "webm", "mov") }
+        ?: if (type == 2) "mp4" else "jpg"
+    return HistoryEntry(
+        id = "maxadz-$id",
+        type = category,
+        prompt = prompt,
+        status = when (status) { 1 -> "success"; 2 -> "failed"; else -> "processing" },
+        createdAt = createdAt,
+        resultUrls = if (hasResult) listOf(resultUrl) else emptyList(),
+        media = if (hasResult) listOf(
+            HistoryMedia(
+                key = "maxadz-$id",
+                url = resultUrl,
+                isVideo = type == 2,
+                fileName = "flowgen_maxadz_$id.$ext",
+                thumbUrl = coverUrl.takeIf { it.isNotBlank() }
+            )
+        ) else emptyList(),
+        expired = false,
+        displayStatus = when (status) { 1 -> "SUCCESS"; 2 -> "FAILED"; else -> "PROCESSING" },
+        model = modelName,
+        ratio = ratio,
+        duration = duration,
+        // Gambar MaxAdz memakai kualitas (1K/2K/4K) — tampil di slot resolusi.
+        resolution = if (type == 1) quality.ifBlank { resolution } else resolution
+    )
+}
+
+/** Waktu entri (ISO / "YYYY-MM-DD HH:mm:ss" / dengan offset) → epoch ms. */
+private fun epochMillis(value: String): Long {
+    if (value.isBlank()) return 0L
+    runCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }
+        .getOrNull()?.let { return it }
+    runCatching { java.time.Instant.parse(value).toEpochMilli() }
+        .getOrNull()?.let { return it }
+    runCatching {
+        java.time.LocalDateTime.parse(value.take(19).replace(' ', 'T'))
+            .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+    }.getOrNull()?.let { return it }
+    return 0L
+}
 
 private data class HistoryPage(
     val items: List<HistoryEntry>,
@@ -298,7 +346,18 @@ private object GenerationHistoryRepository {
                 ).withParams(metadata)
             }
         }
-        HistoryPage(entries, total)
+        // ---- Riwayat MaxAdz digabung sesuai kategori (image/video) ----
+        // Diambil langsung dari server MaxAdz (digabung semua akun aktif).
+        // Gagal / bukan pelanggan (403) → daftar tetap tampil tanpa entri MaxAdz.
+        val maxadzEntries = if (category == "image" || category == "video") {
+            runCatching {
+                MaxAdzRepository.list(pageNum = 1, pageSize = 50, type = if (category == "image") 1 else 2)
+            }.getOrDefault(emptyList()).map { it.toHistoryEntry(category) }
+        } else emptyList()
+        val pageEntries = if (page == 1 && maxadzEntries.isNotEmpty()) {
+            (maxadzEntries + entries).sortedByDescending { epochMillis(it.createdAt) }
+        } else entries
+        HistoryPage(pageEntries, total + maxadzEntries.size)
     }
 
     private data class BulkChild(
@@ -608,7 +667,11 @@ fun GenerationHistoryScreen(
                                 HistoryParamsLine(item)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(item.createdAt.replace("T", " ").take(19), color = HistoryMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                                    HistoryActionButtons(onCopy = { copyPrompt(item) }, onUse = { reuse(item) })
+                                    HistoryActionButtons(
+                                        onCopy = { copyPrompt(item) },
+                                        // USE hanya untuk Google Flow — entri MaxAdz tidak lewat halaman itu.
+                                        onUse = if (item.id.startsWith("maxadz-")) null else ({ reuse(item) })
+                                    )
                                 }
                                 if (item.media.isNotEmpty()) {
                                     HistoryMediaGrid(item.media, pending = 0) { start -> preview = item to start }
@@ -889,9 +952,10 @@ private fun HistoryParamsLine(item: HistoryEntry) {
     }
 }
 
-/** Tombol COPY (salin prompt) dan USE (pakai ulang di halaman Generate). */
+/** Tombol COPY (salin prompt) dan USE (pakai ulang di halaman Generate).
+ *  USE disembunyikan untuk entri MaxAdz (tidak lewat halaman Generate Flow). */
 @Composable
-private fun HistoryActionButtons(onCopy: () -> Unit, onUse: () -> Unit) {
+private fun HistoryActionButtons(onCopy: () -> Unit, onUse: (() -> Unit)?) {
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(onClick = onCopy, color = Color(0xFF26262E), shape = RoundedCornerShape(7.dp)) {
             Text(
@@ -899,11 +963,13 @@ private fun HistoryActionButtons(onCopy: () -> Unit, onUse: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
             )
         }
-        Surface(onClick = onUse, color = HistoryAccent, shape = RoundedCornerShape(7.dp)) {
-            Text(
-                "USE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-            )
+        if (onUse != null) {
+            Surface(onClick = onUse, color = HistoryAccent, shape = RoundedCornerShape(7.dp)) {
+                Text(
+                    "USE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }
