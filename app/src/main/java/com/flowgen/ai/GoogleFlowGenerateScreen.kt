@@ -282,7 +282,7 @@ private fun GoogleFlowGenerateContent(
                     )
                 }
             }
-            Text("Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz Video.", color = GenerateMuted, fontSize = 11.sp)
+            Text("Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz.", color = GenerateMuted, fontSize = 11.sp)
             Card(
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),

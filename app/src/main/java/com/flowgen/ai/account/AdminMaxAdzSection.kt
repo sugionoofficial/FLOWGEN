@@ -53,7 +53,7 @@ private val MzOutlineDark = Color(0xFF2A2621)
 private val MzInkDark = Color(0xFF1A1206)
 
 /**
- * Admin Center → Provider → MaxAdz Video: daftar, tambah, aktifkan, hapus, dan
+ * Admin Center → Provider → MaxAdz: daftar, tambah, aktifkan, hapus, dan
  * cek saldo akun MaxAdz. Kredensial dikirim langsung ke edge function `maxadz`
  * dan disimpan di database — tidak pernah menyentuh log aplikasi.
  */
@@ -106,7 +106,7 @@ fun MaxAdzProviderBlock() {
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("MaxAdz Video", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("MaxAdz", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             Text(
                 if (expanded) "Sembunyikan" else "Kelola akun",
@@ -137,104 +137,156 @@ fun MaxAdzProviderBlock() {
                 Text(error, color = MzRed, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
             }
             accounts.forEach { acc ->
+                val idBusy = busyId == acc.id
+                // Kartu akun ringkas: tiap baris memakai weight(1f)+ellipsis supaya
+                // teks tidak pernah turun baris, dan tombol aksi tidak memaksa
+                // IconButton 40dp yang membalik teks "Nonaktifkan" ke bawah.
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .background(if (acc.isActive) Color(0xFF201A12) else Color(0xFF14110D))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(7.dp).clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        when {
-                                            acc.status.equals("disabled", true) -> MzMuted
-                                            acc.isActive -> Color(0xFF39FF88)
-                                            else -> Color(0xFFFFB454)
-                                        }
-                                    )
+                    Box(
+                        Modifier.size(7.dp).clip(RoundedCornerShape(999.dp))
+                            .background(
+                                when {
+                                    acc.status.equals("disabled", true) -> MzMuted
+                                    acc.isActive -> Color(0xFF39FF88)
+                                    else -> Color(0xFFFFB454)
+                                }
                             )
-                            Spacer(Modifier.width(6.dp))
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // Baris 1: nama akun + lencana AKTIF.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 acc.label.ifBlank { acc.email },
                                 color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             if (acc.isActive) {
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    "AKTIF", color = Color(0xFF39FF88), fontSize = 7.sp, fontWeight = FontWeight.Black
+                                    "AKTIF", color = Color(0xFF39FF88), fontSize = 7.sp,
+                                    fontWeight = FontWeight.Black, maxLines = 1, softWrap = false
                                 )
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(acc.email, color = MzMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            acc.points?.let { Text("◉ $it poin", color = MzOrange, fontSize = 10.sp) }
+                        // Baris 2: email (menyerap sisa lebar) + saldo poin tetap satu baris.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                acc.email, color = MzMuted, fontSize = 10.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            acc.points?.let {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "◉ $it poin", color = MzOrange, fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false
+                                )
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("dipakai ${acc.useCount}×", color = MzMuted, fontSize = 9.sp)
+                        // Baris 3: pemakaian — "terakhir" di-ellipsis bila sempit.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "dipakai ${acc.useCount}×", color = MzMuted, fontSize = 9.sp,
+                                maxLines = 1, softWrap = false
+                            )
                             if (acc.lastUsedAt.isNotBlank()) {
-                                Text("terakhir ${acc.lastUsedAt.take(16).replace('T', ' ')}", color = MzMuted, fontSize = 9.sp)
+                                Text(
+                                    "terakhir ${acc.lastUsedAt.take(16).replace('T', ' ')}",
+                                    color = MzMuted, fontSize = 9.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
                             }
                             if (acc.status.equals("active", true) && !acc.isActive) {
-                                Text("· belum aktif", color = Color(0xFFFFB454), fontSize = 9.sp)
+                                Text(
+                                    "· belum aktif", color = Color(0xFFFFB454), fontSize = 9.sp,
+                                    maxLines = 1, softWrap = false
+                                )
                             }
                         }
                         if (acc.lastError.isNotBlank()) {
-                            Text("⚠ ${acc.lastError.take(80)}", color = MzRed, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "⚠ ${acc.lastError.take(80)}", color = MzRed, fontSize = 9.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    val idBusy = busyId == acc.id
-                    IconButton(
-                        onClick = {
-                            if (idBusy) return@IconButton
-                            busyId = acc.id
-                            scope.launch {
-                                runCatching { MaxAdzRepository.checkBalance(acc.id) }
-                                    .onSuccess {
-                                        Toast.makeText(context, "Saldo MaxAdz diperbarui.", Toast.LENGTH_SHORT).show()
-                                        runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
-                                    }
-                                    .onFailure { Toast.makeText(context, it.message ?: "Cek saldo gagal.", Toast.LENGTH_LONG).show() }
-                                busyId = null
-                            }
-                        },
-                        enabled = !checking
+                    Spacer(Modifier.width(2.dp))
+                    // Cek saldo.
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !idBusy && !checking) {
+                                busyId = acc.id
+                                scope.launch {
+                                    runCatching { MaxAdzRepository.checkBalance(acc.id) }
+                                        .onSuccess {
+                                            Toast.makeText(context, "Saldo MaxAdz diperbarui.", Toast.LENGTH_SHORT).show()
+                                            runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                        }
+                                        .onFailure { Toast.makeText(context, it.message ?: "Cek saldo gagal.", Toast.LENGTH_LONG).show() }
+                                    busyId = null
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Refresh, "Cek saldo", tint = MzOrange, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.Refresh, "Cek saldo", tint = MzOrange, modifier = Modifier.size(16.dp))
                     }
-                    IconButton(
-                        onClick = {
-                            if (idBusy) return@IconButton
-                            busyId = acc.id
-                            scope.launch {
-                                runCatching { MaxAdzRepository.setActive(acc.id, !acc.isActive) }
-                                    .onFailure { Toast.makeText(context, it.message ?: "Gagal mengubah status.", Toast.LENGTH_LONG).show() }
-                                runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
-                                busyId = null
+                    Spacer(Modifier.width(4.dp))
+                    // Aktifkan / Nonaktifkan — chip pendek, softWrap=false (tidak turun baris).
+                    Box(
+                        Modifier.clip(RoundedCornerShape(7.dp))
+                            .background(
+                                if (acc.isActive) MzOrange.copy(alpha = 0.12f)
+                                else Color(0xFF39FF88).copy(alpha = 0.12f)
+                            )
+                            .border(
+                                1.dp,
+                                if (acc.isActive) MzOrange.copy(alpha = 0.45f)
+                                else Color(0xFF39FF88).copy(alpha = 0.45f),
+                                RoundedCornerShape(7.dp)
+                            )
+                            .clickable(enabled = !idBusy) {
+                                busyId = acc.id
+                                scope.launch {
+                                    runCatching { MaxAdzRepository.setActive(acc.id, !acc.isActive) }
+                                        .onFailure { Toast.makeText(context, it.message ?: "Gagal mengubah status.", Toast.LENGTH_LONG).show() }
+                                    runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                    busyId = null
+                                }
                             }
-                        }
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             if (acc.isActive) "Nonaktifkan" else "Aktifkan",
                             color = if (acc.isActive) MzMuted else Color(0xFF39FF88),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold
+                            fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            if (idBusy) return@IconButton
-                            busyId = acc.id
-                            scope.launch {
-                                runCatching { MaxAdzRepository.delete(acc.id) }
-                                    .onFailure { Toast.makeText(context, it.message ?: "Gagal menghapus akun.", Toast.LENGTH_LONG).show() }
-                                runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
-                                busyId = null
-                            }
-                        }
+                    Spacer(Modifier.width(2.dp))
+                    // Hapus.
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !idBusy) {
+                                busyId = acc.id
+                                scope.launch {
+                                    runCatching { MaxAdzRepository.delete(acc.id) }
+                                        .onFailure { Toast.makeText(context, it.message ?: "Gagal menghapus akun.", Toast.LENGTH_LONG).show() }
+                                    runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                    busyId = null
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.DeleteOutline, "Hapus", tint = MzRed, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.DeleteOutline, "Hapus", tint = MzRed, modifier = Modifier.size(16.dp))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
