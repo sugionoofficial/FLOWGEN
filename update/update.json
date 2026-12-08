@@ -1,11 +1,11 @@
 {
-  "versionCode": 151,
-  "versionName": "0.5.38",
+  "versionCode": 152,
+  "versionName": "0.5.39",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Halaman Generate MaxAdz dirapikan: jarak antar blok lebih rapat dan tampilan lebih bersih. Generate kini mengikuti parameter API MaxAdz — referensi video dan audio dihapus, cukup prompt + foto referensi (maks 10), model, rasio, resolusi/kualitas, dan durasi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.38/flowgen-0.5.38.apk",
-  "sha256": "d991cdd04c359ac68ec3c85df6c6f725a29f238ed5377cbe8f55a02995775f1f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.38",
-  "updatedAt": "2026-12-08T18:31:58Z"
+  "releaseNotes": "Perbaikan Freebeat Music: kalau koneksi akun Freebeat sudah tidak diverifikasi (kedaluwarsa/dicabut dari akun Freebeat), FLOWGEN sekarang memberi pesan jelas untuk login ulang dan menandai akun di Admin Center — tidak lagi error generik. Admin: buka Admin Center → Provider → Freebeat lalu tekan Login pada akun yang ditandai PERLU LOGIN ULANG.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.39/flowgen-0.5.39.apk",
+  "sha256": "cb52d9827346dc3ead04c2d27cb8da05f336a7c4256e595620ed81a88554d95d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.39",
+  "updatedAt": "2026-12-08T19:20:00Z"
 }
