@@ -1113,6 +1113,7 @@ private fun FlowGenApp(
                             title = "Chat-GPT",
                             featureName = "Chat-GPT",
                             description = "Akses asisten Chat-GPT di dalam FLOWGEN (chat, upload file, dan riwayat percakapan).",
+                            modifier = Modifier.padding(padding),
                             onOpenSubscription = { selectedTab = Tab.Langganan }
                         )
                     } else {
@@ -1874,6 +1875,7 @@ private fun CreateScreen(
             title = "Freebeat Music",
             featureName = "Freebeat Music",
             description = "Generate lagu AI dengan vokal, lirik, atau instrumental dari provider Freebeat.",
+            modifier = Modifier.padding(padding),
             onOpenSubscription = onRequireSubscription
         )
         return
@@ -1896,6 +1898,7 @@ private fun CreateScreen(
             title = "MaxAdz",
             featureName = "MaxAdz",
             description = "Generate video & gambar iklan AI dari prompt dan foto referensi.",
+            modifier = Modifier.padding(padding),
             onOpenSubscription = onRequireSubscription
         )
         return

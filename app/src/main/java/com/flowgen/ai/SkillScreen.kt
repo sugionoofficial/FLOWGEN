@@ -68,6 +68,7 @@ fun SkillScreen(
             title = "Character Sheet 10 Sudut",
             featureName = "Character Sheet",
             description = "Buat character sheet 10 sudut (realistis / anime / sketsa) untuk referensi konsisten.",
+            modifier = Modifier.padding(padding),
             onOpenSubscription = { openSheet = false; onRequireSubscription() }
         )
         return
@@ -95,6 +96,7 @@ fun SkillScreen(
             title = "Bulk Flow",
             featureName = "Bulk Flow",
             description = "Jalankan generate Google Flow massal dari banyak akun sekaligus dalam satu antrean.",
+            modifier = Modifier.padding(padding),
             onOpenSubscription = { openBulk = false; onRequireSubscription() }
         )
         return
