@@ -1,11 +1,11 @@
 {
-  "versionCode": 148,
-  "versionName": "0.5.35",
+  "versionCode": 149,
+  "versionName": "0.5.36",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Video referensi kini lebih akurat: frame acuan diambil dari momen adegan yang tepat (30% & 75% durasi) dan audio referensi ikut dikirim — ada pilihan audio acuan sendiri plus tombol PAKAI AUDIO REF pada hasil video. Hasil dan riwayat MaxAdz tidak lagi tampil kotak hitam kosong: thumbnail video muncul dengan tombol putar, termasuk di petak riwayat. Kartu akun Freebeat di Admin Center juga dirapikan supaya tidak memanjang ke bawah.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.35/flowgen-0.5.35.apk",
-  "sha256": "379e82806f6d1ad3033f86e92ab048a78c1672669bada8d226f3dddb32ef45b2",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.35",
-  "updatedAt": "2026-12-08T17:34:35Z"
+  "releaseNotes": "Menu \"Chat AI\" kini bernama Chat-GPT. Di halaman chat, geser atas-bawah tidak lagi memunculkan menu navigasi dari samping — menu tetap bisa dibuka lewat tombol menu di kiri atas.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.36/flowgen-0.5.36.apk",
+  "sha256": "015b9ca31dfaee654a0dca411dd90ca88ab6283ef6d61bd392882e3849812e6c",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.36",
+  "updatedAt": "2026-12-08T17:53:39Z"
 }
