@@ -403,7 +403,7 @@ fun MaxAdzScreen(
                     Text("GENERATE", color = MzMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("MAXADZ VIDEO", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text("MAXADZ", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier.clip(RoundedCornerShape(999.dp))
@@ -1021,7 +1021,7 @@ private fun Toast(context: Context, message: String) {
     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
 }
 
-/** Kartu "MAXADZ VIDEO" di halaman Generate (di bawah FREEBEAT MUSIC). */
+/** Kartu "MAXADZ" di halaman Generate (di bawah FREEBEAT MUSIC). */
 @Composable
 fun MaxAdzEntryCard(onClick: () -> Unit) {
     Row(
@@ -1040,7 +1040,7 @@ fun MaxAdzEntryCard(onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("MAXADZ VIDEO", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("MAXADZ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "BETA", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
