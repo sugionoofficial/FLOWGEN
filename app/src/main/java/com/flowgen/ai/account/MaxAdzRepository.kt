@@ -52,15 +52,60 @@ data class MaxAdzModelSpec(
     /** capabilities dari server, mis. text2video / image2video / audio_ref. */
     val capabilities: List<String> = emptyList()
 ) {
-    /** Rentang durasi efektif (null bila server tidak memberi info). */
+    /**
+     * Rentang durasi model. MaxAdz mengirim `durationRange {min,max}` — durasi
+     * di ANTARA min dan max sah (mis. Seedance 2.5 4–30 dtk: 4,5,6,…,30),
+     * jadi rentang dipakai lebih dulu dan [durations] hanya daftar titik pasti
+     * (durationRange.values / min-max SKU) sebagai cadangan.
+     */
     val minDuration: Int? get() = durations.minOrNull()
     val maxDuration: Int? get() = durations.maxOrNull()
 
+    /** Jumlah durasi berbeda yang bisa dipilih (1 = model durasi tetap). */
+    val durationChoices: Int get() = if (minDuration != null && maxDuration != null) maxDuration!! - minDuration!! + 1 else 0
+
     /**
-     * Durasi yang aman dikirim: di dalam rentang model lalu dirapatkan ke nilai
-     * sah terdekat (mis. model hanya 5/10 detik → 7 menjadi 5).
+     * Daftar chip durasi. Rentang lebar (mis. 4–30 dtk) dipecah jadi langkah
+     * 2 detik + nilai tepi supaya chip tidak membanjiri layar; rentang pendek
+     * (≤ 12 pilihan) ditampilkan lengkap.
+     */
+    fun durationSteps(): List<Int> {
+        val lo = minDuration ?: return durations
+        val hi = maxDuration ?: return durations
+        if (hi <= lo) return listOf(lo)
+        val count = hi - lo + 1
+        val step = if (count <= 12) 1 else 2
+        return buildList {
+            var v = lo
+            while (v < hi) { add(v); v += step }
+            add(hi)
+        }
+    }
+
+    /**
+     * Durasi awal yang wajar: 10 dtk bila rentang model memuatnya (paling
+     * hemat & paling umum), selain itu tengah rentang (mis. 16–30 → 23 dtk),
+     * dan batas bawah untuk model durasi tetap.
+     */
+    fun defaultDuration(): Int? {
+        val lo = minDuration ?: return durations.firstOrNull()
+        val hi = maxDuration ?: return lo
+        if (lo == hi) return lo
+        if (lo <= 10 && hi >= 10) return 10
+        return ((lo + hi) / 2).coerceIn(lo, hi)
+    }
+
+    /**
+     * Durasi yang aman dikirim: dijepit ke rentang model. Bila model hanya
+     * memberi titik pasti (tanpa rentang), nilai dirapatkan ke titik terdekat.
      */
     fun clampDuration(value: Int?): Int? {
+        val lo = minDuration
+        val hi = maxDuration
+        if (lo != null && hi != null) {
+            val v = value ?: lo
+            return v.coerceIn(lo, hi)
+        }
         if (durations.isEmpty()) return value?.takeIf { it > 0 }
         val v = value ?: return durations.first()
         return durations.minByOrNull { kotlin.math.abs(it - v) }
@@ -142,10 +187,10 @@ data class MaxAdzOptions(
         return spec.qualities.ifEmpty { qualities }
     }
 
-    /** Durasi sah untuk model (fallback: daftar global), urut naik. */
+    /** Pilihan durasi (chip) untuk model, urut naik. */
     fun durationsFor(modelId: String?): List<Int> {
         val spec = specOf(modelId, video = true) ?: return durations
-        return spec.durations.ifEmpty { durations }
+        return spec.durationSteps().ifEmpty { durations }
     }
 
     /** Batas gambar referensi untuk model (fallback: batas global). */
@@ -162,7 +207,7 @@ data class MaxAdzOptions(
             imageRatios = listOf("1:1", "9:16", "16:9"),
             qualities = listOf("1K", "2K", "4K"),
             resolutions = listOf("720p", "1080p"),
-            durations = listOf(5, 10),
+            durations = (5..10).toList(),
             maxRefImages = 4
         )
 
@@ -257,11 +302,14 @@ data class MaxAdzOptions(
                     s.optJSONArray("skus")?.let { skus ->
                         for (j in 0 until skus.length()) {
                             val sku = skus.optJSONObject(j) ?: continue
-                            listOf("min_duration", "max_duration", "minDuration", "maxDuration", "duration")
-                                .forEach { key ->
-                                    val v = sku.optInt(key)
-                                    if (v in 1..120) out.durations.add(v)
-                                }
+                            val lo = listOf("min_duration", "minDuration", "duration")
+                                .map { sku.optInt(it) }.firstOrNull { it in 1..120 }
+                            val hi = listOf("max_duration", "maxDuration")
+                                .map { sku.optInt(it) }.firstOrNull { it in 1..120 } ?: lo
+                            if (lo != null) {
+                                // SKU memberi rentang → masukkan seluruh titik agar chip lengkap.
+                                for (v in lo..(hi ?: lo)) out.durations.add(v)
+                            }
                         }
                     }
                 }
