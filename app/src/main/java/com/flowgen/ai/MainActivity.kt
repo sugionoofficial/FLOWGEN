@@ -1217,6 +1217,10 @@ private fun FlowGenDrawerItem(
 @Composable
 private fun ToolsScreen(padding: PaddingValues) {
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
+    if (openTool == "tiktok_reply") {
+        TikTokReplyScreen(padding = padding, onBack = { openTool = null })
+        return
+    }
     if (openTool == "metadata") {
         BackHandler { openTool = null }
         MetadataToolScreen(
@@ -1243,11 +1247,31 @@ private fun ToolsScreen(padding: PaddingValues) {
         return
     }
     Column(
-        Modifier.fillMaxSize().background(Bg).padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().background(Bg).padding(padding).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Alat", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("Gratis untuk semua akun • tanpa langganan.", color = Muted, fontSize = 11.sp)
+        Surface(
+            onClick = { openTool = "tiktok_reply" }, color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF39E4DB).copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF39E4DB).copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Chat, null, tint = Color(0xFF39E4DB), modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("TikTok AI Reply", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("DRAF / REVIEW", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Susun balasan dari komentar yang ditempel. Pilih gaya, periksa, lalu salin untuk dikirim manual.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
         Surface(
             onClick = { openTool = "metadata" },
             color = Panel,

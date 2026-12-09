@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 161
-        versionName = "0.5.48"
+        versionCode = 162
+        versionName = "0.5.49"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -109,6 +109,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
 
     // Edit Video: gabung klip, efek, kecepatan, volume (Media3 Transformer).
     implementation("androidx.media3:media3-transformer:1.11.1")

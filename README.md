@@ -51,6 +51,16 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
 
+## TikTok AI Reply — first release (draft/review only)
+
+- Open **Tools → TikTok AI Reply**. Paste a comment, optionally add post context and verified product/FAQ facts, choose an active LLM, tone and language, then generate up to three editable draft replies.
+- **This release does not connect to TikTok, retrieve comments, or send automatically.** Review the selected answer and check the confirmation before copying/saving. Paste and send manually in TikTok. An optional validated HTTPS post link only opens the browser; the AI does not read that video.
+- Available to all signed-in accounts without a subscription. Uses the existing **Admin Center → Provider** Cloudflare configuration and active compatible LLMs; no TikTok password/cookie is collected.
+- Before inference, the UI asks permission to send the comment/context/facts to Cloudflare. Avoid private or sensitive data. AI output is not guaranteed correct; verify facts and tone.
+- Saved drafts are optional, encrypted with Android Keystore, scoped to the FLOWGEN account on that device, excluded from backup, capped at 20 entries and deletable. FLOWGEN's server database stores usage counters only, not comment/reply contents.
+- Shared-resource protection: 4 AI attempts/minute and 60/day/account, reset at 00:00 UTC; a project-wide ceiling also applies. Upstream failures count once admitted. No hidden retries or automatic model switching.
+- Backend deployment, tests and the prerequisites for a **future** official TikTok connection/automatic mode are documented in [`supabase/functions/tiktok-ai-reply/README.md`](supabase/functions/tiktok-ai-reply/README.md). Automatic delivery remains a separate, unimplemented integration until API approval and account authorization are available.
+
 ## Roles and authorization
 
 The supported roles are `user`, `admin`, and `owner`. The app reads the role from `user_roles` using the authenticated user's ID. The client must never be allowed to assign roles or modify another user's subscription directly.
