@@ -1,11 +1,11 @@
 {
-  "versionCode": 156,
-  "versionName": "0.5.43",
+  "versionCode": 157,
+  "versionName": "0.5.44",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Durasi MaxAdz kini lengkap per model: chip durasi mengikuti rentang resmi tiap model (mis. Seedance 2.5 4–30 dtk, MaxFlash VIP 3–10 dtk, MaxFlash fast tetap 10 dtk) dan semua durasi di antaranya benar-benar dipakai apa adanya, tidak lagi dijepit ke nilai terdekat. Model durasi tetap ditandai “tetap”, dan durasi terpilih tampil di ringkasan batasan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.43/flowgen-0.5.43.apk",
-  "sha256": "7e95a3c582de3fe9059f6a0842deed8bb3adc10d9abfcbd489048dec6d435f62",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.43",
-  "updatedAt": "2026-12-09T05:52:00Z"
+  "releaseNotes": "Parameter MaxAdz kini dikunci sesuai kuota akun (non-VIP): durasi maksimal 10 dtk dengan sistem geser (MaxFlash 3–10 dtk, Seedance 4–10 dtk, MaxFlash fast tetap 10 dtk), rasio 16:9/9:16 untuk MaxFlash dan 21:9–9:16 untuk Seedance, resolusi 720p default (360p/1080p/4K sesuai model, Seedance fast 720p saja). Model gambar default kini gpt-image-2.5-flare VIP.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.44/flowgen-0.5.44.apk",
+  "sha256": "9bcbcec9e0c24c8e0c3cc8dc3d73fccb0be1ad53e7525772887c70ace862ac6e",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.44",
+  "updatedAt": "2026-12-09T06:34:00Z"
 }
