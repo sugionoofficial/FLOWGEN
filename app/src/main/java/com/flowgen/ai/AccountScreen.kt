@@ -252,6 +252,7 @@ fun AccountHubScreen(
                                 }
                             }
                             TextButton(
+                                enabled = account in accounts.take(FlowPlanLimits.currentMaxAccounts()),
                                 onClick = {
                                     lastLaunchedSlot = account.slot
                                     browserLauncher.launch(browserIntent(account))

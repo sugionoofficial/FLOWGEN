@@ -287,7 +287,7 @@ private fun GoogleFlowGenerateContent(
             }
             Text(
                 if (premiumUnlocked) "Pilih jenis generasi: Google Flow, Freebeat Music, atau MaxAdz."
-                else "Pilih jenis generasi. Freebeat Music & MaxAdz khusus pelanggan paket.",
+                else "Google Flow gratis • 1 akun. Freebeat & MaxAdz khusus pelanggan.",
                 color = GenerateMuted, fontSize = 11.sp
             )
             Card(
@@ -300,7 +300,7 @@ private fun GoogleFlowGenerateContent(
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text("GOOGLE FLOW", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(if (enabled) "Generate Image & Generate Video" else "Google Flow sedang dinonaktifkan", color = GenerateMuted, fontSize = 10.sp)
+                        Text(if (!enabled) "Google Flow sedang dinonaktifkan" else if (!hasActiveSubscription) "GRATIS • Generate gambar & video dengan 1 akun" else "Generate Image & Generate Video", color = GenerateMuted, fontSize = 10.sp)
                     }
                     Text("BUKA  ›", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
@@ -313,7 +313,7 @@ private fun GoogleFlowGenerateContent(
     }
 
     val context = LocalContext.current
-    val savedAccounts = rememberFlowAccounts(context)
+    val savedAccounts = rememberFlowAccounts(context).take(FlowPlanLimits.currentMaxAccounts())
     val selectedAccounts = remember(savedAccounts) {
         mutableStateListOf<Int>().apply { savedAccounts.firstOrNull()?.let { add(it.slot) } }
     }
@@ -1009,12 +1009,8 @@ private fun GoogleFlowGenerateContent(
 
             Button(
                 onClick = {
-                    // Generate requires an active subscription — show the
-                    // subscription gate if the user hasn't subscribed yet.
-                    if (!hasActiveSubscription) {
-                        onRequireSubscription()
-                        return@Button
-                    }
+                    // Google Flow reguler gratis; batas akun diterapkan di picker
+                    // dan diperiksa ulang oleh entrypoint sebelum browser dibuka.
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
                     // Syarat generate video: credit ≥ credit model × output. Image tetap bisa.
                     if (type != FlowGenerateType.IMAGE &&

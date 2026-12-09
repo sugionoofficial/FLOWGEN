@@ -70,8 +70,6 @@ object FlowPlanLimits {
     /** Maks akun Google Flow untuk pengguna yang sedang login. */
     fun currentMaxAccounts(): Int {
         val tier = currentTier()
-        // Admin/Owner yang belum memiliki paket tetap bisa mengelola akun untuk pengujian.
-        if (tier == FlowPlanTier.NONE && FlowGenSession.isStaff) return GoogleFlowAccountStore.MAX_ACCOUNTS
         return maxAccounts(tier, FlowGenSession.maxBulkAccounts)
     }
 

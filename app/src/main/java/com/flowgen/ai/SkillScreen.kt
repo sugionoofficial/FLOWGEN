@@ -59,6 +59,14 @@ fun SkillScreen(
     onRequireSubscription: () -> Unit = {},
     onStartGoogleFlowGeneration: (String, String) -> Unit = { _, _ -> }
 ) {
+    if (!hasActiveSubscription) {
+        PremiumLockedScreen(
+            title = "Skill", featureName = "Skill Studio",
+            description = "Bulk Flow dan Character Sheet tersedia untuk pelanggan aktif. Google Flow biasa dan semua Tools tetap gratis.",
+            modifier = Modifier.padding(padding), onOpenSubscription = onRequireSubscription
+        )
+        return
+    }
     var openBulk by rememberSaveable { mutableStateOf(false) }
     var openSheet by rememberSaveable { mutableStateOf(false) }
     if (openSheet && !premiumUnlocked) {

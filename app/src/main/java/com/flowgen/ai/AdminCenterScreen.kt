@@ -169,7 +169,9 @@ fun AdminCenterScreen(
                 onSubscriptionChanged = onSubscriptionChanged
             )
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
-            AdminSection.Langganan -> AdminLanggananSection()
+            AdminSection.Langganan -> Box(Modifier.weight(1f)) {
+                AdminSubscriptionHub(onSubscriptionChanged) { AdminLanggananSection() }
+            }
             AdminSection.Provider -> AdminProviderSection()
             AdminSection.Mail -> AdminMailSection()
             AdminSection.Inspek -> AdminInspekSection()
@@ -1289,14 +1291,13 @@ private fun UserSubscriptionDialog(
 }
 
 internal fun planPriceLabel(plan: SubscriptionPlan): String {
-    val amount = plan.priceAmount.toDoubleOrNull() ?: 0.0
-    val formatted = amount.toLong().toString().replace("\\B(?=(\\d{3})+(?!\\d))", ".")
+    val formatted = subscriptionMoney(plan.priceAmount, plan.currency)
     val period = when (plan.billingPeriod.lowercase()) {
         "monthly" -> "bulan"
         "yearly", "year" -> "tahun"
         else -> plan.billingPeriod
     }
-    return "Rp $formatted / $period"
+    return "$formatted / $period"
 }
 
 // ---- Langganan section ----

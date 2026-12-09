@@ -176,14 +176,18 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
                     },
                     onStartGoogleFlowGeneration = { accountRef, taskJson ->
-                        val accountList = GoogleFlowAccountStore.load(this)
+                        val accountList = GoogleFlowAccountStore.load(this).take(FlowPlanLimits.currentMaxAccounts())
                         val requestedSlot = accountRef.removePrefix("slot:").toIntOrNull()
                         val account = if (requestedSlot != null) {
                             accountList.firstOrNull { it.slot == requestedSlot }
                         } else {
                             accountList.firstOrNull { it.email.equals(accountRef, ignoreCase = true) }
                         }
-                        if (account != null) {
+                        val task = runCatching { org.json.JSONObject(taskJson) }.getOrNull()
+                        val isSkillTask = !task?.optString("skill").isNullOrBlank() || !task?.optString("bulkId").isNullOrBlank()
+                        if (isSkillTask && !FlowGenSession.subscriptionActive) {
+                            android.widget.Toast.makeText(this, "Skill memerlukan langganan aktif.", android.widget.Toast.LENGTH_LONG).show()
+                        } else if (account != null) {
                             val browserClass = FlowSlots.browserActivity(account.slot)
                             startActivity(
                                 Intent(this, browserClass)
@@ -293,6 +297,16 @@ private fun FlowGenRoot(
                 bannerUpdate = latest
                 lastBanner = latest
             }
+        }
+    }
+
+    // Persetujuan pembayaran di perangkat admin segera tercermin saat app kembali aktif.
+    LaunchedEffect(appResumed, signedIn, checkingSession) {
+        if (!appResumed || !signedIn || checkingSession) return@LaunchedEffect
+        while (true) {
+            runCatching { ProfileRepository.load() }
+                .onSuccess { profile = it; accountError = null }
+            delay(30_000)
         }
     }
 
@@ -921,9 +935,8 @@ private fun FlowGenApp(
 
     val subscription = profile?.subscription
     val hasActiveSubscription = subscription?.isActive == true
-    // Fitur premium (Freebeat, MaxAdz, Bulk Flow, Chat-GPT) hanya untuk paket aktif;
-    // Admin/Owner tetap bisa mengakses untuk pengujian.
-    val premiumUnlocked = hasActiveSubscription || FlowGenSession.isStaff
+    // Role admin mengizinkan pengelolaan, bukan bypass paket untuk fitur premium.
+    val premiumUnlocked = hasActiveSubscription
 
     val runtimeLabel = formatRemainingRuntime(
         expiresAt = subscription?.expiresAt,
@@ -1124,11 +1137,7 @@ private fun FlowGenApp(
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
-                    Tab.Tools -> ToolsScreen(
-                        padding,
-                        canUse = hasActiveSubscription || profile?.isStaff == true,
-                        onRequireSubscription = { showSubscriptionGate = true }
-                    )
+                    Tab.Tools -> ToolsScreen(padding)
                     Tab.Skill -> SkillScreen(
                         padding = padding,
                         planCode = subscription?.planCode,
@@ -1140,7 +1149,7 @@ private fun FlowGenApp(
                         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration
                     )
                     Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
-                    Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel)
+                    Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel, onRefreshProfile)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.Profile -> ProfileScreen(
                         padding, profile, accountError, runtimeLabel, update,
@@ -1206,104 +1215,12 @@ private fun FlowGenDrawerItem(
 }
 
 @Composable
-private fun SubscriptionScreen(padding: PaddingValues, profile: UserProfile?, runtimeLabel: String) {
-    val subscription = profile?.subscription
-    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
-
-    LaunchedEffect(Unit) {
-        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
-    }
-
-    val sortedPlans = remember(plans) { plans.sortedBy { it.priceAmount.toDoubleOrNull() ?: 0.0 } }
-    val premiumId = sortedPlans.lastOrNull()?.id
-
-    Column(
-        Modifier.fillMaxSize().background(Bg).padding(padding).verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text("Langganan", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Informasi paket dan masa aktif akun FLOWGEN.", color = Muted, fontSize = 13.sp)
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("STATUS LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text(if (subscription?.isActive == true) "AKTIF" else "TIDAK AKTIF", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-                ProfileInfoRow("Sisa waktu", runtimeLabel)
-                ProfileInfoRow("Paket", subscription?.planName ?: "Belum berlangganan")
-                ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
-                ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
-                if (!subscription?.billingPeriod.isNullOrBlank()) {
-                    ProfileInfoRow("Periode", subscription?.billingPeriod.orEmpty())
-                }
-            }
-        }
-        Text("PAKE LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-        if (sortedPlans.isEmpty()) {
-            Text("Belum ada paket langganan yang tersedia.", color = Muted, fontSize = 12.sp)
-        } else {
-            sortedPlans.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { plan ->
-                        SubscriptionPlanCard(
-                            plan = plan,
-                            isPremium = plan.id == premiumId,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-        Text("Pengelolaan paket dilakukan melalui Admin Center atau administrator akun.", color = Muted, fontSize = 12.sp)
-    }
-}
-
-/** Premium subscription plan card — 2 cards sit side by side per row. */
-@Composable
-private fun SubscriptionPlanCard(plan: SubscriptionPlan, isPremium: Boolean, modifier: Modifier = Modifier) {
-    val borderColor = if (isPremium) Accent else Color(0xFF2A2A33)
-    val containerColor = if (isPremium) Color(0xFF1C1216) else Panel
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(18.dp),
-        border = androidx.compose.foundation.BorderStroke(if (isPremium) 1.5.dp else 1.dp, borderColor),
-        modifier = modifier
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(plan.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (isPremium) {
-                    Text(
-                        "PREMIUM",
-                        color = Accent,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier
-                            .background(Accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
-            }
-            Text(planPriceLabel(plan), color = if (isPremium) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
-            plan.description.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolsScreen(
-    padding: PaddingValues,
-    canUse: Boolean,
-    onRequireSubscription: () -> Unit
-) {
+private fun ToolsScreen(padding: PaddingValues) {
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
     if (openTool == "metadata") {
         BackHandler { openTool = null }
         MetadataToolScreen(
             padding = padding,
-            canUse = canUse,
-            onRequireSubscription = onRequireSubscription,
             onBack = { openTool = null }
         )
         return
@@ -1330,9 +1247,9 @@ private fun ToolsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Alat", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Kumpulan alat pendukung workflow AI.", color = Muted, fontSize = 11.sp)
+        Text("Gratis untuk semua akun • tanpa langganan.", color = Muted, fontSize = 11.sp)
         Surface(
-            onClick = { if (canUse) openTool = "metadata" else onRequireSubscription() },
+            onClick = { openTool = "metadata" },
             color = Panel,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1357,7 +1274,7 @@ private fun ToolsScreen(
         }
         // Video Tools: potong video & ambil gambar dari detik manapun.
         Surface(
-            onClick = { if (canUse) openTool = "video" else onRequireSubscription() },
+            onClick = { openTool = "video" },
             color = Panel,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1382,7 +1299,7 @@ private fun ToolsScreen(
         }
         // Ambil Audio: audio dari video (upload / link TikTok / Facebook).
         Surface(
-            onClick = { if (canUse) openTool = "audio" else onRequireSubscription() },
+            onClick = { openTool = "audio" },
             color = Panel,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1407,7 +1324,7 @@ private fun ToolsScreen(
         }
         // Edit Video: gabungkan video/foto + efek, kecepatan, volume, putar mundur.
         Surface(
-            onClick = { if (canUse) openTool = "edit" else onRequireSubscription() },
+            onClick = { openTool = "edit" },
             color = Panel,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1432,7 +1349,7 @@ private fun ToolsScreen(
         }
         // Upscale: perbesar resolusi foto (AI) & video ke 1K/2K/4K.
         Surface(
-            onClick = { if (canUse) openTool = "upscale" else onRequireSubscription() },
+            onClick = { openTool = "upscale" },
             color = Panel,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
