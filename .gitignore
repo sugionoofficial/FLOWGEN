@@ -32,3 +32,6 @@ Thumbs.db
 
 # Design mockups (generated assets)
 /design/
+
+# Local test/deployment bundles (never store generated function bodies in Git)
+.cache/

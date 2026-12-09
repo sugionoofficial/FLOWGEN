@@ -506,13 +506,16 @@ fun MaxAdzScreen(
     val effResolution = if (isImageTab) null else (modelSpec?.clampResolution(resolution) ?: resolution)
     // Kualitas efektif selalu ditapis ulang dengan rasio yang berlaku.
     val effQuality = if (isImageTab) (modelSpec?.clampQualityFor(quality, effRatio) ?: quality) else null
-    val effDuration = if (isImageTab) null else (modelSpec?.clampDuration(duration) ?: duration)
+    val effDuration = if (isImageTab) null else
+        (modelSpec?.clampDuration(duration) ?: duration ?: MaxAdzOptions.NON_VIP_MAX_DURATION)
+            .coerceIn(1, MaxAdzOptions.NON_VIP_MAX_DURATION)
 
     // Estimasi poin otomatis saat parameter berubah (debounce).
     // refImageCount: ≥1 = image-to-image (harga berbeda dari text-to-image) — jumlah foto ikut dihitung.
     val refCount = (templateRefs.size + refImages.size).coerceAtMost(REF_IMAGE_MAX).coerceAtMost(modelSpec?.maxRefImages?.takeIf { it > 0 } ?: REF_IMAGE_MAX)
     LaunchedEffect(options, genTab, modelId, imageModelId, ratio, quality, resolution, duration, refCount) {
         if (options == null || genTab == "template") return@LaunchedEffect
+        estimate = null
         delay(700)
         val img = genTab == "gambar"
         runCatching {
@@ -1091,7 +1094,8 @@ fun MaxAdzScreen(
                                             next.clampQualityFor(quality, ratio)?.let { quality = it }
                                         }
                                     }
-                                    estimate = null
+                                    // Error lama milik konfigurasi sebelumnya, bukan model baru.
+                                    error = ""
                                 }
                             )
                         }
@@ -1116,6 +1120,7 @@ fun MaxAdzScreen(
                     ratioOptions.forEach { r ->
                         Chip(r, r == effRatio) {
                             ratio = r
+                            error = ""
                             // Rasio menentukan kualitas yang tersedia.
                             if (isImageTab) modelSpec?.clampQualityFor(quality, r)?.let { quality = it }
                         }
@@ -1125,7 +1130,7 @@ fun MaxAdzScreen(
                     if (qualityOptions.isNotEmpty()) {
                         OptionLabel("KUALITAS")
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            qualityOptions.forEach { q -> Chip(q, q == effQuality) { quality = q } }
+                            qualityOptions.forEach { q -> Chip(q, q == effQuality) { quality = q; error = "" } }
                         }
                     }
                 } else {
@@ -1135,7 +1140,7 @@ fun MaxAdzScreen(
                             resolutionOptions.forEach { r ->
                                 // Label rapi: server memakai "4k" huruf kecil.
                                 val label = if (r.equals("4k", true)) "4K" else r
-                                Chip(label, r == effResolution) { resolution = r }
+                                Chip(label, r == effResolution) { resolution = r; error = "" }
                             }
                         }
                     }
@@ -1162,7 +1167,13 @@ fun MaxAdzScreen(
                                 )
                                 Slider(
                                     value = cur.toFloat(),
-                                    onValueChange = { duration = it.roundToInt().coerceIn(lo, hi) },
+                                    onValueChange = {
+                                        val nextDuration = it.roundToInt().coerceIn(lo, hi)
+                                        if (nextDuration != duration) {
+                                            duration = nextDuration
+                                            error = ""
+                                        }
+                                    },
                                     valueRange = lo.toFloat()..hi.toFloat(),
                                     steps = (hi - lo - 1).coerceAtLeast(0),
                                     colors = SliderDefaults.colors(
@@ -1179,7 +1190,7 @@ fun MaxAdzScreen(
                             // Durasi tetap (mis. MaxFlash fast 10 dtk) → kotak centang.
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.clickable { duration = lo }
+                                modifier = Modifier.clickable { duration = lo; error = "" }
                             ) {
                                 Box(
                                     Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
@@ -1193,7 +1204,7 @@ fun MaxAdzScreen(
                         }
                         if (modelSpec?.nonVipCapped == true) {
                             Text(
-                                "Akun non-VIP — durasi maksimal ${MaxAdzOptions.NON_VIP_MAX_DURATION} dtk.",
+                                "Akun penyedia MaxAdz — maksimal ${MaxAdzOptions.NON_VIP_MAX_DURATION} dtk, terpisah dari paket FLOWGEN.",
                                 color = MzMuted, fontSize = 8.sp
                             )
                         }

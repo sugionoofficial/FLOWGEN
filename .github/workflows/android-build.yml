@@ -11,8 +11,25 @@ permissions:
   contents: read
 
 jobs:
+  maxadz-regression:
+    name: MaxAdz duration regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test parameter policies and mocked generation handlers
+        run: node --experimental-strip-types --test supabase/functions/_shared/maxadz-params.test.ts supabase/functions/maxadz-gen/index.test.ts
+      - name: Build and test the exact one-file deployment artifact
+        run: |
+          bash tools/build-maxadz-gen.sh
+          MAXADZ_GEN_BUNDLE="$PWD/.cache/maxadz-gen.mjs" node --experimental-strip-types --test supabase/functions/maxadz-gen/index.test.ts
+
   assemble-debug:
     name: Compile debug APK
+    needs: maxadz-regression
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
