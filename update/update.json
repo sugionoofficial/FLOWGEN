@@ -1,11 +1,11 @@
 {
-  "versionCode": 160,
-  "versionName": "0.5.47",
+  "versionCode": 161,
+  "versionName": "0.5.48",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan MaxAdz: pilihan 10 detik tidak lagi berubah menjadi 15 detik di server. Estimasi dan generate memakai durasi yang sama, maksimal 10 detik, termasuk saat memakai template. Pesan error lama dibersihkan saat parameter diganti; batas akun penyedia dibedakan dari paket FLOWGEN.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.47/flowgen-0.5.47.apk",
-  "sha256": "f59957beb9b2c6df251c1e5e2d2b03df78d921b05b90215c3e40b7daa6eab94c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.47",
-  "updatedAt": "2026-12-09T08:31:13Z"
+  "releaseNotes": "Halaman Langganan baru: status ringkas dan kartu paket premium. Pilih paket, transfer, unggah bukti privat, lalu tunggu persetujuan Admin Center. Google Flow gratis maksimal 1 akun; semua Tools gratis; Skill khusus pelanggan aktif. Admin mengatur rekening tujuan di Admin Center > Langganan > Rekening.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.48/flowgen-0.5.48.apk",
+  "sha256": "135b6963fd1b32c3484fa1940a55c55c240c561522ecaf1f85e3f4f6250442c1",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.48",
+  "updatedAt": "2026-12-09T10:32:04Z"
 }
