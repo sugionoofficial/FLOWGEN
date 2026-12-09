@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.flowgen.ai.account.MaxAdzEstimate
+import com.flowgen.ai.account.MaxAdzModel
 import com.flowgen.ai.account.MaxAdzOptions
 import com.flowgen.ai.account.MaxAdzRecord
 import com.flowgen.ai.account.MaxAdzRef
@@ -279,6 +280,12 @@ fun MaxAdzScreen(
     var overlayDismissed by remember { mutableStateOf(false) }
     // Kartu premium (bukan dialog generik) saat akun belum berpaket.
     var showPremiumGate by remember { mutableStateOf(false) }
+    // Paket langganan menentukan model MaxAdz yang boleh dipakai (Premium/Pertamax
+    // dibatasi, Turbo tanpa batas). Tier NONE sudah dikunci di layar sebelumnya.
+    val planTier = FlowPlanLimits.currentTier()
+    /** Daftar model yang boleh dipakai paket ini (kosong → tidak ada yang cocok). */
+    fun allowedModels(list: List<MaxAdzModel>, video: Boolean): List<MaxAdzModel> =
+        list.filter { FlowPlanLimits.maxAdzModelAllowed(planTier, it.name, video) }
     // Tombol kembali: tutup kartu mengambang dulu, baru keluar halaman.
     BackHandler {
         if (tplPreview != null) { tplPreview = null; tplDetail = null } else onBack()
@@ -298,9 +305,16 @@ fun MaxAdzScreen(
             runCatching { MaxAdzRepository.options() }
                 .onSuccess { o ->
                     options = o
-                    if (o.models.none { it.id == modelId }) modelId = o.models.firstOrNull()?.id ?: ""
-                    // Model gambar default: gpt-image-2.5-flare VIP.
-                    if (o.imageModels.none { it.id == imageModelId }) imageModelId = o.defaultImageModelId()
+                    // Model awal harus model yang boleh dipakai paket ini.
+                    val okVideo = allowedModels(o.models, video = true)
+                    if (okVideo.none { it.id == modelId }) modelId = okVideo.firstOrNull()?.id ?: ""
+                    // Model gambar default: gpt-image-2.5-flare (bila diizinkan paket).
+                    val okImage = allowedModels(o.imageModels, video = false)
+                    if (okImage.none { it.id == imageModelId }) {
+                        val preferred = o.defaultImageModelId()
+                        imageModelId = okImage.firstOrNull { it.id == preferred }?.id
+                            ?: okImage.firstOrNull()?.id ?: ""
+                    }
                     // Nilai awal mengikuti batasan model default (bukan gabungan semua model).
                     val vSpec = o.specOf(modelId, video = true)
                     val iSpec = o.specOf(imageModelId, video = false)
@@ -392,6 +406,15 @@ fun MaxAdzScreen(
         templateName = shownName
         if (templatePrompt.isNotBlank()) prompt = templatePrompt
         if (model.isNotBlank()) {
+            // Template bisa memuat model di atas paket pengguna — tolak sebelum
+            // parameter lain ikut berubah.
+            val tplName = options?.let { o ->
+                (if (isImage) o.imageModels else o.models).firstOrNull { it.id == model }?.name
+            }.orEmpty()
+            if (tplName.isNotBlank() && !FlowPlanLimits.maxAdzModelAllowed(planTier, tplName, !isImage)) {
+                error = "Template ini memakai model \"$tplName\" yang tidak tersedia untuk paket ${planTier.label}."
+                return
+            }
             if (isImage) imageModelId = model else modelId = model
         }
         // Preset template ditapis dengan batasan model template itu: template lama
@@ -585,6 +608,24 @@ fun MaxAdzScreen(
 
     fun generate() {
         if (!hasActiveSubscription) { showPremiumGate = true; return }
+        // Model harus diizinkan paket langganan (Premium/Pertamax terbatas).
+        val imgTab = genTab == "gambar"
+        val activeId = if (imgTab) imageModelId else modelId
+        val activeName = options?.let { o ->
+            (if (imgTab) o.imageModels else o.models).firstOrNull { it.id == activeId }?.name
+        }.orEmpty()
+        if (activeName.isBlank()) {
+            // Tanpa modelId, MaxAdz memakai model default servernya (bisa model
+            // yang tidak termasuk paket) — jadi model wajib dipilih dulu.
+            error = "Pilih model ${if (imgTab) "gambar" else "video"} dulu."
+            return
+        }
+        if (!FlowPlanLimits.maxAdzModelAllowed(planTier, activeName, !imgTab)) {
+            error = "Model \"$activeName\" tidak tersedia untuk paket ${planTier.label}. ${
+                FlowPlanLimits.maxAdzPlanSummary(planTier)
+            }"
+            return
+        }
         val img = genTab == "gambar"
         // Batas referensi model terpilih (model tertentu lebih ketat dari 10).
         val refCap = opts?.maxRefImagesFor(if (img) imageModelId else modelId, !img) ?: REF_IMAGE_MAX
@@ -964,8 +1005,11 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // Model sesuai jenis generate
-                val modelList = if (genTab == "gambar") opts.imageModels else opts.models
+                // Model sesuai jenis generate, disaring paket langganan.
+                val isVideoTab = genTab != "gambar"
+                val allModels = if (isVideoTab) opts.models else opts.imageModels
+                val modelList = allowedModels(allModels, isVideoTab)
+                val lockedModels = allModels.filterNot { m -> modelList.any { it.id == m.id } }
                 val selectedModelId = if (genTab == "gambar") imageModelId else modelId
                 val selectedModel = modelList.firstOrNull { it.id == selectedModelId } ?: modelList.firstOrNull()
                 OptionLabel(if (genTab == "gambar") "MODEL GAMBAR" else "MODEL VIDEO")
@@ -1007,6 +1051,12 @@ fun MaxAdzScreen(
                             .background(Color(0xFF17130E))
                             .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                     ) {
+                        if (modelList.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Tidak ada model untuk paket ${planTier.label}", color = MzMuted, fontSize = 11.sp) },
+                                onClick = { modelMenuOpen = false }
+                            )
+                        }
                         modelList.forEach { m ->
                             val active = m.id == selectedModel?.id
                             DropdownMenuItem(
@@ -1046,6 +1096,18 @@ fun MaxAdzScreen(
                             )
                         }
                     }
+                }
+
+                Text(
+                    FlowPlanLimits.maxAdzPlanSummary(planTier),
+                    color = MzMuted, fontSize = 8.sp
+                )
+                if (lockedModels.isNotEmpty()) {
+                    Text(
+                        (if (isVideoTab) "Model terkunci untuk ${planTier.label}: " else "Model gambar terkunci untuk ${planTier.label}: ") +
+                            lockedModels.joinToString(", ") { it.name } + ". Naikkan paket untuk membukanya.",
+                        color = MzMuted, fontSize = 8.sp
+                    )
                 }
 
                 // Chip mengikuti batasan model terpilih, bukan gabungan semua model.

@@ -23,6 +23,10 @@ enum class FlowPlanTier(val label: String) {
  * Akun yang belum berlangganan (tier NONE) hanya boleh punya **1** akun Google
  * Flow, dan fitur premium (Freebeat Music, MaxAdz, Bulk Flow, Chat-GPT) terkunci
  * di balik kartu paket langganan.
+ *
+ * Di MaxAdz, paket juga menentukan model yang boleh dipakai:
+ * Premium → video MaxFlash fast, gambar 5 model gpt-image; Pertamax → video
+ * MaxFlash fast + MaxFlash Ultra, gambar sama; Turbo → semua model.
  */
 object FlowPlanLimits {
     /** Credit minimal akun Google Flow agar bisa dipilih untuk Bulk Flow. */
@@ -90,4 +94,70 @@ object FlowPlanLimits {
 
     /** true bila akun memenuhi syarat credit bulk (credit terbaca dan ≥ 50). */
     fun bulkEligible(account: GoogleFlowAccount) = account.creditNumber >= MIN_BULK_CREDIT
+
+    // ---------------------------------------------------------------- MaxAdz --
+    /** Model video MaxFlash yang bisa dipakai paket PREMIUM (selain PERTAMAX/TURBO). */
+    private val PREMIUM_VIDEO_MODELS = setOf("maxflash fast")
+
+    /** Model video MaxFlash yang bisa dipakai paket PERTAMAX (selain TURBO). */
+    private val PERTAMAX_VIDEO_MODELS = setOf("maxflash fast", "maxflash ultra")
+
+    /**
+     * Model gambar yang boleh dipakai paket PREMIUM & PERTAMAX. Turbo tidak
+     * dibatasi (semua model gambar terbuka).
+     */
+    private val PAID_IMAGE_MODELS = setOf(
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2 vip",
+        "gpt-image-2.5-flare vip",
+        "gpt-image-2.5-sunburst vip"
+    )
+
+    /**
+     * Kunci model MaxAdz menurut paket langganan:
+     *
+     * | Paket    | Video                                    | Gambar |
+     * |----------|------------------------------------------|--------|
+     * | Premium  | MaxFlash fast                            | 5 model gpt-image (flare/sunburst/2 VIP) |
+     * | Pertamax | MaxFlash fast, MaxFlash Ultra            | sama dengan Premium |
+     * | Turbo    | semua model                              | semua model |
+     *
+     * Nama model dinormalkan (huruf kecil, spasi tunggal) lalu dicocokkan persis
+     * supaya "MaxFlash VIP 2.0" tidak ikut terbuka hanya karena mengandung
+     * "maxflash". Tier NONE tidak dihitung di sini — seluruh fitur MaxAdz sudah
+     * dikunci untuk akun tanpa paket aktif.
+     */
+    fun maxAdzModelAllowed(tier: FlowPlanTier, modelName: String, video: Boolean): Boolean {
+        if (tier == FlowPlanTier.TURBO) return true
+        if (tier == FlowPlanTier.NONE) return false
+        val key = normalizeModelName(modelName)
+        return if (video) {
+            when (tier) {
+                FlowPlanTier.PERTAMAX -> key in PERTAMAX_VIDEO_MODELS
+                else -> key in PREMIUM_VIDEO_MODELS
+            }
+        } else {
+            key in PAID_IMAGE_MODELS
+        }
+    }
+
+    /** Model terkunci untuk paket berjalan (dipakai layar MaxAdz untuk gating). */
+    fun maxAdzModelAllowed(modelName: String, video: Boolean): Boolean =
+        maxAdzModelAllowed(currentTier(), modelName, video)
+
+    /** Ringkasan paket untuk ditampilkan di layar MaxAdz. */
+    fun maxAdzPlanSummary(tier: FlowPlanTier): String = when (tier) {
+        FlowPlanTier.TURBO -> "TURBO — semua model video & gambar terbuka."
+        FlowPlanTier.PERTAMAX -> "PERTAMAX — video MaxFlash fast & MaxFlash Ultra; gambar 5 model gpt-image."
+        FlowPlanTier.PREMIUM -> "PREMIUM — video MaxFlash fast; gambar 5 model gpt-image."
+        FlowPlanTier.NONE -> "Paket langganan diperlukan untuk memakai MaxAdz."
+    }
+
+    /**
+     * Normalkan nama model dari server: huruf kecil, spasi tunggal, tanpa
+     * embel-embel "VIP" di belakang nama yang sudah punya "VIP" di tengah.
+     */
+    fun normalizeModelName(name: String): String =
+        name.trim().lowercase().replace(Regex("\\s+"), " ")
 }
