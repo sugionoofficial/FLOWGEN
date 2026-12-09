@@ -304,10 +304,10 @@ fun MaxAdzScreen(
                     resolution = vSpec?.clampResolution(resolution)
                         ?: o.resolutions.firstOrNull() ?: "720p"
                     quality = iSpec?.clampQuality(quality) ?: o.qualities.firstOrNull() ?: "1K"
-                    if (duration != null) {
-                        duration = vSpec?.clampDuration(duration)
-                            ?: o.durations.firstOrNull()
-                    }
+                    // Belum dipilih → pakai durasi default model (10 dtk bila masuk rentang),
+                    // supaya pengguna tidak otomatis terjebak di durasi terpendek.
+                    duration = vSpec?.clampDuration(duration ?: vSpec.defaultDuration())
+                        ?: o.durations.firstOrNull() ?: duration
                 }
                 .onFailure { optionsError = it.message ?: "Gagal memuat konfigurasi MaxAdz." }
             runCatching { MaxAdzRepository.points() }
@@ -1060,11 +1060,30 @@ fun MaxAdzScreen(
                         }
                     }
                     if (durationOptions.isNotEmpty()) {
-                        OptionLabel("DURASI")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OptionLabel("DURASI")
+                            Spacer(Modifier.width(6.dp))
+                            val lo = modelSpec?.minDuration
+                            val hi = modelSpec?.maxDuration
+                            if (lo != null && hi != null) {
+                                Text(
+                                    if (lo == hi) "tetap ${lo} dtk" else "$lo–$hi dtk",
+                                    color = MzAccent.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             durationOptions.forEach { d ->
-                                Chip("${d} dtk", d == effDuration) { duration = if (duration == d) null else d }
+                                Chip("${d} dtk", d == effDuration) { duration = d }
                             }
+                        }
+                        if ((modelSpec?.durationChoices ?: 0) > durationOptions.size) {
+                            Text(
+                                "Semua durasi ${
+                                    listOfNotNull(modelSpec?.minDuration, modelSpec?.maxDuration).joinToString("–")
+                                } dtk bisa dipakai (chip = langkah 2 dtk).",
+                                color = MzMuted, fontSize = 8.sp
+                            )
                         }
                     }
                 }
@@ -1074,8 +1093,8 @@ fun MaxAdzScreen(
                         buildList {
                             if (durationOptions.isNotEmpty() && modelSpec.minDuration != null) {
                                 add(
-                                    if (modelSpec.minDuration == modelSpec.maxDuration) "durasi ${modelSpec.minDuration} dtk"
-                                    else "durasi ${modelSpec.minDuration}–${modelSpec.maxDuration} dtk"
+                                    if (modelSpec.minDuration == modelSpec.maxDuration) "durasi tetap ${modelSpec.minDuration} dtk"
+                                    else "durasi ${modelSpec.minDuration}–${modelSpec.maxDuration} dtk (dipilih: ${effDuration ?: modelSpec.minDuration} dtk)"
                                 )
                             }
                             if (modelSpec.maxRefImages > 0) add("maks ${modelSpec.maxRefImages} foto referensi")
