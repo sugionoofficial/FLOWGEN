@@ -8,10 +8,9 @@
 //                   template_*
 //   maxadz-admin  → akun (accounts/create/send_code/save_session/set_active/
 //                   delete/balance)
-// Body ketiga fungsi itu adalah hasil minify dari file ini (plus kebijakan
-// parameter non-VIP di bagian limitsOf/fitParams). Simpan file ini sebagai
-// rujukan sumber yang mudah dibaca; bila mengubah perilaku, ubah di sini lalu
-// deploy ulang ketiga fungsi tersebut.
+// Sumber aktif maxadz-gen kini ada di ../maxadz-gen/index.ts; bundel hanya
+// fungsi tersebut dengan tools/build-maxadz-gen.sh. Jangan deploy ulang arsip
+// ini. Kebijakan parameter bersama ada di ../_shared/maxadz-params.ts.
 //
 // MaxAdz Video untuk FLOWGEN — generate video iklan AI via web app MaxAdz
 // (https://maxadz.com) yang dijalankan di balik layar oleh server.
@@ -71,6 +70,8 @@
 //
 // Kredensial & token MaxAdz hanya ada di tabel maxadz_accounts (RLS tertutup,
 // service role) dan tidak pernah dikirim ke HP.
+
+import { fitParams } from "../_shared/maxadz-params.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -468,117 +469,6 @@ async function adminBalance(id?: number): Promise<unknown> {
   return { accounts: out };
 }
 
-/** Batasan satu model dari /creation/options; null bila tidak ditemukan. */
-type ModelLimits = {
-  ratios: string[];
-  resolutions: string[];
-  qualities: string[];
-  durations: number[];
-  maxRefImages: number;
-};
-
-function limitsOf(options: Record<string, unknown>, modelId: string, video: boolean): ModelLimits | null {
-  const list = (video ? options.videoModels : options.imageModels) as unknown;
-  if (!Array.isArray(list) || !list.length) return null;
-  const models = list.filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null);
-  const target = models.find((m) => String(m.modelId ?? "") === modelId) ?? models[0];
-  if (!target) return null;
-  const out: ModelLimits = { ratios: [], resolutions: [], qualities: [], durations: [], maxRefImages: 0 };
-
-  const readSchemes = (schemes: unknown) => {
-    if (!Array.isArray(schemes)) return;
-    for (const raw of schemes) {
-      if (typeof raw !== "object" || raw === null) continue;
-      const s = raw as Record<string, unknown>;
-      const c = (typeof s.constraints === "object" && s.constraints !== null ? s.constraints : {}) as Record<string, unknown>;
-      const arr = (key: string): string[] =>
-        Array.isArray(c[key]) ? (c[key] as unknown[]).map((v) => String(v)).filter((v) => v.trim() !== "") : [];
-      if (video) {
-        out.ratios.push(...arr("ratio"));
-        out.resolutions.push(...arr("resolution").map((v) => v.toLowerCase()));
-      } else {
-        out.ratios.push(...(arr("size").length ? arr("size") : arr("ratio")));
-        out.qualities.push(...arr("quality"));
-      }
-      const dr = typeof s.durationRange === "object" && s.durationRange !== null ? s.durationRange as Record<string, unknown> : null;
-      if (dr) {
-        for (const key of ["min", "max"]) {
-          const v = Number(dr[key]);
-          if (Number.isFinite(v) && v >= 1 && v <= 120) out.durations.push(v);
-        }
-      }
-      if (Array.isArray(s.skus)) {
-        for (const sku of s.skus as unknown[]) {
-          if (typeof sku !== "object" || sku === null) continue;
-          for (const key of ["min_duration", "max_duration", "duration"]) {
-            const v = Number((sku as Record<string, unknown>)[key]);
-            if (Number.isFinite(v) && v >= 1 && v <= 120) out.durations.push(v);
-          }
-        }
-      }
-    }
-  };
-
-  readSchemes(target.schemes);
-  const byMode = target.schemesByMode;
-  if (!video && typeof byMode === "object" && byMode !== null) {
-    for (const key of Object.keys(byMode as Record<string, unknown>)) {
-      readSchemes((byMode as Record<string, unknown>)[key]);
-    }
-  }
-  const cap = Number(target.maxRefImages);
-  out.maxRefImages = Number.isFinite(cap) && cap >= 1 && cap <= 10 ? cap : 0;
-  out.ratios = [...new Set(out.ratios)];
-  out.resolutions = [...new Set(out.resolutions)];
-  out.qualities = [...new Set(out.qualities)];
-  out.durations = [...new Set(out.durations)].sort((a, b) => a - b);
-  return out;
-}
-
-/**
- * Rapikan parameter generate agar cocok dengan model yang dipilih. MaxAdz
- * memvalidasi ratio/resolution/quality/duration terhadap SKU model; nilai yang
- * tidak ada di daftar membuat server jatuh ke default atau menolak (3038 dsb).
- */
-function fitParams(
-  options: Record<string, unknown>,
-  modelId: string,
-  video: boolean,
-  input: { ratio?: string; resolution?: string; quality?: string; duration?: number; refCount?: number },
-): { ratio?: string; resolution?: string; quality?: string; duration?: number; maxRefImages: number; notes: string[] } {
-  const lim = limitsOf(options, modelId, video);
-  const notes: string[] = [];
-  const pick = (value: string | undefined, allowed: string[], label: string): string | undefined => {
-    const v = (value ?? "").trim();
-    if (!allowed.length) return v || undefined;
-    if (v && allowed.some((a) => a.toLowerCase() === v.toLowerCase())) {
-      return allowed.find((a) => a.toLowerCase() === v.toLowerCase());
-    }
-    if (v) notes.push(`${label} "${v}" tidak tersedia untuk model ini → dipakai ${allowed[0]}`);
-    return allowed[0];
-  };
-  const ratio = pick(input.ratio, lim?.ratios ?? [], "rasio");
-  const resolution = video ? pick(input.resolution, lim?.resolutions ?? [], "resolusi") : undefined;
-  const quality = video ? undefined : pick(input.quality, lim?.qualities ?? [], "kualitas");
-  let duration: number | undefined;
-  if (video) {
-    const allowed = lim?.durations ?? [];
-    const want = Number(input.duration);
-    if (allowed.length) {
-      duration = Number.isFinite(want) && want > 0
-        ? allowed.reduce((best, d) => (Math.abs(d - want) < Math.abs(best - want) ? d : best), allowed[0])
-        : allowed[0];
-      if (Number.isFinite(want) && want > 0 && duration !== want) {
-        notes.push(`durasi ${want} dtk tidak tersedia untuk model ini → dipakai ${duration} dtk`);
-      }
-    } else if (Number.isFinite(want) && want > 0) {
-      duration = want;
-    }
-  }
-  const maxRef = lim?.maxRefImages && lim.maxRefImages >= 1 ? lim.maxRefImages : 10;
-  return { ratio, resolution, quality, duration, maxRefImages: maxRef, notes };
-}
-
 /** Opsi generate dari akun round-robin (dipakai untuk memvalidasi parameter). */
 async function loadOptions(acc: MxAccount): Promise<Record<string, unknown>> {
   const data = await withToken(acc, (t) => mxCall("/creation/options", { token: t }));
@@ -605,9 +495,9 @@ async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
   const video = mode !== 1;
   const modelId = body.model_id ? String(body.model_id) : "";
   // Estimasi harus memakai parameter yang sama dengan submit (kontrol).
-  let fitted = { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
+  let fitted = fitParams({}, modelId, video, { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
     quality: body.quality ? String(body.quality) : undefined, duration: body.duration != null ? Number(body.duration) : undefined,
-    maxRefImages: 10, notes: [] as string[] };
+  });
   try {
     fitted = fitParams(await loadOptions(acc), modelId, video, fitted);
   } catch { /* biarkan apa adanya */ }
@@ -637,9 +527,9 @@ async function userSubmit(body: Record<string, unknown>): Promise<unknown> {
   // Parameter disesuaikan dulu dengan batasan model (ratio/resolution/quality/
   // durasi + batas referensi). Tanpa ini MaxAdz memakai default diam-diam atau
   // menolak permintaan saat nilainya tidak ada di SKU model.
-  let fitted = { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
+  let fitted = fitParams({}, modelId, video, { ratio: body.ratio ? String(body.ratio) : undefined, resolution: body.resolution ? String(body.resolution) : undefined,
     quality: body.quality ? String(body.quality) : undefined, duration: body.duration != null ? Number(body.duration) : undefined,
-    maxRefImages: 10, notes: [] as string[] };
+  });
   try {
     const options = await loadOptions(acc);
     fitted = fitParams(options, modelId, video, fitted);

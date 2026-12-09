@@ -866,6 +866,14 @@ object MaxAdzRepository {
         call(JSONObject().put("action", "points")).optLong("balance", 0L)
     }
 
+    /** Pengaman terakhir: nilai UI/template/klien lama tidak boleh lolos >10 dtk. */
+    private fun putVideoDuration(body: JSONObject, mode: Int, duration: Int?) {
+        if (mode != 1) {
+            body.put("duration", (duration ?: MaxAdzOptions.NON_VIP_MAX_DURATION)
+                .coerceIn(1, MaxAdzOptions.NON_VIP_MAX_DURATION))
+        }
+    }
+
     suspend fun estimate(
         modelId: String?,
         ratio: String?,
@@ -884,7 +892,7 @@ object MaxAdzRepository {
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
         if (!quality.isNullOrBlank()) body.put("quality", quality)
         if (!resolution.isNullOrBlank()) body.put("resolution", resolution)
-        if (duration != null && duration > 0) body.put("duration", duration)
+        putVideoDuration(body, mode, duration)
         val e = call(body, timeoutMs = 60_000).optJSONObject("estimate") ?: JSONObject()
         MaxAdzEstimate(
             points = if (e.isNull("points")) null else e.optLong("points"),
@@ -911,7 +919,7 @@ object MaxAdzRepository {
         if (!ratio.isNullOrBlank()) body.put("ratio", ratio)
         if (!quality.isNullOrBlank()) body.put("quality", quality)
         if (!resolution.isNullOrBlank()) body.put("resolution", resolution)
-        if (duration != null && duration > 0) body.put("duration", duration)
+        putVideoDuration(body, mode, duration)
         if (!templateId.isNullOrBlank()) body.put("template_id", templateId)
         if (refImages.isNotEmpty()) body.put("ref_images", JSONArray(refImages))
         val data = call(body, timeoutMs = 120_000)
