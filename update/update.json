@@ -1,11 +1,11 @@
 {
-  "versionCode": 161,
-  "versionName": "0.5.48",
+  "versionCode": 162,
+  "versionName": "0.5.49",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Halaman Langganan baru: status ringkas dan kartu paket premium. Pilih paket, transfer, unggah bukti privat, lalu tunggu persetujuan Admin Center. Google Flow gratis maksimal 1 akun; semua Tools gratis; Skill khusus pelanggan aktif. Admin mengatur rekening tujuan di Admin Center > Langganan > Rekening.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.48/flowgen-0.5.48.apk",
-  "sha256": "135b6963fd1b32c3484fa1940a55c55c240c561522ecaf1f85e3f4f6250442c1",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.48",
-  "updatedAt": "2026-12-09T10:32:04Z"
+  "releaseNotes": "Tools baru TikTok AI Reply (draf/review): tempel komentar, pilih model/gaya/bahasa, lalu periksa, edit dan salin balasan AI. Riwayat lokal terenkripsi per akun. Gratis untuk semua akun dengan batas pemakaian wajar. Versi ini belum mengambil atau mengirim komentar otomatis ke TikTok.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.49/flowgen-0.5.49.apk",
+  "sha256": "96c564c1f72c642f960d96f7dbde3bb85f447aa9784c8fc332429c88c5751215",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.49",
+  "updatedAt": "2026-12-09T12:19:27Z"
 }
