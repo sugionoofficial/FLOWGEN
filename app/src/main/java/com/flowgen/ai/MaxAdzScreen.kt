@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandMore
@@ -57,6 +58,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.URL
+import kotlin.math.roundToInt
 
 private val MzBg = Color(0xFF0B0906)
 private val MzPanel = Color(0xFF17130E)
@@ -295,7 +299,8 @@ fun MaxAdzScreen(
                 .onSuccess { o ->
                     options = o
                     if (o.models.none { it.id == modelId }) modelId = o.models.firstOrNull()?.id ?: ""
-                    if (o.imageModels.none { it.id == imageModelId }) imageModelId = o.imageModels.firstOrNull()?.id ?: ""
+                    // Model gambar default: gpt-image-2.5-flare VIP.
+                    if (o.imageModels.none { it.id == imageModelId }) imageModelId = o.defaultImageModelId()
                     // Nilai awal mengikuti batasan model default (bukan gabungan semua model).
                     val vSpec = o.specOf(modelId, video = true)
                     val iSpec = o.specOf(imageModelId, video = false)
@@ -391,7 +396,8 @@ fun MaxAdzScreen(
         // Preset template ditapis dengan batasan model template itu: template lama
         // bisa membawa rasio/resolusi/durasi yang tidak ada lagi di SKU model.
         val spec = options?.specOf(if (isImage) imageModelId else modelId, !isImage)
-        if (tRatio.isNotBlank()) ratio = spec?.clampRatio(tRatio) ?: tRatio
+        // Ratio template dirapatkan ke bentuk terdekat yang didukung model.
+        if (tRatio.isNotBlank()) ratio = spec?.nearestRatio(tRatio) ?: spec?.clampRatio(tRatio) ?: tRatio
         if (isImage) {
             if (tQuality.isNotBlank()) quality = spec?.clampQuality(tQuality) ?: tQuality
         } else {
@@ -1056,32 +1062,68 @@ fun MaxAdzScreen(
                     if (resolutionOptions.isNotEmpty()) {
                         OptionLabel("RESOLUSI")
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            resolutionOptions.forEach { r -> Chip(r, r == effResolution) { resolution = r } }
+                            resolutionOptions.forEach { r ->
+                                // Label rapi: server memakai "4k" huruf kecil.
+                                val label = if (r.equals("4k", true)) "4K" else r
+                                Chip(label, r == effResolution) { resolution = r }
+                            }
                         }
                     }
                     if (durationOptions.isNotEmpty()) {
+                        val lo = modelSpec?.minDuration
+                        val hi = modelSpec?.maxDuration
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OptionLabel("DURASI")
                             Spacer(Modifier.width(6.dp))
-                            val lo = modelSpec?.minDuration
-                            val hi = modelSpec?.maxDuration
                             if (lo != null && hi != null) {
                                 Text(
-                                    if (lo == hi) "tetap ${lo} dtk" else "$lo–$hi dtk",
+                                    if (lo == hi) "tetap $lo dtk" else "$lo–$hi dtk",
                                     color = MzAccent.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            durationOptions.forEach { d ->
-                                Chip("${d} dtk", d == effDuration) { duration = d }
+                        if (lo != null && hi != null && lo < hi) {
+                            // Sistem geser: semua detik di rentang model bisa dipilih.
+                            val cur = (effDuration ?: lo).coerceIn(lo, hi)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "$cur dtk", color = MzAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(46.dp)
+                                )
+                                Slider(
+                                    value = cur.toFloat(),
+                                    onValueChange = { duration = it.roundToInt().coerceIn(lo, hi) },
+                                    valueRange = lo.toFloat()..hi.toFloat(),
+                                    steps = (hi - lo - 1).coerceAtLeast(0),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MzAccent,
+                                        activeTrackColor = MzAccent,
+                                        inactiveTrackColor = MzAccent.copy(alpha = 0.25f),
+                                        activeTickColor = Color.Transparent,
+                                        inactiveTickColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else if (lo != null) {
+                            // Durasi tetap (mis. MaxFlash fast 10 dtk) → kotak centang.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { duration = lo }
+                            ) {
+                                Box(
+                                    Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+                                        .background(MzAccent.copy(alpha = 0.9f))
+                                        .border(1.dp, MzAccent, RoundedCornerShape(4.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(11.dp)) }
+                                Spacer(Modifier.width(7.dp))
+                                Text("$lo dtk (tetap)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        if ((modelSpec?.durationChoices ?: 0) > durationOptions.size) {
+                        if (modelSpec?.nonVipCapped == true) {
                             Text(
-                                "Semua durasi ${
-                                    listOfNotNull(modelSpec?.minDuration, modelSpec?.maxDuration).joinToString("–")
-                                } dtk bisa dipakai (chip = langkah 2 dtk).",
+                                "Akun non-VIP — durasi maksimal ${MaxAdzOptions.NON_VIP_MAX_DURATION} dtk.",
                                 color = MzMuted, fontSize = 8.sp
                             )
                         }

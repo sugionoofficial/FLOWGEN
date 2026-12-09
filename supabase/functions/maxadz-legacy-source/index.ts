@@ -1,3 +1,18 @@
+// ARSIP SUMBER — bukan yang di-deploy.
+//
+// Aksi MaxAdz kini dipecah per fungsi di server Supabase:
+//   maxadz        → shim (lihat ../maxadz-shim/index.ts), satu-satunya URL yang
+//                   dipanggil app: functions/v1/maxadz
+//   maxadz-gen    → submit, status, records, estimate
+//   maxadz-tools  → options, points, list, upload, video_info, video_frames,
+//                   template_*
+//   maxadz-admin  → akun (accounts/create/send_code/save_session/set_active/
+//                   delete/balance)
+// Body ketiga fungsi itu adalah hasil minify dari file ini (plus kebijakan
+// parameter non-VIP di bagian limitsOf/fitParams). Simpan file ini sebagai
+// rujukan sumber yang mudah dibaca; bila mengubah perilaku, ubah di sini lalu
+// deploy ulang ketiga fungsi tersebut.
+//
 // MaxAdz Video untuk FLOWGEN — generate video iklan AI via web app MaxAdz
 // (https://maxadz.com) yang dijalankan di balik layar oleh server.
 //

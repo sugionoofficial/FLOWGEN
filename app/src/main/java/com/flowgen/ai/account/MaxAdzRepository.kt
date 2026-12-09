@@ -50,7 +50,9 @@ data class MaxAdzModelSpec(
     /** Batas jumlah gambar referensi model ini (0 = tidak diketahui). */
     val maxRefImages: Int = 0,
     /** capabilities dari server, mis. text2video / image2video / audio_ref. */
-    val capabilities: List<String> = emptyList()
+    val capabilities: List<String> = emptyList(),
+    /** true = rentang server lebih lebar dari kuota akun (non-VIP) lalu dijepit. */
+    val nonVipCapped: Boolean = false
 ) {
     /**
      * Rentang durasi model. MaxAdz mengirim `durationRange {min,max}` — durasi
@@ -129,6 +131,32 @@ data class MaxAdzModelSpec(
         return resolutions.firstOrNull()
     }
 
+    /**
+     * Rasio dengan bentuk paling mendekati; dipakai untuk template lama yang
+     * membawa rasio di luar daftar model (mis. 4:3 di model 16:9/9:16 → 16:9).
+     * Bila semua pasangan sama-sama jauh (>0,15 selisih log), rasio pertama dipakai.
+     */
+    fun nearestRatio(value: String?): String? {
+        if (ratios.isEmpty()) return value?.takeIf { it.isNotBlank() }
+        val v = value?.trim().orEmpty()
+        if (v.isEmpty()) return ratios.first()
+        if (ratios.any { it.equals(v, true) }) return ratios.first { it.equals(v, true) }
+        fun aspect(text: String): Double? {
+            val parts = text.split(':')
+            if (parts.size != 2) return null
+            val a = parts[0].trim().toDoubleOrNull() ?: return null
+            val b = parts[1].trim().toDoubleOrNull() ?: return null
+            return if (a > 0 && b > 0) a / b else null
+        }
+        val want = aspect(v) ?: return ratios.first()
+        val best = ratios.minByOrNull { r ->
+            val got = aspect(r) ?: return@minByOrNull Double.MAX_VALUE
+            kotlin.math.abs(kotlin.math.ln(got) - kotlin.math.ln(want))
+        } ?: return ratios.first()
+        val diff = aspect(best)?.let { kotlin.math.abs(kotlin.math.ln(it) - kotlin.math.ln(want)) } ?: 0.0
+        return if (diff <= 0.35) best else ratios.first()
+    }
+
     /** Kualitas gambar yang aman. */
     fun clampQuality(value: String?): String? {
         val v = value?.trim().orEmpty()
@@ -193,6 +221,21 @@ data class MaxAdzOptions(
         return spec.durationSteps().ifEmpty { durations }
     }
 
+    /**
+     * Model gambar default: gpt-image-2.5-flare VIP (id 36). Dicari lewat nama
+     * dulu supaya tetap benar bila id beda antar-region, lalu id, lalu model
+     * urutan pertama dari server.
+     */
+    fun defaultImageModelId(): String {
+        val list = imageModels.filter { it.id.isNotBlank() }
+        if (list.isEmpty()) return imageModels.firstOrNull()?.id.orEmpty()
+        val byName = list.firstOrNull {
+            val n = it.name.lowercase()
+            n.contains("flare") && (n.contains("vip") || n.contains("2.5"))
+        }
+        return byName?.id ?: list.firstOrNull { it.id == "36" }?.id ?: list.first().id
+    }
+
     /** Batas gambar referensi untuk model (fallback: batas global). */
     fun maxRefImagesFor(modelId: String?, video: Boolean): Int {
         val spec = specOf(modelId, video) ?: return maxRefImages
@@ -200,6 +243,76 @@ data class MaxAdzOptions(
     }
 
     companion object {
+        /**
+         * Kuota durasi akun MaxAdz kita. Akun FLOWGEN BUKAN VIP, jadi meski
+         * scheme model menawarkan rentang lebih lebar (MaxFlash Ultra/VIP 2.0
+         * 3–15, Seedance 2.0/2.5 4–30) server hanya mengizinkan
+         * `allowedMaxDurationSeconds` = 10 dtk. Batas ditegakkan di sini supaya
+         * chip, estimasi, dan kiriman tidak pernah melewati kuota akun.
+         */
+        const val NON_VIP_MAX_DURATION = 10
+
+        /** Pilihan parameter yang dipakai FLOWGEN untuk satu model video. */
+        private data class VideoPolicy(
+            val ratios: List<String>,
+            val resolutions: List<String>,
+            val maxDuration: Int = NON_VIP_MAX_DURATION
+        )
+
+        /** MaxFlash Ultra / VIP 2.0 / VIP: 16:9 lalu 9:16, default 720p. */
+        private val MAXFLASH_POLICY = VideoPolicy(
+            ratios = listOf("16:9", "9:16"),
+            resolutions = listOf("720p", "360p", "1080p", "4k")
+        )
+
+        /** MaxFlash fast: durasi tetap 10 dtk, hanya 720p. */
+        private val MAXFLASH_FAST_POLICY = VideoPolicy(
+            ratios = listOf("16:9", "9:16"),
+            resolutions = listOf("720p"),
+            maxDuration = 10
+        )
+
+        /** Seedance 2.0 / 2.0 fast / 2.5: enam rasio, mulai 21:9. */
+        private val SEEDANCE_POLICY = VideoPolicy(
+            ratios = listOf("21:9", "16:9", "4:3", "1:1", "3:4", "9:16"),
+            resolutions = listOf("480p", "720p", "1080p")
+        )
+
+        /** Seedance2.0 fast: 720p saja. */
+        private val SEEDANCE_FAST_POLICY = VideoPolicy(
+            ratios = SEEDANCE_POLICY.ratios,
+            resolutions = listOf("720p")
+        )
+
+        /**
+         * Kebijakan per model video, dicocokkan lewat id dulu (pasti) lalu nama
+         * (bila id berubah antar-region). null = pakai apa adanya dari server
+         * (tetap dijepit kuota non-VIP).
+         */
+        private fun videoPolicyFor(id: String, name: String): VideoPolicy? = when (id) {
+            "9004", "53", "41" -> MAXFLASH_POLICY
+            "30" -> MAXFLASH_FAST_POLICY
+            "5", "25" -> SEEDANCE_POLICY
+            "44" -> SEEDANCE_FAST_POLICY
+            else -> {
+                val key = name.lowercase()
+                when {
+                    key.contains("seedance") && key.contains("fast") -> SEEDANCE_FAST_POLICY
+                    key.contains("seedance") -> SEEDANCE_POLICY
+                    key.contains("maxflash") || key.contains("max flash") ->
+                        if (key.contains("fast")) MAXFLASH_FAST_POLICY else MAXFLASH_POLICY
+                    else -> null
+                }
+            }
+        }
+
+        /**
+         * Urutkan nilai server mengikuti urutan kebijakan (nilai pertama =
+         * default). Nilai yang tidak ada di kebijakan dibuang.
+         */
+        private fun orderBy(list: List<String>, pref: List<String>, ignoreCase: Boolean = true): List<String> =
+            pref.mapNotNull { p -> list.firstOrNull { it.equals(p, ignoreCase) } }
+
         val DEFAULT = MaxAdzOptions(
             models = listOf(MaxAdzModel("", "Model default")),
             imageModels = listOf(MaxAdzModel("", "Model default")),
@@ -332,14 +445,30 @@ data class MaxAdzOptions(
                 val lim = readSchemes(m.optJSONArray("schemes"), video = true)
                 val refCap = m.optInt("maxRefImages")
                 if (refCap in 1..10) maxRef = maxOf(maxRef, refCap)
+                // Kuota akun non-VIP: durasi tidak boleh lewat 10 dtk walau
+                // scheme model menawarkan sampai 15/30 dtk.
+                val srvDurations = lim.durations.sorted()
+                val capped = srvDurations.filter { it <= NON_VIP_MAX_DURATION }
+                val policy = videoPolicyFor(id, name)
+                val effDurations = (if (capped.isNotEmpty()) capped else srvDurations.take(1)).ifEmpty { listOf(10) }
+                val policyRatios = policy?.let { p ->
+                    orderBy(lim.ratios.toList(), p.ratios).ifEmpty { p.ratios }
+                }
+                val policyRes = policy?.let { p ->
+                    orderBy(lim.resolutions.map { it.lowercase() }, p.resolutions).ifEmpty { p.resolutions }
+                }
                 specs.add(
                     MaxAdzModelSpec(
                         id = id, name = name, video = true,
-                        ratios = lim.ratios.toList(),
-                        resolutions = lim.resolutions.map { it.lowercase() }.distinct().sorted(),
-                        durations = lim.durations.sorted(),
+                        // Urutan = urutan chip; elemen pertama jadi default saat
+                        // parameter belum dipilih (720p & 9:16 untuk video).
+                        ratios = policyRatios?.takeIf { it.isNotEmpty() } ?: lim.ratios.toList(),
+                        resolutions = policyRes?.takeIf { it.isNotEmpty() }
+                            ?: lim.resolutions.map { it.lowercase() }.distinct().sorted(),
+                        durations = effDurations,
                         maxRefImages = if (refCap in 1..10) refCap else 0,
-                        capabilities = capsOf(m)
+                        capabilities = capsOf(m),
+                        nonVipCapped = srvDurations.any { it > NON_VIP_MAX_DURATION }
                     )
                 )
             }
