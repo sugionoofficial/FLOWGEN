@@ -308,7 +308,8 @@ fun MaxAdzScreen(
                         ?: o.ratios.firstOrNull() ?: "9:16"
                     resolution = vSpec?.clampResolution(resolution)
                         ?: o.resolutions.firstOrNull() ?: "720p"
-                    quality = iSpec?.clampQuality(quality) ?: o.qualities.firstOrNull() ?: "1K"
+                    quality = iSpec?.clampQualityFor(quality, ratio)
+                        ?: o.qualities.firstOrNull() ?: "1K"
                     // Belum dipilih → pakai durasi default model (10 dtk bila masuk rentang),
                     // supaya pengguna tidak otomatis terjebak di durasi terpendek.
                     duration = vSpec?.clampDuration(duration ?: vSpec.defaultDuration())
@@ -399,7 +400,7 @@ fun MaxAdzScreen(
         // Ratio template dirapatkan ke bentuk terdekat yang didukung model.
         if (tRatio.isNotBlank()) ratio = spec?.nearestRatio(tRatio) ?: spec?.clampRatio(tRatio) ?: tRatio
         if (isImage) {
-            if (tQuality.isNotBlank()) quality = spec?.clampQuality(tQuality) ?: tQuality
+            if (tQuality.isNotBlank()) quality = spec?.clampQualityFor(tQuality, ratio) ?: tQuality
         } else {
             if (tResolution.isNotBlank()) resolution = spec?.clampResolution(tResolution) ?: tResolution
             if (tDuration > 0) duration = spec?.clampDuration(tDuration) ?: tDuration
@@ -471,14 +472,17 @@ fun MaxAdzScreen(
     val activeModelId = if (isImageTab) imageModelId else modelId
     val ratioOptions = options?.ratiosFor(activeModelId, !isImageTab) ?: emptyList()
     val resolutionOptions = if (isImageTab) emptyList() else (options?.resolutionsFor(activeModelId) ?: emptyList())
-    val qualityOptions = if (isImageTab) (options?.qualitiesFor(activeModelId) ?: emptyList()) else emptyList()
+    val modelSpec = options?.specOf(activeModelId, !isImageTab)
+    val effRatio = modelSpec?.clampRatio(ratio) ?: ratio
+    // Kualitas gambar terikat pada rasio (mis. 3:2 hanya 1K di gpt-image-2.5-flare),
+    // jadi chip kualitas dihitung dari rasio efektif model terpilih.
+    val qualityOptions = if (isImageTab) (modelSpec?.qualitiesForRatio(effRatio) ?: emptyList()) else emptyList()
     // Model yang hanya mendukung SATU durasi tetap (mis. 8 dtk) tetap perlu
     // ditampilkan, jadi chip muncul bila ada info durasi (walau cuma satu nilai).
     val durationOptions = if (isImageTab) emptyList() else (options?.durationsFor(activeModelId) ?: emptyList())
-    val modelSpec = options?.specOf(activeModelId, !isImageTab)
-    val effRatio = modelSpec?.clampRatio(ratio) ?: ratio
     val effResolution = if (isImageTab) null else (modelSpec?.clampResolution(resolution) ?: resolution)
-    val effQuality = if (isImageTab) (modelSpec?.clampQuality(quality) ?: quality) else null
+    // Kualitas efektif selalu ditapis ulang dengan rasio yang berlaku.
+    val effQuality = if (isImageTab) (modelSpec?.clampQualityFor(quality, effRatio) ?: quality) else null
     val effDuration = if (isImageTab) null else (modelSpec?.clampDuration(duration) ?: duration)
 
     // Estimasi poin otomatis saat parameter berubah (debounce).
@@ -1034,7 +1038,7 @@ fun MaxAdzScreen(
                                             val clamped = next.clampDuration(duration)
                                             duration = if (duration == null) null else clamped
                                         } else {
-                                            next.clampQuality(quality)?.let { quality = it }
+                                            next.clampQualityFor(quality, ratio)?.let { quality = it }
                                         }
                                     }
                                     estimate = null
@@ -1048,7 +1052,11 @@ fun MaxAdzScreen(
                 OptionLabel("RASIO")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ratioOptions.forEach { r ->
-                        Chip(r, r == effRatio) { ratio = r }
+                        Chip(r, r == effRatio) {
+                            ratio = r
+                            // Rasio menentukan kualitas yang tersedia.
+                            if (isImageTab) modelSpec?.clampQualityFor(quality, r)?.let { quality = it }
+                        }
                     }
                 }
                 if (genTab == "gambar") {
