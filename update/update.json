@@ -1,11 +1,11 @@
 {
-  "versionCode": 157,
-  "versionName": "0.5.44",
+  "versionCode": 158,
+  "versionName": "0.5.45",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Parameter MaxAdz kini dikunci sesuai kuota akun (non-VIP): durasi maksimal 10 dtk dengan sistem geser (MaxFlash 3–10 dtk, Seedance 4–10 dtk, MaxFlash fast tetap 10 dtk), rasio 16:9/9:16 untuk MaxFlash dan 21:9–9:16 untuk Seedance, resolusi 720p default (360p/1080p/4K sesuai model, Seedance fast 720p saja). Model gambar default kini gpt-image-2.5-flare VIP.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.44/flowgen-0.5.44.apk",
-  "sha256": "9bcbcec9e0c24c8e0c3cc8dc3d73fccb0be1ad53e7525772887c70ace862ac6e",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.44",
-  "updatedAt": "2026-12-09T06:34:00Z"
+  "releaseNotes": "Parameter gambar MaxAdz kini mengikuti data model: pilihan kualitas menyesuaikan rasio (mis. gpt-image-2.5-flare 3:2 hanya 1K, 16:9/9:16/4:3/3:4 sampai 4K), urutan chip rasio 1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2, 21:9 dan kualitas 1K/2K/4K. Model gambar default: gpt-image-2.5-flare.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.45/flowgen-0.5.45.apk",
+  "sha256": "4974ac30a5d1840fee206441068096a7cf7c9f2f9874d6c5152d6e6b5bffcebf",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.45",
+  "updatedAt": "2026-12-09T07:05:00Z"
 }
