@@ -302,8 +302,6 @@ private fun saveToGallery(context: Context, clean: MetaClean): Uri? {
 @Composable
 fun MetadataToolScreen(
     padding: PaddingValues,
-    canUse: Boolean,
-    onRequireSubscription: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -355,7 +353,6 @@ fun MetadataToolScreen(
         if (uri != null) selectFile(uri)
     }
     fun openPicker() {
-        if (!canUse) { onRequireSubscription(); return }
         runCatching {
             picker.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm"))
         }.onFailure { error = "Tidak dapat membuka pemilih file." }
@@ -378,7 +375,6 @@ fun MetadataToolScreen(
     fun handleScan() {
         val media = picked ?: return
         if (phase == MetaPhase.Scanning || phase == MetaPhase.Removing) return
-        if (!canUse) { onRequireSubscription(); return }
         error = ""; notice = ""; aiWarning = ""
         phase = MetaPhase.Scanning
         progress = 25
@@ -432,7 +428,6 @@ fun MetadataToolScreen(
         val media = picked ?: return
         val current = scan ?: return
         if (phase == MetaPhase.Removing) return
-        if (!canUse) { onRequireSubscription(); return }
         error = ""; notice = ""; savedTo = ""
         phase = MetaPhase.Removing
         progress = 40
@@ -560,7 +555,6 @@ fun MetadataToolScreen(
                 }
             }
 
-            if (!canUse) MetaAlert(Icons.Default.Warning, MetaWarn, "Alat Metadata memerlukan langganan aktif.")
             if (error.isNotBlank()) MetaAlert(Icons.Default.Warning, MetaRed, "Terjadi masalah: $error")
             if (aiWarning.isNotBlank()) MetaAlert(
                 Icons.Default.Warning, MetaWarn,

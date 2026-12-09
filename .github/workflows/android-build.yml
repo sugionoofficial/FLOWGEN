@@ -11,6 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  subscriptions-regression:
+    name: Subscription checkout and access tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated PostgreSQL test engine
+        run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
+      - name: Test payment RPCs, proof RLS, and free Flow storage
+        run: node tools/test-subscriptions.mjs
+      - name: Test free Metadata authentication (no provider calls)
+        run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
+
   maxadz-regression:
     name: MaxAdz duration regression tests
     runs-on: ubuntu-latest
@@ -29,7 +45,7 @@ jobs:
 
   assemble-debug:
     name: Compile debug APK
-    needs: maxadz-regression
+    needs: [maxadz-regression, subscriptions-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -78,7 +94,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if gradle --no-daemon :app:assembleDebug 2>&1 | tee gradle-debug.log; then
+          if gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee gradle-debug.log; then
             exit 0
           fi
           echo "::error::assembleDebug failed — compiler/Gradle errors follow"

@@ -66,6 +66,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskType = "IMAGE"
     /** ID tugas Bulk Flow induk (kosong untuk generate tunggal). */
     private var taskBulkId = ""
+    private var taskSkill = ""
     private var taskModel = ""
     private var taskRatio = ""
     /** Skill (mis. Character Sheet) yang WAJIB memakai rasio pilihan — jangan pakai rasio Flow. */
@@ -813,6 +814,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskPrompt = task?.optString("prompt").orEmpty()
         taskType = task?.optString("type", "IMAGE") ?: "IMAGE"
         taskBulkId = task?.optString("bulkId").orEmpty()
+        taskSkill = task?.optString("skill").orEmpty()
         taskModel = task?.optString("model").orEmpty()
         taskRatio = task?.optString("ratio").orEmpty()
         taskStrictRatio = task?.optBoolean("strictRatio", false) ?: false
@@ -2217,6 +2219,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     /** Metadata dasar riwayat; batch Bulk Flow ditautkan ke tugas induknya. */
     private fun historyMetadata(): JSONObject = JSONObject().apply {
+        if (taskSkill.isNotBlank()) put("skill", taskSkill)
         if (taskBulkId.isNotBlank()) {
             put("bulk_parent", taskBulkId)
             put("bulk_index", batchIndex)
@@ -6959,6 +6962,8 @@ object GoogleFlowAccountStore {
 
     fun create(context: Context): Pair<GoogleFlowAccount?, String?> = locked(context) {
         val accounts = load(context).toMutableList()
+        val limit = FlowPlanLimits.currentMaxAccounts()
+        if (accounts.size >= limit) return null to "Paket Anda maksimal $limit akun Google Flow. Berlangganan untuk menambah akun."
         val used = accounts.map { it.slot }.toSet()
         val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
             ?: return null to "Maksimal $MAX_ACCOUNTS akun Google Flow per perangkat."
@@ -6975,6 +6980,8 @@ object GoogleFlowAccountStore {
     fun add(context: Context, email: String): Pair<Boolean, String?> {
         val accounts = load(context).toMutableList()
         if (accounts.any { it.email.equals(email, true) }) return false to "Email ini sudah terdaftar."
+        val limit = FlowPlanLimits.currentMaxAccounts()
+        if (accounts.size >= limit) return false to "Paket Anda maksimal $limit akun Google Flow."
         val used = accounts.map { it.slot }.toSet()
         val slot = (0 until MAX_ACCOUNTS).firstOrNull { it !in used }
             ?: return false to "Maksimal " + MAX_ACCOUNTS + " akun Google Flow untuk tahap ini."

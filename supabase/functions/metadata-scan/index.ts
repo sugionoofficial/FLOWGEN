@@ -27,6 +27,7 @@ const METADATA_AI_SCAN_BUDGET_MS = 90_000;
 const CLOUDFLARE_VISION_TIMEOUT_MS = 30_000;
 
 const corsHeaders: Record<string, string> = {
+  "X-Flowgen-Metadata-Revision": "free-tools-v2",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -219,7 +220,7 @@ async function runMetadataVisionScan(messages: any[]) {
   };
 }
 
-async function requireUser(req: Request): Promise<{ id: string } | Response> {
+export async function requireUser(req: Request): Promise<{ id: string } | Response> {
   const auth = req.headers.get("Authorization") ?? "";
   if (!auth.toLowerCase().startsWith("bearer ")) return json({ error: "Login diperlukan." }, 401);
   const userRes = await fetch(SUPABASE_URL + "/auth/v1/user", {
@@ -228,14 +229,7 @@ async function requireUser(req: Request): Promise<{ id: string } | Response> {
   if (!userRes.ok) return json({ error: "Sesi login tidak valid." }, 401);
   const user = await userRes.json() as { id?: string };
   if (!user?.id) return json({ error: "Sesi login tidak valid." }, 401);
-  const uid = encodeURIComponent(user.id);
-  const [roles, subs] = await Promise.all([
-    restJson<unknown[]>(`user_roles?select=role&user_id=eq.${uid}&role=in.(admin,owner)&limit=1`),
-    restJson<unknown[]>(
-      `subscriptions?select=id&user_id=eq.${uid}&status=eq.active&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&limit=1`,
-    ),
-  ]);
-  if (!roles?.length && !subs?.length) return json({ error: "Alat Metadata memerlukan langganan aktif." }, 403);
+  // Tools are available to every signed-in account; no subscription gate.
   return { id: user.id };
 }
 

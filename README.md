@@ -38,17 +38,18 @@ The GitHub Actions build workflow supplies the project's URL and publishable key
 
 Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI under Supabase Dashboard → Authentication → URL Configuration → Redirect URLs. The URI must be allowlisted for the recovery email redirect to return to the Android app.
 
-## Subscription rules
+## Subscription rules and transfer checkout
 
-- Every role, including User, Admin, and Owner, requires an active subscription to access the normal app workspace.
-- An active subscription must have a valid start and expiry timestamp and a minimum duration of 24 hours when first activated.
-- The Profile screen remains accessible when a subscription is inactive or expired.
-- Admin/Owner can open Subscription Control from Profile, even if their own subscription has expired, so they can manage account subscriptions.
-- Subscription changes are performed through the secured Supabase RPC functions `admin_list_subscription_accounts()` and `admin_manage_subscription(...)`.
-- Staff authorization is checked in the database; hiding a staff screen in the Android UI is not a security boundary.
-- Subscription runtime is calculated from the stored expiry timestamp. The displayed countdown is informational; server-side authorization must independently verify expiry before any protected generation or provider operation.
-- Server-side gate: a restrictive RLS policy on `generation_history` (INSERT) and on `storage.objects` for the `generation-results` bucket requires `private.has_active_subscription()` — an active, unexpired subscription. Modified clients cannot bypass this.
-- The baseline schema and RLS policies live in `supabase/migrations/` so a fresh project can be provisioned from the repository alone.
+- Signed-in free accounts can use regular **Google Flow with one Google account** and **all Tools**, including Metadata. Freebeat, MaxAdz, Chat-GPT and the entire Skill workspace require an active subscription. Admin/Owner retain access to Admin Center, not an unlimited free Google Flow slot allowance.
+- Active plan limits: Premium 10 Google accounts, Pertamax 20, Turbo all available device slots. The MaxAdz per-plan model policy is unchanged.
+- The membership page shows a compact status summary and live plan prices. Choosing a card opens checkout. The database snapshots the price, duration, and bank recipient; clients cannot override the payable amount.
+- **Setup required:** in Admin Center → Langganan → Rekening, enter the real bank/e-wallet recipient and enable transfers. No account number is seeded. Checkout fails safely until this is configured.
+- JPG/PNG/WebP transfer proofs (maximum 5 MB) go to the **private** `subscription-proofs` bucket. Only the owner and staff can read them. No public or permanent signed proof URLs are used, and clients cannot replace a submitted proof.
+- Admin Center → Langganan → Pembayaran displays submitted requests. Staff review the proof and actual receipt of funds, then approve or reject with a reason. Approval activates the package in the same transaction and is idempotent; uploading alone never grants a subscription.
+- Renewing the same active plan adds the purchased period to its existing expiry. Changing plans starts a fresh period on approval, without converting unused time from the old plan. These terms are shown before submission.
+- Account status refreshes on resume and while the app is open, so approval does not require logging out.
+- Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
+- Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
 
 ## Roles and authorization
 
@@ -100,7 +101,7 @@ The repository does not currently include the Gradle Wrapper. The CI workflow in
 - The cleanup edge function requires the `x-flowgen-cleanup-token` header matching the `CLEANUP_TOKEN` secret (mirrored in Supabase vault `flowgen_cleanup_token`); the publishable key alone no longer authorizes it.
 - FLOWGEN authentication and Google Flow authentication are separate systems.
 - Google sign-in must use Google's supported authentication surfaces.
-- Any FLOWGEN-owned generation endpoint must independently validate the authenticated user and active subscription before processing a request.
+- Every FLOWGEN-owned endpoint must validate authentication and the feature-specific entitlement; opening free Tools or Google Flow does not unlock premium provider endpoints.
 - Provider credentials and privileged database operations must remain server-side.
 
 ## Current implementation status
