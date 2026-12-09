@@ -52,7 +52,13 @@ data class MaxAdzModelSpec(
     /** capabilities dari server, mis. text2video / image2video / audio_ref. */
     val capabilities: List<String> = emptyList(),
     /** true = rentang server lebih lebar dari kuota akun (non-VIP) lalu dijepit. */
-    val nonVipCapped: Boolean = false
+    val nonVipCapped: Boolean = false,
+    /**
+     * Pasangan rasio → kualitas yang benar-benar ada SKU-nya (model gambar).
+     * MaxAdz tidak menerima semua kombinasi: mis. gpt-image-2.5-flare hanya
+     * punya 1K untuk 3:2 dan 4K untuk 4:3/3:4. Kosong = semua kombinasi sah.
+     */
+    val qualityByRatio: Map<String, List<String>> = emptyMap()
 ) {
     /**
      * Rentang durasi model. MaxAdz mengirim `durationRange {min,max}` — durasi
@@ -157,13 +163,45 @@ data class MaxAdzModelSpec(
         return if (diff <= 0.35) best else ratios.first()
     }
 
-    /** Kualitas gambar yang aman. */
+    /** Kualitas gambar yang aman (tanpa memandang rasio). */
     fun clampQuality(value: String?): String? {
         val v = value?.trim().orEmpty()
         if (v.isNotEmpty() && qualities.any { it.equals(v, true) }) {
             return qualities.first { it.equals(v, true) }
         }
         return qualities.firstOrNull()
+    }
+
+    /** Kualitas yang tersedia untuk [ratio] (fallback: seluruh kualitas model). */
+    fun qualitiesForRatio(ratio: String?): List<String> {
+        if (qualityByRatio.isEmpty()) return qualities
+        val r = ratio?.trim().orEmpty()
+        val exact = qualityByRatio.entries.firstOrNull { it.key.equals(r, true) }?.value
+        return exact?.takeIf { it.isNotEmpty() } ?: qualities
+    }
+
+    /**
+     * Kualitas yang aman untuk kombinasi rasio + kualitas. Bila kombinasi tidak
+     * ada SKU-nya (mis. 3:2 + 4K di gpt-image-2.5-flare), dipilih kualitas
+     * terdekat yang tersedia di rasio itu agar MaxAdz tidak menolak kiriman.
+     */
+    fun clampQualityFor(value: String?, ratio: String?): String? {
+        val allowed = qualitiesForRatio(ratio)
+        if (allowed.isEmpty()) return clampQuality(value)
+        val v = value?.trim().orEmpty()
+        if (v.isNotEmpty()) {
+            allowed.firstOrNull { it.equals(v, true) }?.let { return it }
+            // "2K" → "1K" lebih dekat daripada "4K"; urutan naik resolusi.
+            val want = v.dropLast(1).toIntOrNull()
+            if (want != null) {
+                val near = allowed.minByOrNull { a ->
+                    val got = a.dropLast(1).toIntOrNull() ?: return@minByOrNull Int.MAX_VALUE
+                    kotlin.math.abs(got - want)
+                }
+                if (near != null) return near
+            }
+        }
+        return allowed.first()
     }
 }
 
@@ -222,18 +260,22 @@ data class MaxAdzOptions(
     }
 
     /**
-     * Model gambar default: gpt-image-2.5-flare VIP (id 36). Dicari lewat nama
-     * dulu supaya tetap benar bila id beda antar-region, lalu id, lalu model
-     * urutan pertama dari server.
+     * Model gambar default: gpt-image-2.5-flare (id 9005). Bila varian itu
+     * tidak ada, dipakai gpt-image-2.5-flare VIP (id 36), lalu model urutan
+     * pertama dari server — dicari lewat nama agar tetap benar antar-region.
      */
     fun defaultImageModelId(): String {
         val list = imageModels.filter { it.id.isNotBlank() }
         if (list.isEmpty()) return imageModels.firstOrNull()?.id.orEmpty()
-        val byName = list.firstOrNull {
+        // 1) gpt-image-2.5-flare (varian non-VIP, id 9005).
+        val plain = list.firstOrNull { it.name.trim().equals("gpt-image-2.5-flare", true) }
+        // 2) varian VIP dengan nama sama (id 36, "gpt-image-2.5-flare VIP").
+        val vipNamed = list.firstOrNull {
             val n = it.name.lowercase()
-            n.contains("flare") && (n.contains("vip") || n.contains("2.5"))
+            n.contains("flare") && n.contains("2.5")
         }
-        return byName?.id ?: list.firstOrNull { it.id == "36" }?.id ?: list.first().id
+        return plain?.id ?: vipNamed?.id ?: list.firstOrNull { it.id == "9005" }?.id
+            ?: list.firstOrNull { it.id == "36" }?.id ?: list.first().id
     }
 
     /** Batas gambar referensi untuk model (fallback: batas global). */
@@ -251,6 +293,12 @@ data class MaxAdzOptions(
          * chip, estimasi, dan kiriman tidak pernah melewati kuota akun.
          */
         const val NON_VIP_MAX_DURATION = 10
+
+        /** Urutan chip rasio di tab Gambar (elemen pertama = default). */
+        val IMAGE_RATIO_PREF = listOf("1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "3:2", "21:9")
+
+        /** Urutan chip kualitas (murah → mahal); elemen pertama = default. */
+        val IMAGE_QUALITY_PREF = listOf("1K", "2K", "4K")
 
         /** Pilihan parameter yang dipakai FLOWGEN untuk satu model video. */
         private data class VideoPolicy(
@@ -490,15 +538,47 @@ data class MaxAdzOptions(
                 val direct = readSchemes(m.optJSONArray("schemes"), video = false)
                 merged.ratios.addAll(direct.ratios)
                 merged.qualities.addAll(direct.qualities)
+                // Pasangan rasio → kualitas dari tiap scheme (size × quality).
+                // MaxAdz hanya menerima kombinasi yang benar-benar ada SKU-nya,
+                // mis. 3:2 di gpt-image-2.5-flare cuma 1K sedangkan 4:3 punya 4K.
+                val pairs = linkedMapOf<String, LinkedHashSet<String>>()
+                fun readPairs(schemes: JSONArray?) {
+                    for (k in 0 until (schemes?.length() ?: 0)) {
+                        val sc = schemes?.optJSONObject(k) ?: continue
+                        val c = sc.optJSONObject("constraints") ?: continue
+                        val sizes = c.optJSONArray("size") ?: c.optJSONArray("ratio") ?: continue
+                        val quals = c.optJSONArray("quality") ?: continue
+                        for (si in 0 until sizes.length()) {
+                            val size = sizes.optString(si).trim()
+                            if (size.isEmpty()) continue
+                            val bucket = pairs.getOrPut(size) { linkedSetOf() }
+                            for (qi in 0 until quals.length()) {
+                                val q = quals.optString(qi).trim()
+                                if (q.isNotEmpty()) bucket.add(q)
+                            }
+                        }
+                    }
+                }
+                m.optJSONObject("schemesByMode")?.let { byMode ->
+                    val it2 = byMode.keys()
+                    while (it2.hasNext()) readPairs(byMode.optJSONArray(it2.next()))
+                }
+                readPairs(m.optJSONArray("schemes"))
+                val pairMap = pairs.mapValues { (_, v) -> orderBy(v.toList(), IMAGE_QUALITY_PREF) }
                 val refCap = m.optInt("maxRefImages")
                 if (refCap in 1..10) maxRef = maxOf(maxRef, refCap)
                 specs.add(
                     MaxAdzModelSpec(
                         id = id, name = name, video = false,
-                        ratios = merged.ratios.toList(),
-                        qualities = merged.qualities.toList(),
+                        // Urutan chip rasio = urutan kebijakan UI; rasio yang
+                        // tidak ada di kebijakan tetap ditambahkan di belakang.
+                        ratios = orderBy(merged.ratios.toList(), IMAGE_RATIO_PREF)
+                            .plus(merged.ratios.filterNot { r -> IMAGE_RATIO_PREF.any { it.equals(r, true) } }),
+                        qualities = orderBy(merged.qualities.toList(), IMAGE_QUALITY_PREF)
+                            .ifEmpty { merged.qualities.toList() },
                         maxRefImages = if (refCap in 1..10) refCap else 0,
-                        capabilities = capsOf(m)
+                        capabilities = capsOf(m),
+                        qualityByRatio = pairMap
                     )
                 )
             }
