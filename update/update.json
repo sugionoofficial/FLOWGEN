@@ -1,11 +1,11 @@
 {
-  "versionCode": 158,
-  "versionName": "0.5.45",
+  "versionCode": 159,
+  "versionName": "0.5.46",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Parameter gambar MaxAdz kini mengikuti data model: pilihan kualitas menyesuaikan rasio (mis. gpt-image-2.5-flare 3:2 hanya 1K, 16:9/9:16/4:3/3:4 sampai 4K), urutan chip rasio 1:1, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2, 21:9 dan kualitas 1K/2K/4K. Model gambar default: gpt-image-2.5-flare.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.45/flowgen-0.5.45.apk",
-  "sha256": "4974ac30a5d1840fee206441068096a7cf7c9f2f9874d6c5152d6e6b5bffcebf",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.45",
-  "updatedAt": "2026-12-09T07:05:00Z"
+  "releaseNotes": "MaxAdz kini mengikuti paket langganan: PREMIUM dapat video MaxFlash fast + 5 model gambar gpt-image; PERTAMAX menambah MaxFlash Ultra; TURBO membuka semua model video & gambar. Model di atas paket disembunyikan dan tidak bisa di-generate.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.46/flowgen-0.5.46.apk",
+  "sha256": "44e321f6d8fd283fba0738f8fba1053b531f22c885d9f68c8fcbb755eb6bd07b",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.46",
+  "updatedAt": "2026-12-09T07:45:00Z"
 }
