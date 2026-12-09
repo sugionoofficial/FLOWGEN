@@ -1,11 +1,11 @@
 {
-  "versionCode": 155,
-  "versionName": "0.5.42",
+  "versionCode": 156,
+  "versionName": "0.5.43",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Layar tunggu generate MaxAdz kini bertajuk GENERATE IN PROCESS dengan runtime berjalan (menit:detik), model aktif, tahap proses, dan poin yang dibekukan. Termasuk perbaikan jejak audit MaxAdz serta pemulihan layanan generate MaxAdz di server.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.42/flowgen-0.5.42.apk",
-  "sha256": "77d4760a72e8c560dd84e40941b39ceae8bc925c5173e0292274225389c0cdf9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.42",
-  "updatedAt": "2026-12-08T20:55:00Z"
+  "releaseNotes": "Durasi MaxAdz kini lengkap per model: chip durasi mengikuti rentang resmi tiap model (mis. Seedance 2.5 4–30 dtk, MaxFlash VIP 3–10 dtk, MaxFlash fast tetap 10 dtk) dan semua durasi di antaranya benar-benar dipakai apa adanya, tidak lagi dijepit ke nilai terdekat. Model durasi tetap ditandai “tetap”, dan durasi terpilih tampil di ringkasan batasan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.43/flowgen-0.5.43.apk",
+  "sha256": "7e95a3c582de3fe9059f6a0842deed8bb3adc10d9abfcbd489048dec6d435f62",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.43",
+  "updatedAt": "2026-12-09T05:52:00Z"
 }
