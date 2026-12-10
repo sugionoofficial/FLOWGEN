@@ -55,7 +55,7 @@ private val ReplyCyan = Color(0xFF39E4DB)
 private val ReplyPink = Color(0xFFFF557C)
 
 @Composable
-fun TikTokReplyScreen(padding: PaddingValues, onBack: () -> Unit) {
+fun TikTokDraftScreen(padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
     val userId = AuthRepository.currentUserId()
     if (userId == null) {
@@ -107,7 +107,7 @@ fun TikTokReplyScreen(padding: PaddingValues, onBack: () -> Unit) {
                 }
                 Text("Balas lebih relevan,\nbukan sekadar cepat.", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
                 Text("Tempel komentar → buat draf → periksa → salin ke TikTok.", color = Color(0xFFD8D7E1), fontSize = 12.sp)
-                Text("Belum terhubung ke TikTok. Pengambilan dan pengiriman komentar otomatis belum tersedia di versi ini; memerlukan integrasi dan persetujuan API resmi.",
+                Text("Alat tambahan ini hanya membuat draf manual. Untuk mengambil komentar dan mengirim balasan dari akun terhubung, kembali ke halaman utama TikTok AI Reply.",
                     color = ReplyMuted, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }

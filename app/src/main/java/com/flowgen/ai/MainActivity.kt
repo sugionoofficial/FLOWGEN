@@ -86,6 +86,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -156,7 +157,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.flowgen.ai.reply.TikTokOAuthReturn.accept(intent?.data)
         recoveryAccessToken = extractRecoveryToken(intent)
+        if (intent?.data?.host == "tiktok" && intent?.data?.scheme == "flowgen") intent.data = null
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -219,7 +222,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.flowgen.ai.reply.TikTokOAuthReturn.accept(intent.data)
         extractRecoveryToken(intent)?.let { recoveryAccessToken = it }
+        if (intent.data?.host == "tiktok" && intent.data?.scheme == "flowgen") intent.data = null
     }
 
     private fun extractRecoveryToken(intent: Intent?): String? {
@@ -922,6 +927,8 @@ private fun FlowGenApp(
         mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Dashboard else Tab.Profile)
     }
     var showAdminCenter by remember { mutableStateOf(false) }
+    val tiktokReturn by com.flowgen.ai.reply.TikTokOAuthReturn.event.collectAsState()
+    LaunchedEffect(tiktokReturn) { if (tiktokReturn != null) { selectedTab = Tab.Tools; showAdminCenter = false } }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -1217,6 +1224,8 @@ private fun FlowGenDrawerItem(
 @Composable
 private fun ToolsScreen(padding: PaddingValues) {
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
+    val tiktokReturn by com.flowgen.ai.reply.TikTokOAuthReturn.event.collectAsState()
+    LaunchedEffect(tiktokReturn) { if (tiktokReturn != null) openTool = "tiktok_reply" }
     if (openTool == "tiktok_reply") {
         TikTokReplyScreen(padding = padding, onBack = { openTool = null })
         return
@@ -1266,8 +1275,8 @@ private fun ToolsScreen(padding: PaddingValues) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("TikTok AI Reply", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text("DRAF / REVIEW", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("Susun balasan dari komentar yang ditempel. Pilih gaya, periksa, lalu salin untuk dikirim manual.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
+                    Text("KONEKSI AKUN / AUTO REPLY", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Hubungkan akun, pilih postingan, dan atur balasan AI. Mulai/jeda serta pantau riwayat.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
                 }
                 Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
             }
