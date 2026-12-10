@@ -1,6 +1,6 @@
 # TikTok AI Reply — draft-only v1
 
-This is a working AI drafting tool, **not a TikTok automation integration**. Only `models` and `draft` actions are implemented. No OAuth, scraping, login cookies, comment retrieval, posting, queue worker, or background automation is enabled. Android labels all output as a draft and requires review before copying/saving. Opening a validated post link is a separate, user-triggered browser action; it does not send a reply.
+This endpoint remains an AI drafting tool, **not a sending endpoint**. The connected flow is implemented separately; see [connected integration](../tiktok-connect/README.md). Only `models` and `draft` actions are implemented. No OAuth, scraping, login cookies, comment retrieval, posting, queue worker, or background automation is exposed by this endpoint. Android labels all output as a draft and requires review before copying/saving. Opening a validated post link is a separate, user-triggered browser action; it does not send a reply.
 
 ## Access and privacy
 
@@ -10,7 +10,7 @@ This is a working AI drafting tool, **not a TikTok automation integration**. Onl
 - `draft` requires explicit `consent: true`. The UI explains that the pasted comment, post context and supplied product facts go to Cloudflare. Post URLs and user account details are not included in the model payload.
 - Comments/context are untrusted **data**, isolated from the system instructions. Prompt guidance discourages invented product facts, unsafe promises and exposing personal data. This is not a guarantee of factual correctness: every output must be reviewed by a person.
 - Replies are strict JSON, one to three distinct nonblank texts, each at most 300 Unicode code points. This is an editorial tool limit, not a claim about TikTok's API limit. No HTML is executed.
-- FLOWGEN stores no comment, prompt, generated text, or provider response in its server database. Android history is opt-in, AES-GCM encrypted with Android Keystore, per FLOWGEN user (hashed file name plus user ID as authenticated data), excluded from backup, limited to the latest 20 saved drafts, and deletable. Clipboard copying is explicit.
+- For this manual drafting endpoint, FLOWGEN stores no comment, prompt, generated text, or provider response in its server database (connected mode has separate server retention). Android history is opt-in, AES-GCM encrypted with Android Keystore, per FLOWGEN user (hashed file name plus user ID as authenticated data), excluded from backup, limited to the latest 20 saved drafts, and deletable. Clipboard copying is explicit.
 - ViewModel state is keyed by account and survives rotation without repeating inference. Unsaved drafts are not durable across process death/reinstallation.
 
 ## Admission control
@@ -33,8 +33,6 @@ The minified single-file artifact must stay below 15 KB for the management conne
 
 Safe live smoke checks: an unauthenticated POST must return 401 and revision `draft-v1`; a valid authenticated `models` request may list models without calling Cloudflare. Do not print access tokens or raw auth responses. Unit tests use mocked HTTP only; SQL tests use local synthetic users. These are not proof of device UI, real inference quality, or TikTok delivery.
 
-## Future official integration (not implemented in this release)
+## Separate official connection/automation
 
-TikTok Accounts API exposes comment listing and replies on owned videos with the required account-comment permissions: [2](https://business-api.tiktok.com/portal/docs/api-reference/v1.3). Developer access/application approval and account-owner authorization are separate prerequisites: [1](https://business-api.tiktok.com/portal/docs/get-started/v1.3).
-
-Before a future release can offer sending: approved app/scopes; OAuth state, token protection and revocation; server-side account/post ownership checks; explicit send confirmation and idempotent reconciliation of ambiguous requests; verified webhooks or bounded polling; rate limits; audit trail and emergency pause. Do not replace these prerequisites with browser-click automation, scraping or a fictitious 'connected' switch. Automatic mode requires a separate, explicit user opt-in and testing after official access is available.
+The new connected integration is documented in [tiktok-connect/README.md](../tiktok-connect/README.md). It uses separate endpoints and private server history, and remains disabled until FLOWGEN's approved app/scopes are configured and a user authorizes their account. The `models`/`draft` response contract here stays `draft_only` and never publishes. A successful unauthorized smoke check is not a live delivery test.

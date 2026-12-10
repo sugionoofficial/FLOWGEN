@@ -28,7 +28,7 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
 
   tiktok-reply-regression:
-    name: TikTok draft safety and quota tests
+    name: TikTok connection, delivery safety and quota tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,10 +40,16 @@ jobs:
         run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
       - name: Test private counters and per-user/project quotas
         run: node tools/test-tiktok-reply-limits.mjs
+      - name: Test OAuth ownership, leases, retention and send budget (isolated SQL)
+        run: node tools/test-tiktok-connected.mjs
+      - name: Test official API connection and delivery (fully mocked)
+        run: node --experimental-strip-types --test supabase/functions/tiktok-connect/integration.test.ts
       - name: Test draft-only auth, allowlist, privacy and validation (mocked providers)
         run: node --experimental-strip-types --test supabase/functions/tiktok-ai-reply/index.test.ts
       - name: Build and test the exact deployed bundle
         run: |
+          bash tools/build-tiktok-connected.sh
+          TIKTOK_CONNECTED_BUNDLES="$PWD/.cache" node --experimental-strip-types --test supabase/functions/tiktok-connect/integration.test.ts
           bash tools/build-tiktok-reply.sh
           TIKTOK_REPLY_BUNDLE="$PWD/.cache/tiktok-ai-reply.mjs" node --experimental-strip-types --test supabase/functions/tiktok-ai-reply/index.test.ts
 
