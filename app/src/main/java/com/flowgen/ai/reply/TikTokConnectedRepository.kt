@@ -53,6 +53,13 @@ object TikTokConnectedPolicy {
     fun canStart(input: TikTokCampaignInput) = input.videoIds.size in 1..3 && input.model.isNotBlank() && input.consent &&
         input.facts.length <= 3000 && (input.dailyLimit.toIntOrNull() ?: 0) in 1..30 && input.mode in setOf("review", "auto") &&
         (input.mode != "auto" || input.autoConsent && input.facts.trim().length >= 10)
+    /** Exact public redirect URL for display/copy/open, never an OAuth start URL. */
+    fun callbackUrl(value: String, base: String): Boolean = runCatching {
+        val origin = java.net.URI(base.trimEnd('/'))
+        origin.scheme == "https" && !origin.host.isNullOrBlank() && origin.port == -1 && origin.rawUserInfo == null &&
+            origin.rawPath.isNullOrEmpty() && origin.rawQuery == null && origin.rawFragment == null &&
+            value == "$origin/functions/v1/tiktok-oauth/callback/"
+    }.getOrDefault(false)
     fun startUrl(value: String, base: String): Boolean = runCatching {
         val expected = java.net.URI(base.trimEnd('/') + "/functions/v1/tiktok-oauth/start/")
         val actual = java.net.URI(value)

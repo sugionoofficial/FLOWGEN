@@ -249,8 +249,9 @@ fun AdminTikTokSection() {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it, color = TkPink, fontSize = 12.sp) }
         if (callback.isNotBlank()) {
-            Text("Daftarkan TikTok account holder redirect URL persis (termasuk / terakhir):", color = TkMuted, fontSize = 11.sp)
-            androidx.compose.foundation.text.selection.SelectionContainer { Text(callback, color = TkCyan, fontSize = 11.sp) }
+            // This public URL remains actionable even while the integration is OFF
+            // or settings are being saved; copying it does not authorize an account.
+            TikTokCallbackLink(callback)
         }
         Text("Diperlukan: Accounts API disetujui, Get Account Media (video.list), Get Business Comment (comment.list), Manage Account Comment (comment.list.manage). Salin TikTok account holder authorization URL dari My Apps, bukan Advertiser URL/Login Kit.", color = TkMuted, fontSize = 11.sp, lineHeight = 17.sp)
         OutlinedTextField(client, { client = it.take(100) }, label = { Text("App ID FLOWGEN") }, enabled = loaded && !busy, modifier = Modifier.fillMaxWidth())

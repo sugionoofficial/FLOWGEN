@@ -14,6 +14,24 @@ class TikTokConnectedPolicyTest {
             assertFalse(bad, TikTokConnectedPolicy.startUrl(bad, base))
         }
     }
+    @Test fun callbackMustKeepItsExactPathAndFinalSlash() {
+        val callback = "$base/functions/v1/tiktok-oauth/callback/"
+        assertTrue(TikTokConnectedPolicy.callbackUrl(callback, base))
+        assertTrue(TikTokConnectedPolicy.callbackUrl(callback, "$base/"))
+        assertFalse(TikTokConnectedPolicy.callbackUrl(callback.dropLast(1), base))
+        assertFalse(TikTokConnectedPolicy.callbackUrl(callback.replace("/callback/", "/start/"), base))
+    }
+    @Test fun callbackActionsCannotOpenOrCopyAnotherOriginOrCredentialBearingUrl() {
+        val callback = "$base/functions/v1/tiktok-oauth/callback/"
+        for (bad in listOf("", " $callback", "$callback ", callback.replace("https:", "http:"), callback.replace("project.supabase.co", "evil.test"), "$callback?token=secret", "$callback#extra", callback.replace("https://", "https://user@"), callback.replace(".co/", ".co:443/"))) {
+            assertFalse(bad, TikTokConnectedPolicy.callbackUrl(bad, base))
+        }
+    }
+    @Test fun callbackCannotBeBuiltFromAnInvalidServerBase() {
+        for (bad in listOf("", "http://project.supabase.co", "https://user@project.supabase.co", "https://project.supabase.co:443", "$base/path", "$base?token=secret", "$base#fragment")) {
+            assertFalse(bad, TikTokConnectedPolicy.callbackUrl("$bad/functions/v1/tiktok-oauth/callback/", bad))
+        }
+    }
     @Test fun nativeProofIsRandomAndOnlyItsHashIsSentAtInitiation() {
         val first = TikTokConnectedPolicy.proof(); val second = TikTokConnectedPolicy.proof()
         assertTrue(Regex("[a-f0-9]{64}").matches(first)); assertNotEquals(first, second)

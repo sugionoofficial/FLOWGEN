@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 163
-        versionName = "0.5.50"
+        versionCode = 164
+        versionName = "0.5.51"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -67,6 +67,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 
     compileOptions {
@@ -133,6 +137,10 @@ dependencies {
     implementation("com.sun.mail:android-activation:1.6.7")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
