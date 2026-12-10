@@ -65,8 +65,8 @@ class TikTokBrowserActivity : ComponentActivity() {
         fun intent(context: Context, owner: String) = Intent(context, TikTokBrowserActivity::class.java).putExtra("owner", owner)
         private const val LOGIN = "https://www.tiktok.com/login"
     }
-    private val cyan = Color(0xFF39E4DB)
-    private val muted = Color(0xFFB0B0BC)
+    private val cyan = TikTokBrowserColors.primary
+    private val muted = TikTokBrowserColors.onSurfaceVariant
     private var browser: WebView? = null
     private lateinit var script: String
     private lateinit var ledger: TikTokBrowserLedger
@@ -130,7 +130,7 @@ class TikTokBrowserActivity : ComponentActivity() {
             attempts = ledger.load()
             script = assets.open("tiktok/inspector.js").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            setContent { MaterialTheme { Column(Modifier.padding(24.dp)) { Text(e.message ?: "Browser belum tersedia."); Button(onClick = { finish() }) { Text("Tutup") } } } }
+            setContent { TikTokBrowserUnavailable(e.message ?: "Browser belum tersedia.") { finish() } }
             return
         }
         WebView.setWebContentsDebuggingEnabled(false)
@@ -425,9 +425,9 @@ class TikTokBrowserActivity : ComponentActivity() {
     }
 
     @Composable private fun BrowserUi() {
-        MaterialTheme(colorScheme = darkColorScheme(primary = cyan, background = Color(0xFF09090B), surface = Color(0xFF17171C))) {
+        TikTokBrowserTheme {
             BackHandler { pause("Dijeda."); if (browser?.canGoBack() == true) browser?.goBack() else finish() }
-            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { finish() }) { Text("Tutup") }
                     Column(Modifier.weight(1f)) { Text("TikTok · Browser", fontWeight = FontWeight.Bold, fontSize = 15.sp); Text(pageHost, color = muted, fontSize = 10.sp) }
@@ -483,7 +483,7 @@ class TikTokBrowserActivity : ComponentActivity() {
                     Text("Antrean / riwayat sesi (${jobs.size}/${TikTokBrowserPolicy.MAX_QUEUE})", fontWeight = FontWeight.Bold)
                     if (running) Text("Tekan Jeda untuk meninjau atau mengedit balasan.", fontSize = 11.sp, color = cyan)
                     jobs.forEach { job ->
-                        Surface(shape = MaterialTheme.shapes.medium, color = Color(0xFF24242D)) {
+                        TikTokBrowserReplyCard {
                             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(stateLabel(job.state), color = cyan, fontSize = 11.sp)
                                 Text(job.comment.text, fontSize = 12.sp)

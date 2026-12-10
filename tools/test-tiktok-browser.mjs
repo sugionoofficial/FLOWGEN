@@ -163,3 +163,31 @@ test('read-only editor cannot be filled or used for automatic submission', () =>
   const p = page(); p.act('open'); p.w.document.querySelector('textarea').readOnly = true;
   assert.equal(p.act('fill').code, 'disabled'); assert.equal(p.sends(), 0);
 });
+
+test('native browser uses a foreground-providing surface for normal, reply and startup-error text', () => {
+  const activity = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserActivity.kt', import.meta.url), 'utf8');
+  const theme = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserTheme.kt', import.meta.url), 'utf8');
+  assert.match(activity, /private fun BrowserUi\(\)\s*\{\s*TikTokBrowserTheme\s*\{/);
+  assert.match(activity, /setContent\s*\{\s*TikTokBrowserUnavailable\(/);
+  assert.match(activity, /TikTokBrowserReplyCard\s*\{/);
+  assert.match(activity, /private val muted = TikTokBrowserColors\.onSurfaceVariant/);
+  assert.match(theme, /color = MaterialTheme\.colorScheme\.background,\s*contentColor = MaterialTheme\.colorScheme\.onBackground/);
+  assert.match(theme, /color = MaterialTheme\.colorScheme\.surfaceVariant,\s*contentColor = MaterialTheme\.colorScheme\.onSurface/);
+});
+test('native browser palette has at least 4.5 to 1 contrast for active text', () => {
+  const theme = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserTheme.kt', import.meta.url), 'utf8');
+  const colors = Object.fromEntries([...theme.matchAll(/\b(\w+)\s*=\s*Color\(0xFF([0-9a-fA-F]{6})\)/g)].map(m => [m[1], m[2]]));
+  const luminance = hex => {
+    assert.match(hex, /^[0-9a-fA-F]{6}$/);
+    const rgb = hex.match(/../g).map(n => parseInt(n, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+    return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+  };
+  const check = (fg, bg) => {
+    const a = luminance(colors[fg]), b = luminance(colors[bg]);
+    assert.ok((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= 4.5, `${fg} on ${bg}`);
+  };
+  for (const bg of ['background', 'surface', 'surfaceVariant']) {
+    for (const fg of ['onBackground', 'onSurface', 'onSurfaceVariant', 'primary']) check(fg, bg);
+  }
+  check('onPrimary', 'primary');
+});
