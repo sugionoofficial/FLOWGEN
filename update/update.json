@@ -1,11 +1,11 @@
 {
-  "versionCode": 164,
-  "versionName": "0.5.51",
+  "versionCode": 165,
+  "versionName": "0.5.52",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Admin Center → TikTok: URL callback kini bisa diketuk, disalin lewat tombol Salin URL, dan dibuka lewat Buka URL. Salinan tetap utuh termasuk / terakhir, dengan konfirmasi berhasil dan penanganan browser yang tidak tersedia. Callback adalah URL pengalihan untuk portal TikTok, bukan tautan login langsung.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.51/flowgen-0.5.51.apk",
-  "sha256": "5fa86993a04878959f14254975f1422658aeeb33c75d99db8926a1ef4176b8c9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.51",
-  "updatedAt": "2026-12-10T10:55:49Z"
+  "releaseNotes": "TikTok AI Reply kini memakai Browser/Inspeksi (Android 9+), tanpa App ID, Secret, domain/email bisnis atau developer app TikTok. Login sendiri di halaman TikTok, inspeksi profil, konfirmasi akun, lalu buka satu postingan sendiri. Tersedia Tinjau dulu, opsi balas otomatis dengan persetujuan, Mulai/Jeda, riwayat upaya dan laporan inspeksi tanpa data login/isi komentar. Berjalan hanya saat browser aktif; hasil kirim yang belum pasti tidak dicoba ulang. AI tetap memakai Cloudflare dengan persetujuan dan kuota. Eksperimental: kecocokan halaman/login/kirim TikTok nyata belum diverifikasi; target tidak dikenali atau CAPTCHA akan menghentikan proses.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.52/flowgen-0.5.52.apk",
+  "sha256": "0ade60b4d91e7e5fddd29d7ea4aa0fb3524d8d64a1e7ff090780360ad2aee8db",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.52",
+  "updatedAt": "2026-12-10T12:15:37Z"
 }
