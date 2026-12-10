@@ -1,11 +1,11 @@
 {
-  "versionCode": 163,
-  "versionName": "0.5.50",
+  "versionCode": 164,
+  "versionName": "0.5.51",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "TikTok AI Reply: alur hubungkan akun, pilih postingan, mode tinjau/otomatis, mulai/jeda dan riwayat server. API resmi dengan persetujuan pengguna, batas kirim harian dan proteksi balasan ganda. Koneksi tetap terkunci sampai app dan izin Accounts API FLOWGEN dikonfigurasi admin. Token tersimpan aman di server. Tools tetap gratis.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.50/flowgen-0.5.50.apk",
-  "sha256": "1e01e372577c048ba9ae0929ed120d8b8557dd213de6ec3f48fb97d1c16c6095",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.50",
-  "updatedAt": "2026-12-10T03:08:03Z"
+  "releaseNotes": "Perbaikan Admin Center → TikTok: URL callback kini bisa diketuk, disalin lewat tombol Salin URL, dan dibuka lewat Buka URL. Salinan tetap utuh termasuk / terakhir, dengan konfirmasi berhasil dan penanganan browser yang tidak tersedia. Callback adalah URL pengalihan untuk portal TikTok, bukan tautan login langsung.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.51/flowgen-0.5.51.apk",
+  "sha256": "5fa86993a04878959f14254975f1422658aeeb33c75d99db8926a1ef4176b8c9",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.51",
+  "updatedAt": "2026-12-10T10:55:49Z"
 }
