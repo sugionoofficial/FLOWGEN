@@ -154,3 +154,12 @@ test('recipient display name alone is not accepted as proof of username', () => 
   p.act('open'); p.w.document.querySelector('[data-e2e="reply-to"]').textContent = 'Reply to Some shared name';
   assert.equal(p.act('fill').code, 'recipient_missing'); assert.equal(p.sends(), 0);
 });
+
+test('transparent ancestors cannot hide a clickable target from the inspector', () => {
+  const p = page(); p.w.document.querySelector('[data-e2e="comment-item"]').style.opacity = '0';
+  assert.equal(p.run('inspect').comments.length, 0); assert.equal(p.act('open').ok, false); assert.equal(p.opens(), 0);
+});
+test('read-only editor cannot be filled or used for automatic submission', () => {
+  const p = page(); p.act('open'); p.w.document.querySelector('textarea').readOnly = true;
+  assert.equal(p.act('fill').code, 'disabled'); assert.equal(p.sends(), 0);
+});

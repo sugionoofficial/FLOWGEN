@@ -50,3 +50,10 @@ The browser mode has no TikTok API transport, endpoint discovery, network interc
 - New JVM tests cover pure policy (9), durable/local-isolated/corrupt/recovery ledger (4) and browser intro controls (2). CI runs `assembleDebug` + `testDebugUnitTest`, plus all existing backend regressions. No local Android SDK/JVM is available in this coding sandbox.
 - Required publication sequence: source PR/checks → merge → signed v0.5.52 APK → verified asset metadata → OTA-only manifest update preserving update policy. Never replace an existing pinned release asset.
 - **Owner-approved on-device acceptance remains pending:** manual login on supported WebView, account/post identity, current DOM marker compatibility, CAPTCHA pause, exact recipient/editor behavior, one specifically approved reply on a suitable owned test post, read-only confirmation, pause/background/restart, and isolated logout. No public-comment sends or live AI inference are authorized as an agent smoke test.
+
+## Recorded pre-publication evidence
+
+- Initial PR353 Android/backend CI `48540762998` succeeded, including `:app:assembleDebug :app:testDebugUnitTest` (job `149132181163`). Individual XML reports were not downloaded; this is workflow/check status evidence. Additional final-head checks are recorded on the PR.
+- `tiktok-ai-reply` deployed as **ACTIVE v3**, `verify_jwt=false` with application-level bearer authentication. Function ID `1b89a6d0-f8ba-4785-9496-101186545d25`. The deployed source was read back and includes the browser capability/action with no TikTok transport. The tested local artifact is **11,478 bytes**, SHA-256 `527ba59171d6f0647fd01bfadcedcec9c87c8fa27d915726b45f1fe5af977724`.
+- Deployment extends inference only; TikTok OAuth/admin/connection/worker functions, credentials and database schema were not modified. No paid inference or public reply was invoked.
+- Harmless unauthenticated production `browser_draft` smoke request `3309` returned **401 / login_required**, `draft-v1`, no timeout/error. No reusable credentials or user content entered the request queue. Authenticated AI behavior is covered by mocks, not a production paid-inference test.

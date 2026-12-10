@@ -12,8 +12,13 @@
   const all = (s, root = document) => Array.from(root.querySelectorAll(s));
   const shown = el => {
     if (!el?.isConnected || el.closest('[hidden],[aria-hidden="true"]')) return false;
-    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-    return r.width > 1 && r.height > 1 && s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity || 1) > .05;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) return false;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const s = getComputedStyle(parent);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity || '1') <= .05) return false;
+    }
+    return true;
   };
   const seen = (s, root = document) => all(s, root).filter(shown);
   const handle = value => /^[a-z0-9._]{1,24}$/i.test(value || '') ? value.toLowerCase() : '';
@@ -84,7 +89,7 @@
   const rects = new WeakMap();
   function inspect(el) {
     if (!shown(el)) return 'not_visible';
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return 'disabled';
+    if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return 'disabled';
     const r = el.getBoundingClientRect();
     if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
       el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
