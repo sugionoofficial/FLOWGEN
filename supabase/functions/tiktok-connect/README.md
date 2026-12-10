@@ -25,11 +25,11 @@ All new functions deploy with gateway `verify_jwt=false`; they **implement their
 | `tiktok-admin` | Verified FLOWGEN bearer + DB owner/admin check; `admin_read`, `admin_save` |
 | `tiktok-connect` | Verified FLOWGEN bearer; `status`, `connect_begin`, `connect_complete`, `posts`, `campaign_save`, `pause`, `request_sync`, `skip`, `disconnect` |
 | `tiktok-dispatch` | Verified FLOWGEN bearer; `generate` (consent), `send` (review/confirmation), `reconcile` (read-only confirmation) |
-| `tiktok-worker` | Dedicated high-entropy Vault worker key; bounded scheduled polling and at most one draft/send per run |
+| `tiktok-worker` | Hashed, one-use, two-minute scheduled ticket; owner/campaign resolved privately, bounded polling and at most one draft/send per run |
 | `tiktok-reply-ai` | Server secret header only, plus DB owner/lease/job validation; shared Cloudflare allowlist/quota and conservative safety classification |
 | existing `tiktok-ai-reply` | Backward-compatible `models` / `draft` only; never sends; drafting code shared in `_shared/tiktok-draft.ts` |
 
-The service-only `public.tiktok_runtime(text,uuid,jsonb)` RPC owns all connection state. `anon`/`authenticated` cannot execute it or access any private tables, even with guessed IDs. Public handlers derive user identity from `/auth/v1/user`, never request data. No subscription gate: this remains a free Tool.
+The service-only `public.tiktok_runtime(text,uuid,jsonb)` RPC owns all connection state; `public.claim_tiktok_worker_ticket(text)` privately resolves and atomically consumes scheduled tickets. `anon`/`authenticated` cannot execute either or access any private tables, even with guessed IDs. Public handlers derive user identity from `/auth/v1/user`, never request data. The worker ignores caller-supplied user/connection IDs and resolves them solely from the ticket. No subscription gate: this remains a free Tool.
 
 ## OAuth and token handling
 
@@ -43,7 +43,8 @@ The service-only `public.tiktok_runtime(text,uuid,jsonb)` RPC owns all connectio
 ## Delivery, limits and reconciliation
 
 - Uses `/business/video/list/` and `/business/comment/list/`, checking the server-held `open_id`, selected owned IDs, visibility, parent status, owner flag and latest text. Never trusts caller account/token/comment text or an arbitrary post URL.
-- Polling, **not webhooks**, is used in this release. A cron tick every minute schedules at most three due connections. Each connection is due no sooner than five minutes after scheduling (can be later under load/errors). Up to two pages × 30 newest comments per selected post per run. This bounded scan is deliberately disclosed; busy posts can have missed comments. API ordering after 500 comments is not guaranteed chronologically, so this is not an exhaustive archival synchronizer. `request_sync` only schedules, never bypasses the worker/lease. Backoff is 30 minutes on relevant upstream/AI failures.
+- Polling, **not webhooks**, is used in this release. A cron tick every minute schedules at most three due connections, normally at least five minutes apart (can be later under load/errors). A user's explicit `request_sync`, limited to once per minute, can move the due time forward but cannot bypass tickets, leases or send budgets. Only one unconsumed ticket per connection is allowed. Up to two pages × 30 newest comments per selected post per run. This bounded scan is deliberately disclosed; busy posts can have missed comments. API ordering after 500 comments is not guaranteed chronologically, so this is not an exhaustive archival synchronizer. Backoff is 30 minutes on relevant upstream/AI failures.
+- Scheduled invocations carry **only an opaque 256-bit ticket** in the body, no reusable worker key or user/account IDs. The private table stores its hash, owner, connection, app/campaign revisions and two-minute expiry. A service-only atomic DELETE resolves/consumes it once; pause, disable, expiry, changed rules/app or disconnect invalidates it. The worker never accepts the old secret header, ignores supplied account IDs, and returns only a generic receipt/error, not comment/job data. Reading a ticket cannot select a different campaign or authorize more than its already-scheduled work; replay cannot run it again. This protocol does not prevent a privileged queue reader/writer from disrupting scheduling.
 - At most 100 pending queued/review comments per connection; up to one job gets AI per run. **Auto mode only accepts comments created after the latest Start/settings save**. Prior queued work is moved to human review when settings/revision change. Existing owner comments, replies, hidden/deleted/changed comments are not auto-targets.
 - Sensitive input takes the human-review path without inference. Other AI requests must emit explicit boolean `auto_safe: true` **and** pass a separate conservative sensitive-input/output/facts gate. Missing/ambiguous classifications stay in review. LLM and keyword gates are fallible; use review mode for sensitive use cases and inspect output quality before enabling auto. No hard guarantee of factual correctness is claimed.
 - AI shares the existing active-model allowlist and counters: 4/minute and 60/day/user, 1,200/day/project, UTC reset. Admitted provider failures count. No automatic model fallback or paid test calls.
@@ -57,7 +58,15 @@ Connected mode stores selected captions, settings and explicit start/auto-consen
 
 ## Deployment and tests
 
-Prerequisites: existing `tiktok_reply_limits` migration and Cloudflare provider configuration; Supabase extensions `pgcrypto`, Vault, `pg_cron`, `pg_net`. Apply `20261210003000_tiktok_connected_reply.sql` once. It creates Vault keys internally, private RLS tables, the service-only runtime, and disabled-until-configured scheduler. Do not reapply historical checkout/free-flow/quota migrations. Deploy all six new standalone bundles; keep existing draft endpoint compatible. Bundles are intentionally ≤15,000 bytes each.
+Prerequisites: existing `tiktok_reply_limits` migration and Cloudflare provider configuration; Supabase extensions `pgcrypto`, Vault, `pg_cron`, `pg_net`. Apply these migrations once, in order:
+
+1. `20261210003000_tiktok_connected_reply.sql`: internal Vault keys, private RLS tables, service-only runtime and disabled-until-configured scheduler.
+2. `20261210004000_tiktok_network_privacy.sql`: attempts to revoke client-role access to pg_net queue/response tables while retaining service access. **This succeeds only with grant-owner privileges.** Production readback found hosted `supabase_admin` PUBLIC grants unchanged after postgres executed it; a successful migration response is not proof that extension ACLs changed.
+3. `20261210005000_tiktok_worker_tickets.sql`: required independent protection. Replaces scheduled worker-secret/owner payloads with private revision-bound, one-use tickets; retires the old dedicated Vault worker key. Deploy the ticket-aware `tiktok-worker` alongside it. This is backend-only; v0.5.50 Android does not change.
+
+Do not reapply these or historical checkout/free-flow/quota migrations if already installed. Deploy all six new standalone bundles on first install; keep the existing draft endpoint compatible. Bundles are intentionally ≤15,000 bytes each. After the initial rollout, the ticket upgrade changes only the worker protocol; other public endpoint contracts stay compatible.
+
+pg_net is **not a secret store**. The ticket protocol is safe from reusable-credential/owner-ID disclosure even when its queue is readable, but it does not revoke hosted extension grants or prevent queue deletion/delay. Keep `net` out of client-facing exposed schemas and work with the platform owner to restrict those grants. Do not infer that this TikTok-specific mitigation secures unrelated pg_net workflows or their retained payloads; review them separately.
 
 ```bash
 npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
@@ -70,7 +79,7 @@ TIKTOK_CONNECTED_BUNDLES="$PWD/.cache" node --experimental-strip-types --test su
 TIKTOK_REPLY_BUNDLE="$PWD/.cache/tiktok-ai-reply.mjs" node --experimental-strip-types --test supabase/functions/tiktok-ai-reply/index.test.ts
 ```
 
-SQL tests use isolated PostgreSQL fixtures and **stub Vault/pgcrypto/cron/pg_net boundaries**; they validate state/ownership/RLS/budgets, not encryption implementation or live scheduler concurrency. HTTP tests replace every fetch and cover source plus exact bundles. Android policy tests run in CI. Safe live smoke tests only exercise unauthorized requests, invalid callback state, migration permissions, disabled readiness and encryption roundtrip of a harmless local string; do not print secrets or invoke public comments/paid inference. Real-device OAuth, external approvals and owner-approved delivery remain separate live acceptance requirements.
+SQL tests use isolated PostgreSQL fixtures and **stub Vault/pgcrypto/cron/pg_net boundaries**; they validate state/ownership/RLS/budgets and ticket expiry/replay/revision binding even with a readable queue, not encryption implementation or live scheduler concurrency. HTTP tests replace every fetch and cover source plus exact bundles. Android policy tests run in CI. Safe live smoke tests only exercise unauthorized requests, invalid OAuth state, migration permissions, disabled readiness and encryption roundtrip of a harmless local string; do not print secrets or invoke public comments/paid inference. pg_net follows redirects and reports `Unsupported protocol` for a callback's `flowgen://` handoff, so it cannot establish native redirect behavior. Real-device OAuth, external approvals and owner-approved delivery remain separate live acceptance requirements.
 
 ## Official references reviewed
 

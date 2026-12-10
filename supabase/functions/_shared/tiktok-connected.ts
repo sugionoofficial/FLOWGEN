@@ -24,8 +24,12 @@ export function failure(error: unknown) {
   return error instanceof Failure ? json({ error: error.message, code: error.code }, error.status)
     : json({ error: 'Layanan belum tersedia. Periksa status; jangan ulangi kiriman belum pasti.', code: 'unavailable' }, 503);
 }
-export async function rpc(action: string, user: string | null = null, data: Record<string, unknown> = {}): Promise<any> {
-  const r = await fetch(`${base}/rest/v1/rpc/tiktok_runtime`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_action: action, p_uid: user, p_data: data }), signal: AbortSignal.timeout(10_000), redirect: 'error' });
+export function rpc(action: string, user: string | null = null, data: Record<string, unknown> = {}): Promise<any> {
+  return callRpc('tiktok_runtime', { p_action: action, p_uid: user, p_data: data });
+}
+// RPC name and argument shape are server-owned constants, never caller routing.
+export async function callRpc(name: string, data: Record<string, unknown>): Promise<any> {
+  const r = await fetch(`${base}/rest/v1/rpc/${name}`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal: AbortSignal.timeout(10_000), redirect: 'error' });
   const b = await r.json().catch(() => null);
   if (!r.ok) {
     const code = Object.keys(errors).find(c => b?.message === c) || 'database_unavailable';
