@@ -38,6 +38,10 @@ jobs:
           node-version: '22'
       - name: Install isolated PostgreSQL test engine
         run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
+      - name: Install isolated DOM test engine
+        run: npm install --prefix .cache/browser-test-deps --no-save --package-lock=false jsdom@26.1.0
+      - name: Test browser inspection and one-shot DOM replies (offline fixtures)
+        run: node --test tools/test-tiktok-browser.mjs
       - name: Test private counters and per-user/project quotas
         run: node tools/test-tiktok-reply-limits.mjs
       - name: Test OAuth ownership, leases, retention and send budget (isolated SQL)

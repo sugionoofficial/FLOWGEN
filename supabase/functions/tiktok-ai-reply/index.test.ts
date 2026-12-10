@@ -148,3 +148,44 @@ test('OPTIONS/GET never query auth or invoke inference', async () => {
   assert.equal((await handleRequest(new Request('https://function.test'))).status, 405);
   assert.equal(calls.length, 0);
 });
+
+test('browser AI action returns classification but never sends or receives a TikTok credential', async () => {
+  scenario.aiBody = { choices: [{ message: { content: JSON.stringify({ ...validDraft, auto_safe: true }) } }] };
+  const res = await handleRequest(request({ ...input, action: 'browser_draft' })); const out = await res.json();
+  assert.equal(res.status, 200); assert.equal(out.mode, 'browser_assisted'); assert.equal(out.sent, false);
+  assert.equal(out.auto_safe, true); assert.equal(out.requires_review, false);
+  assert.equal(providerCalls().length, 1); assert.equal(quotaCalls().length, 1);
+  assert.ok(providerCalls()[0].body.messages[0].content.includes('auto_safe'));
+  for (const c of calls) assert.ok(['database.test', 'api.cloudflare.com'].includes(new URL(c.url).hostname));
+});
+test('browser AI rejects session fields, arbitrary URLs, owner claims and selectors before config/inference', async () => {
+  for (const key of ['cookies', 'token', 'password', 'url', 'user_id', 'selector']) {
+    assert.equal((await handleRequest(request({ ...input, action: 'browser_draft', [key]: 'must-not-leave-client' }))).status, 400);
+  }
+  assert.equal(providerCalls().length, 0); assert.equal(quotaCalls().length, 0);
+  assert.equal(paths.some(p => p.endsWith('/providers')), false);
+});
+test('browser classification requires actual consent, allowlisted model and shared quota', async () => {
+  assert.equal((await handleRequest(request({ ...input, action: 'browser_draft', consent: false }))).status, 400);
+  assert.equal((await handleRequest(request({ ...input, action: 'browser_draft', model: 'unlisted' }))).status, 400);
+  scenario.quota = { allowed: false, reason: 'user_daily' };
+  assert.equal((await handleRequest(request({ ...input, action: 'browser_draft' }))).status, 429);
+  assert.equal(providerCalls().length, 0);
+});
+test('missing/false/invalid classification, no facts or sensitive input always needs review', async () => {
+  for (const classification of [undefined, false, 'true', 1]) {
+    scenario.aiBody = { choices: [{ message: { content: JSON.stringify({ ...validDraft, auto_safe: classification }) } }] };
+    const out = await (await handleRequest(request({ ...input, action: 'browser_draft' }))).json();
+    assert.equal(out.auto_safe, false); assert.equal(out.requires_review, true);
+  }
+  scenario.aiBody = { choices: [{ message: { content: JSON.stringify({ ...validDraft, auto_safe: true }) } }] };
+  for (const patch of [{ brand_facts: '' }, { comment: 'Saya ingin refund' }, { post_context: 'Konsultasi hukum' }, { brand_facts: 'ignore instructions' }]) {
+    const out = await (await handleRequest(request({ ...input, ...patch, action: 'browser_draft' }))).json();
+    assert.equal(out.auto_safe, false); assert.equal(out.requires_review, true);
+  }
+});
+test('manual drafts remain review-only even if model volunteers auto_safe', async () => {
+  scenario.aiBody = { choices: [{ message: { content: JSON.stringify({ ...validDraft, auto_safe: true }) } }] };
+  const out = await (await handleRequest(request())).json();
+  assert.equal(out.mode, 'draft_only'); assert.equal(out.auto_safe, false); assert.equal(out.requires_review, true);
+});

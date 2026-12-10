@@ -45,7 +45,7 @@ private val TkPink = Color(0xFFFF6688)
 private val TkPanel = Color(0xFF17171C)
 
 @Composable
-fun TikTokReplyScreen(padding: PaddingValues, onBack: () -> Unit) {
+fun TikTokApiReplyScreen(padding: PaddingValues, onBack: () -> Unit) {
     val uid = AuthRepository.currentUserId()
     val context = LocalContext.current
     var manual by remember { mutableStateOf(false) }
@@ -228,7 +228,7 @@ private fun tkState(state: String) = when (state) {
 
 /** FLOWGEN config once, never each end user's developer app. Secret is write-only. */
 @Composable
-fun AdminTikTokSection() {
+fun AdminTikTokApiSection() {
     val uid = AuthRepository.currentUserId() ?: return
     val scope = rememberCoroutineScope()
     var busy by remember(uid) { mutableStateOf(false) }

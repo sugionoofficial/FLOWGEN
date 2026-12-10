@@ -107,7 +107,7 @@ fun TikTokDraftScreen(padding: PaddingValues, onBack: () -> Unit) {
                 }
                 Text("Balas lebih relevan,\nbukan sekadar cepat.", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
                 Text("Tempel komentar → buat draf → periksa → salin ke TikTok.", color = Color(0xFFD8D7E1), fontSize = 12.sp)
-                Text("Alat tambahan ini hanya membuat draf manual. Untuk mengambil komentar dan mengirim balasan dari akun terhubung, kembali ke halaman utama TikTok AI Reply.",
+                Text("Alat tambahan ini hanya membuat draf manual. Untuk membaca dan membalas komentar lewat inspeksi halaman, kembali ke mode Browser TikTok AI Reply.",
                     color = ReplyMuted, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }

@@ -16,7 +16,7 @@ data class ReplyModel(val code: String, val name: String)
 data class ReplyModelList(val models: List<ReplyModel>, val reason: String)
 data class ReplyResult(
     val replies: List<String>, val reviewNote: String, val model: String,
-    val modelName: String, val remaining: Int? = null
+    val modelName: String, val remaining: Int? = null, val autoSafe: Boolean = false
 )
 data class SavedReplyDraft(
     val id: String, val createdAt: Long, val input: ReplyInput,
