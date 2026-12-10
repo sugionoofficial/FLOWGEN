@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 
-/** Only draft/models actions exist. No TikTok token, cookie, login or send API. */
+/** Text AI only. No TikTok token, cookie, login, account URL or send transport. */
 object TikTokReplyRepository {
     suspend fun models(userId: String): ReplyModelList = withContext(Dispatchers.IO) {
         val json = request(userId, JSONObject().put("action", "models"))
@@ -48,9 +48,40 @@ object TikTokReplyRepository {
         )
     }
 
-    private fun request(userId: String, body: JSONObject): JSONObject {
-        require(AuthRepository.currentUserId() == userId) { "Sesi akun berubah. Buka ulang alat ini." }
-        val token = AuthRepository.currentAccessToken() ?: error("Silakan login kembali.")
+    /** Same-UID IPC supplier is rechecked before and after every AI request. */
+    suspend fun browserModels(session: () -> String): ReplyModelList = withContext(Dispatchers.IO) {
+        val json = request("", JSONObject().put("action", "models"), session)
+        check(json.optString("mode") == "draft_only" && !json.optBoolean("automatic_sending", true) && json.optBoolean("browser_assisted", false)) { "Layanan AI belum mendukung mode browser. Hubungi admin." }
+        val rows = json.optJSONArray("models")
+        ReplyModelList(buildList {
+            if (rows != null) for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val code = row.optString("code")
+                if (code.isNotBlank()) add(ReplyModel(code, row.optString("name").ifBlank { code }))
+            }
+        }, json.optString("reason"))
+    }
+
+    suspend fun browserDraft(input: ReplyInput, consent: Boolean, session: () -> String): ReplyResult = withContext(Dispatchers.IO) {
+        TikTokReplyPolicy.inputError(input)?.let { error(it) }
+        require(consent) { "Setujui pemrosesan teks oleh AI terlebih dahulu." }
+        val json = request("", input.toJson().put("action", "browser_draft").put("consent", true), session)
+        check(json.optString("mode") == "browser_assisted" && json.opt("sent") == false && json.optString("model") == input.model) { "Layanan belum mendukung mode browser. Tidak ada pengiriman." }
+        val rows = json.optJSONArray("replies") ?: error("Draf AI tidak valid.")
+        val reply = rows.optString(0).trim()
+        check(TikTokReplyPolicy.canCopy(reply, true)) { "Draf AI tidak valid." }
+        ReplyResult(listOf(reply), json.optString("review_note").take(400), input.model, json.optString("model_name"),
+            json.optJSONObject("quota")?.optInt("remaining"),
+            json.opt("auto_safe") == true && json.opt("requires_review") == false)
+    }
+
+    private fun request(userId: String, body: JSONObject, browserSession: (() -> String)? = null): JSONObject {
+        fun session(): String {
+            if (browserSession != null) return browserSession()
+            require(AuthRepository.currentUserId() == userId) { "Sesi akun berubah. Buka ulang alat ini." }
+            return AuthRepository.currentAccessToken() ?: error("Silakan login kembali.")
+        }
+        val token = session()
         val base = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(base.startsWith("https://")) { "Layanan AI belum dikonfigurasi." }
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
@@ -59,6 +90,7 @@ object TikTokReplyRepository {
             connectTimeout = 15_000
             readTimeout = 80_000
             doOutput = true
+            instanceFollowRedirects = false
             setFixedLengthStreamingMode(bytes.size)
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
@@ -70,7 +102,7 @@ object TikTokReplyRepository {
             val status = conn.responseCode
             val stream = if (status in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            require(AuthRepository.currentUserId() == userId) { "Sesi akun berubah. Hasil tidak ditampilkan." }
+            session() // Revoked/changed main-process login discards the result.
             val result = runCatching { JSONObject(text) }.getOrNull()
             check(status in 200..299) {
                 result?.optString("error")?.takeIf { it.isNotBlank() }?.take(500)

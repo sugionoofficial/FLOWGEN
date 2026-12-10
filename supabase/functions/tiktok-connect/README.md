@@ -1,4 +1,6 @@
-# TikTok connected replies (`connected-v1`)
+# Legacy TikTok Accounts API replies (`connected-v1`)
+
+As of v0.5.52 the default tool uses the separate [on-device browser/DOM mode](../../../docs/tiktok-browser-0.5.52.md), per the user’s revised requirement. This document describes the retained optional API integration, **not** prerequisites for browser mode. Existing API campaigns must be paused before switching modes. No cookie/scraping fallback was added to these API handlers.
 
 **Implemented integration, initially disabled — not a claim of live TikTok approval.**
 The v0.5.50 client and server implement official authorization, owned-post selection, comment polling, AI, manual reviewed replies and explicitly opted-in automatic replies. Deployment does **not** create/approve FLOWGEN's developer app, grant scopes, or connect an account. Until FLOWGEN configures its approved Accounts API app, Android displays the blocker and disables connection/sending. Do not substitute scraping, cookies, passwords, fabricated connection status or public test comments.

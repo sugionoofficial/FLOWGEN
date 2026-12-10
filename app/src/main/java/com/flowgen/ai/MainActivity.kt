@@ -1275,8 +1275,8 @@ private fun ToolsScreen(padding: PaddingValues) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("TikTok AI Reply", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text("KONEKSI AKUN / AUTO REPLY", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("Hubungkan akun, pilih postingan, dan atur balasan AI. Mulai/jeda serta pantau riwayat.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
+                    Text("BROWSER / INSPEKSI KOMENTAR", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Login di halaman TikTok, inspeksi komentar, lalu tinjau atau balas otomatis saat browser terbuka. Tanpa developer app.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
                 }
                 Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
             }

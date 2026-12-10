@@ -1,3 +1,5 @@
+> v0.5.52 extension: `browser_draft` accepts only the same text/model/consent fields and returns `mode: browser_assisted`, `sent: false`, `auto_safe` and `requires_review`. It invokes safety-classified inference, never TikTok. Unknown fields (including cookies, tokens, account IDs, URLs and selectors) are rejected for this action. `models` advertises `browser_assisted: true`. Existing `draft` stays `draft_only` / review-required. Both modes share the same authenticated server quotas, allowlist, privacy rules and no hidden fallback. See [browser rollout](../../../docs/tiktok-browser-0.5.52.md).
+
 # TikTok AI Reply — draft-only v1
 
 This endpoint remains an AI drafting tool, **not a sending endpoint**. The connected flow is implemented separately; see [connected integration](../tiktok-connect/README.md). Only `models` and `draft` actions are implemented. No OAuth, scraping, login cookies, comment retrieval, posting, queue worker, or background automation is exposed by this endpoint. Android labels all output as a draft and requires review before copying/saving. Opening a validated post link is a separate, user-triggered browser action; it does not send a reply.
