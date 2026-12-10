@@ -29,11 +29,15 @@ beforeEach(()=>{
     calls.push({host:u.hostname,path:u.pathname,query:u.searchParams,body,headers:new Headers(init.headers),redirect:init.redirect});
     assert.ok(['database.test','api.cloudflare.com','business-api.tiktok.com'].includes(u.hostname),'outbound URL is fixed');
     if(u.pathname==='/auth/v1/user')return response({id:uid},scenario.authStatus||200);
+    if(u.pathname.endsWith('/rpc/claim_tiktok_worker_ticket')){
+      const valid=scenario.ticketValid!==false&&!scenario.ticketUsed&&body.p_ticket==='a'.repeat(64);
+      if(valid)scenario.ticketUsed=true;
+      return response(valid?{user_id:uid,connection_id:cid}:null);
+    }
     if(u.pathname.endsWith('/rpc/tiktok_runtime')){
       const a=body.p_action,d=body.p_data;
       if(scenario.rpcError===a)return response({message:scenario.rpcMessage||'not_owner'},400);
       if(a==='configuration')return response({enabled:scenario.enabled!==false,client_id:'app-fixture',client_secret:'private-app-fixture',authorize_url:authorize,revision:1});
-      if(a==='worker_auth')return response({valid:scenario.workerValid!==false});
       if(a==='status')return response({ready:scenario.enabled!==false,connection:null,campaign:null,jobs:[]});
       if(a==='admin_read'||a==='admin_save')return response({enabled:false,client_id:'app-fixture',secret_set:true,authorize_url:authorize});
       if(a==='oauth_consume')return response({user_id:uid,revision:1});
@@ -149,9 +153,31 @@ test('pause/lease invalidation at begin_send stops publication',async()=>{
 test('unknown delivery reconciliation never publishes a new reply',async()=>{
   job.state='uncertain';scenario.owners=true;const r=await dispatch(req('reconcile',{job_id:jid}));assert.equal(r.status,200);assert.equal(actions().includes('reconcile'),true);assert.equal(sends().length,0);
 });
-const workerReq=()=>new Request('https://edge.test',{method:'POST',headers:{'Content-Type':'application/json','x-flowgen-tiktok-worker':'a'.repeat(64)},body:JSON.stringify({user_id:uid,connection_id:cid})});
-test('worker dedicated key checked, unrelated service/user bearer is insufficient',async()=>{
-  scenario.workerValid=false;assert.equal((await worker(workerReq())).status,401);assert.deepEqual(actions(),['worker_auth']);
+const workerReq=(extra: Record<string,unknown>={})=>new Request('https://edge.test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:'a'.repeat(64),...extra})});
+test('worker rejects unknown/expired/consumed ticket before account access',async()=>{
+  scenario.ticketValid=false;assert.equal((await worker(workerReq())).status,401);assert.deepEqual(actions(),[]);
+  assert.equal(calls.length,1);assert.equal(calls[0].path,'/rest/v1/rpc/claim_tiktok_worker_ticket');
+});
+test('legacy worker key and service/user bearer alone no longer authorize a job',async()=>{
+  const r=await worker(new Request('https://edge.test',{method:'POST',headers:{'Content-Type':'application/json','x-flowgen-tiktok-worker':'a'.repeat(64),Authorization:'Bearer private-service-fixture'},body:JSON.stringify({user_id:uid,connection_id:cid})}));
+  assert.equal(r.status,401);assert.equal(calls.length,0);
+});
+test('worker ignores caller account IDs and returns only a generic queue-safe receipt',async()=>{
+  scenario.noJob=true;
+  const r=await worker(workerReq({user_id:'attacker',connection_id:'attacker'}));
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true});
+  const c=calls.find(c=>c.body?.p_action==='acquire');assert.equal(c.body.p_uid,uid);assert.equal(c.body.p_data.connection_id,cid);
+  assert.deepEqual(calls[0].body,{p_ticket:'a'.repeat(64)});assert.equal(calls[0].headers.get('Authorization'),'Bearer private-service-fixture');assert.equal(calls[0].redirect,'error');
+});
+test('changed or replayed worker ticket cannot produce another poll or send',async()=>{
+  scenario.noJob=true;
+  assert.equal((await worker(workerReq({ticket:'b'.repeat(64)}))).status,401);
+  assert.equal((await worker(workerReq())).status,200);
+  const n=actions().length;assert.equal((await worker(workerReq())).status,401);assert.equal(actions().length,n);assert.equal(sends().length,0);
+});
+test('worker errors never expose private diagnostics in pg_net responses',async()=>{
+  scenario.rpcError='acquire';scenario.rpcMessage='private-token-comment-fixture';
+  const r=await worker(workerReq());assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Worker unavailable'});assert.equal(sends().length,0);
 });
 test('worker reads only chosen owned posts then generates and sends one safe job',async()=>{
   job.state='queued';assert.equal((await worker(workerReq())).status,200);assert.equal(sends().length,1);assert.equal(calls.filter(c=>c.path==='/functions/v1/tiktok-reply-ai').length,1);const c=calls.find(c=>c.body?.p_action==='ingest');assert.equal(c.body.p_data.comments[0].video_id,'1001');assert.equal(job.state,'sent');
