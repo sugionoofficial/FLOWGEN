@@ -51,6 +51,13 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
 
+## Google Flow Motion / reference settings (v0.5.56)
+
+- Requested output is a hard boundary: **x1 is applied before model selection**, rechecked before Generate, and never replaced by Flow's x4 or by failure-card counts. Motion prepares settings before uploading the video; already-verified references are not blindly reuploaded.
+- The inspected reference-only panel exposes parameters/credit cost but **no model identity**. Missing identity is not proof of Omni 1.2 and never grants automatic Generate. For a single foreground Motion task only, a native **“Gunakan setelan Flow”** dialog offers an explicit alternative with the exact visible parameters/quote and an unknown-model warning. It also appears for normal tasks whose browser is hidden; unattended/bulk execution cannot approve it.
+- Decline, pause/navigation, expired consent, changed references/parameters/cost or a remaining insufficient-credit warning prevents this submission. Approval is one-task/one-click, not a stored preference. History distinguishes the requested model from **“Flow (model tidak ditampilkan)”**; no pricing-based model inference. Exact-model tasks keep their existing verification gate, also on a native retry.
+- Offline regression evidence, limitations and device checklist: [`docs/google-flow-motion-0.5.56.md`](docs/google-flow-motion-0.5.56.md). This fixes the reported state machine, **not a claim that a live authenticated generation has succeeded**. Published APK assets from older versions remain unchanged.
+
 ## Google Flow model selection (v0.5.55)
 
 - Video/Motion now default to **Omni 1.2 Flash**. Retired Omni 1.1 Flash is no longer offered; History reuse migrates in the editable form with a notice and recalculated credit. Old in-flight/queued task inputs are not silently switched to a different model.

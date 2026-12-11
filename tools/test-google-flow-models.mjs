@@ -7,16 +7,20 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(new URL('../.cache/browser-test-deps/package.json', import.meta.url));
 const { JSDOM } = require('jsdom');
-const helper = readFileSync(new URL('../app/src/main/assets/google-flow/model-picker.js', import.meta.url), 'utf8');
+const helper = readFileSync(new URL('../app/src/main/assets/google-flow/model-picker.js', import.meta.url), 'utf8') + '\n' +
+  readFileSync(new URL('../app/src/main/assets/google-flow/video-settings.js', import.meta.url), 'utf8');
 const activity = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/GoogleFlowBrowserActivity.kt', import.meta.url), 'utf8');
 const wanted = 'Omni 1.2 flash';
 const defaults = { task: 'task-1', model: wanted, type: 'video', ratio: '9:16', output: 1, duration: '10', resolution: '720p', mode: '', prompt: 'A flower moving in the wind' };
 function script(method, overrides = {}) {
   const data = { ...defaults, ...overrides }, q = JSON.stringify;
   const vars = {
+    expected: String(data.output), allowRetryJson: String(!data.referenceApproved),
     taskJson: q(data.task), modelJson: q(data.model), typeJson: q(data.type), ratioJson: q(data.ratio), outputJson: String(data.output),
     durationJson: q(data.duration), resolutionJson: q(data.resolution), videoModeJson: q(data.mode),
-    promptJson: q(data.prompt), namesJson: '[]', framesJs: 'false'
+    promptJson: q(data.prompt), namesJson: q(data.names || []), framesJs: 'false',
+    approvalTokenJson: q(data.approvalToken || ''), approvalCreditsJson: String(data.approvalCredits ?? -1),
+    prepareMotionJson: String(!!data.prepareMotion), motionJson: String(!!data.motion), videosJson: String(data.videos || 0), imagesJson: String(data.images || 0)
   };
   const region = activity.split(`private fun ${method}(`)[1];
   assert.ok(region, method);
@@ -39,7 +43,7 @@ function page(html, options = {}) {
   w.__fgGenSnapshot = () => {};
   w.__flowgenArmFailureWatch = () => {};
   w.eval(helper);
-  for (const el of w.document.querySelectorAll('[type="submit"]')) el.addEventListener('click', () => sends++);
+  w.document.addEventListener('click', e => { if (e.target.closest('button[type="submit"]')) sends++; });
   const $ = s => w.document.querySelector(s);
   const ctx = (overrides = {}) => ({ task: defaults.task, type: defaults.type, model: wanted, settings: $('#settings'), inlineControls: $('.bottom-controls'), ...overrides });
   const configure = (data = {}) => { now += 400; return w.eval(script('configureFlowSettings', data)); };
@@ -48,7 +52,7 @@ function page(html, options = {}) {
     const codes = [];
     for (let n = 0; n < limit; n++) {
       const code = configure(data); codes.push(code);
-      if (/^SETTINGS_VERIFIED|^INLINE_MODEL_NOT_FOUND$|^MODEL_(DISABLED|AMBIGUOUS|SELECTION_UNVERIFIED)$/.test(code)) break;
+      if (/^SETTINGS_VERIFIED|^INLINE_MODEL_NOT_FOUND$|^MODEL_(DISABLED|AMBIGUOUS|SELECTION_UNVERIFIED)$|^OUTPUT_(SELECTION_UNVERIFIED|DISABLED|AMBIGUOUS)$|^REFERENCE_(MODEL_APPROVAL_REQUIRED|SETTINGS_VERIFIED|SETTINGS_UNVERIFIED)$|^MOTION_SETTINGS_PREPARED$|^INSUFFICIENT_CREDITS$/.test(code)) break;
     }
     return codes;
   };
@@ -310,4 +314,267 @@ test('a current exact Omni selection needs verification but no redundant model c
   const p = drawer({ current: 'Omni 1.2 Flash New' });
   assert.equal(p.run().at(-1), 'SETTINGS_VERIFIED'); assert.equal(p.choices(), 0);
   assert.equal(p.generate(), 'GENERATE_CLICKED');
+});
+
+const referencePanel = readFileSync(new URL('./fixtures/google-flow-reference-settings.html', import.meta.url), 'utf8');
+const referenceTask = { motion: true, mode: 'ingredients', videos: 1, images: 1, names: ['motion-sample.mp4', 'character.jpg'] };
+function lockedReference(options = {}) {
+  const p = page(`<div class="base-prompt-box"><div class="prompt-box-body">
+    <div class="prompt-top-row"><flow-ingredient-bar><div class="ingredient-bar-container">
+      <flow-video-ingredient-chip><button aria-label="Ingredient" aria-busy="false"><img alt="Video ingredient image"><mat-icon>videocam</mat-icon></button></flow-video-ingredient-chip>
+      <flow-image-ingredient-chip><button aria-label="Ingredient" aria-busy="false"><img alt="Ingredient image"></button></flow-image-ingredient-chip>
+    </div></flow-ingredient-bar></div>
+    <div role="textbox" contenteditable="true">${defaults.prompt}</div>
+    <div class="bottom-controls"><div class="submit-controls">
+      <button id="settings" aria-label="Settings trigger">Video · 720p · 10s <mat-icon>crop_9_16</mat-icon> x4</button>
+      <button id="warning" class="prompt-warning-button" aria-label="Insufficient credits warning">info</button>
+    </div></div>
+  </div></div>${referencePanel}`, options);
+  const { w, $ } = p; let outputs = 0, nativeToken = '', nativeCredits = -1;
+  w.__flowgenReferencesVerified = true;
+  $('#reference-x1').addEventListener('click', () => {
+    outputs++;
+    if (options.outputNoop) return;
+    $('#reference-x1').setAttribute('aria-checked', 'true'); $('#reference-x1').parentElement.classList.add('mat-button-toggle-checked');
+    $('#reference-x4').setAttribute('aria-checked', 'false'); $('#reference-x4').parentElement.classList.remove('mat-button-toggle-checked');
+    $('#settings').innerHTML = summary;
+    $('#reference-cost span').textContent = String(options.cost ?? 30);
+    if (!options.insufficient) {
+      $('#warning').remove();
+      $('.submit-controls').insertAdjacentHTML('beforeend', '<button type="submit" aria-label="Start creation">Generate</button>');
+    }
+  });
+  const close = () => $('#reference-settings-pane')?.remove();
+  $('#settings').addEventListener('click', close);
+  const ctx = extra => p.ctx({ ...referenceTask, ratio: defaults.ratio, resolution: defaults.resolution, duration: defaults.duration, output: 1, ...extra });
+  const consent = () => {
+    const q = w.__fgFlowVideo.proposal();
+    assert.ok(q); assert.equal(q.modelVerified, false);
+    const ok = w.__fgFlowVideo.approve(q.token, q.task);
+    if (ok) { nativeToken = q.token; nativeCredits = q.credits; }
+    return ok;
+  };
+  return { ...p, ctx, consent, outputs: () => outputs, close, video: w.__fgFlowVideo,
+    generate: data => p.generate({ ...data, approvalToken: nativeToken, approvalCredits: nativeCredits }) };
+}
+test('supplied reference-only shape: x4/120 is reduced to x1 before missing-model handling', () => {
+  const p = lockedReference(), codes = p.run(referenceTask);
+  assert.equal(codes[0], 'OUTPUT_SET', codes.join('\n'));
+  assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED', codes.join('\n'));
+  assert.equal(p.outputs(), 1); assert.ok(codes.length < 12);
+  assert.equal(p.w.__flowgenSettingsState.modelTries, 0);
+  assert.equal(p.video.summary(p.$('#settings')).output, 1);
+  assert.equal(p.video.proposal().credits, 30);
+  assert.equal(p.w.__flowgenModelDiagnostic.observed, '');
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+});
+test('no silent model alias: only explicit approval permits reference settings, marked unverified model', () => {
+  const p = lockedReference(); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+  assert.equal(p.consent(), true);
+  const codes = p.run(referenceTask);
+  assert.equal(codes.at(-1), 'REFERENCE_SETTINGS_VERIFIED', codes.join('\n'));
+  assert.equal(p.w.__flowgenTaskSettingsVerified.modelConfirmed, false);
+  assert.equal(p.w.__flowgenTaskSettingsVerified.modelKey, '');
+  assert.equal(p.w.__flowgenTaskSettingsVerified.modelSelection, 'flow-reference');
+  assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+  assert.equal(p.generate(referenceTask), 'ALREADY_CLICKED|flow-reference'); assert.equal(p.sends(), 1);
+});
+test('a no-op x1 control never falls back to x4 or changes requested count', () => {
+  const p = lockedReference({ outputNoop: true }), codes = p.run(referenceTask);
+  assert.equal(codes.at(-1), 'OUTPUT_SELECTION_UNVERIFIED');
+  assert.equal(p.video.summary(p.$('#settings')).output, 4); assert.equal(p.video.proposal(), null);
+  assert.equal(p.sends(), 0); assert.doesNotMatch(codes.join('\n'), /INLINE_OUTPUT_ACCEPTED/);
+});
+test('an insufficient-credit warning remaining at x1 is a terminal credit error, not model-not-found', () => {
+  const p = lockedReference({ insufficient: true });
+  assert.equal(p.run(referenceTask).at(-1), 'INSUFFICIENT_CREDITS');
+  assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+});
+test('a warning appearing again immediately before Generate blocks an approved reference task', () => {
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  p.$('.submit-controls').insertAdjacentHTML('beforeend', '<button aria-label="Insufficient credits warning">info</button>');
+  assert.equal(p.generate(referenceTask), 'INSUFFICIENT_CREDITS'); assert.equal(p.sends(), 0);
+});
+test('credit value never supplies a model identity: even a higher quote still requires explicit consent', () => {
+  const p = lockedReference({ cost: 120 });
+  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+  assert.equal(p.video.proposal().credits, 120); assert.equal(p.video.proposal().modelVerified, false);
+  assert.equal(p.models.inspect(p.ctx()).confirmed, false); assert.equal(p.sends(), 0);
+});
+test('missing cost, wrong lock duration, no video chip or unverified references cannot request consent', () => {
+  for (const change of [
+    p => p.$('#reference-cost').remove(), p => { p.$('#ingredient-duration').textContent = 'Length based on ingredient · 6s'; },
+    p => p.$('flow-video-ingredient-chip').remove(), p => { p.w.__flowgenReferencesVerified = false; }
+  ]) {
+    const p = lockedReference(); change(p);
+    const codes = p.run(referenceTask); assert.notEqual(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  }
+});
+test('reference-model exception is never available for images, Veo, non-Motion, wrong count or wrong mode', () => {
+  for (const extra of [{ motion: false }, { model: 'Veo 3.1 lite' }, { type: 'gambar' }, { output: 4 }, { mode: 'frames' }]) {
+    const p = lockedReference(); p.$('#reference-x1').click();
+    const ctx = p.ctx(extra), state = p.models.inspect(ctx);
+    assert.equal(p.video.readLock(ctx, state), null); assert.equal(p.sends(), 0);
+  }
+});
+test('a visible model trigger with a wrong or unsupported model cannot be bypassed via reference consent', () => {
+  const p = lockedReference();
+  p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<button aria-label="Select model family">Omni 1.20 Flash</button>');
+  p.$('#reference-x1').click();
+  assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+});
+test('approval requires correct one-task token; it expires and is invalidated by a changed quote', () => {
+  for (const change of [
+    p => p.advance(300001), p => { p.$('#reference-cost span').textContent = '60'; },
+    p => p.dom.reconfigure({ url: 'https://flow.google.com/project/other' }),
+    p => { p.$('#settings').innerHTML = summary.replace('x1', 'x4'); }
+  ]) {
+    const p = lockedReference(); p.run(referenceTask); const q = p.video.proposal();
+    assert.equal(p.video.approve('wrong', q.task), false);
+    assert.equal(p.video.approve(q.token, 'other-task'), false);
+    change(p); assert.equal(p.video.approve(q.token, q.task), false); assert.equal(p.sends(), 0);
+  }
+});
+test('changed or replaced reference chips invalidate pending consent and sealed authorization', () => {
+  for (const afterApproval of [false, true]) for (const change of [
+    p => { const chip = p.$('flow-video-ingredient-chip'); chip.replaceWith(chip.cloneNode(true)); },
+    p => { p.$('flow-image-ingredient-chip img').setAttribute('src', 'synthetic-changed-reference'); },
+    p => { p.$('flow-video-ingredient-chip button').setAttribute('aria-busy', 'true'); }
+  ]) {
+    const p = lockedReference(); p.run(referenceTask);
+    if (afterApproval) { assert.equal(p.consent(), true); p.run(referenceTask); }
+    change(p);
+    if (afterApproval) assert.notEqual(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+    else { assert.equal(p.consent(), false); assert.equal(p.consent(), false, 'a consumed MutationObserver record must remain invalid'); }
+    assert.equal(p.sends(), 0);
+  }
+});
+test('sealed reference consent cannot survive expiry, page/anchor/task/parameter drift or reset', () => {
+  for (const change of [
+    p => { p.advance(30001); return {}; }, p => { p.video.reset(); return {}; },
+    p => { const e = p.$('#settings'); e.replaceWith(e.cloneNode(true)); return {}; },
+    p => { p.$('#settings').innerHTML = summary.replace('720p', '360p'); return {}; },
+    () => ({ task: 'new-task' }), () => ({ ratio: '16:9' })
+  ]) {
+    const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+    assert.notEqual(p.generate({ ...referenceTask, ...change(p) }), 'GENERATE_CLICKED|flow-reference'); assert.equal(p.sends(), 0);
+  }
+});
+test('Motion preparation can set x1 before upload without falsely verifying an absent model', () => {
+  const p = lockedReference(); p.$('flow-ingredient-bar').remove(); p.w.__flowgenReferencesVerified = false;
+  const codes = p.run({ ...referenceTask, prepareMotion: true });
+  assert.equal(codes.at(-1), 'MOTION_SETTINGS_PREPARED', codes.join('\n'));
+  assert.equal(p.outputs(), 1); assert.equal(p.w.__flowgenTaskSettingsVerified, undefined);
+  assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+});
+test('visible exact model continues normally without reference exception consent', () => {
+  const p = drawer({ current: wanted });
+  assert.equal(p.run(referenceTask).at(-1), 'SETTINGS_VERIFIED'); assert.equal(p.w.__fgFlowVideo.proposal(), null);
+});
+test('output matching is exact, checks leaf radios, and never lets x10 satisfy x1', () => {
+  const p = page('<button id="s">Video · 720p · 10s x10</button><div id="o"><mat-button-toggle><button role="radio" id="one">x1</button></mat-button-toggle><button role="radio">x10</button></div>');
+  assert.equal(p.w.__fgFlowVideo.summary(p.$('#s')).output, 10);
+  assert.equal(p.w.__fgFlowVideo.outputChoice(Array.from(p.$('#o').querySelectorAll('*')), 1).el, p.$('#one'));
+  p.$('#one').disabled = true;
+  assert.equal(p.w.__fgFlowVideo.outputChoice(Array.from(p.$('#o').querySelectorAll('*')), 1).code, 'OUTPUT_DISABLED');
+});
+test('native integration keeps requested output immutable, displays native choice and records unobserved identity', () => {
+  assert.match(activity, /isMotionReferenceTask && !motionSettingsPrepared/);
+  assert.match(activity, /\.setPositiveButton\("Gunakan setelan Flow"/);
+  assert.match(activity, /\.setNegativeButton\("Batal"/);
+  assert.match(activity, /FlowReferencePolicy\.canOffer/);
+  assert.match(activity, /\.put\("model", recordedTaskModel\)/);
+  assert.doesNotMatch(script('configureFlowSettings'), /INLINE_OUTPUT_ACCEPTED/);
+  assert.match(activity, /val allowRetryJson = \(!referenceFlowModelUsed\)\.toString\(\)/);
+  assert.doesNotMatch(referencePanel, /https?:\/\/|Signature=|Expires=|<img|contenteditable/);
+});
+test('a page-only approval cannot stand in for native user consent', () => {
+  const p = lockedReference(); p.run(referenceTask); const q = p.video.proposal();
+  assert.equal(p.video.approve(q.token, q.task), true); // no native consent callback
+  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+});
+test('approved reference task never force-clicks a covered Generate button', () => {
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  p.w.__fgInspect = () => ({ ok: false, forceable: true });
+  assert.equal(p.generate(referenceTask), 'INSPECTING'); assert.equal(p.sends(), 0);
+});
+
+test('already-verified references bypass preliminary upload preparation without losing x1 or the model gate', () => {
+  const p = lockedReference();
+  const codes = p.run({ ...referenceTask, prepareMotion: true });
+  assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+  assert.ok(!codes.includes('MOTION_SETTINGS_PREPARED'));
+  assert.equal(p.outputs(), 1); assert.equal(p.sends(), 0);
+});
+test('only visible selected controls and a visible unique quote can authorize reference settings', () => {
+  for (const change of [
+    p => { p.$('#reference-cost').style.display = 'none'; },
+    p => { p.$('#reference-cost').setAttribute('aria-hidden', 'true'); },
+    p => { p.$('#reference-x1').parentElement.hidden = true; },
+    p => { p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<span>Generating will use 40 credits</span>'); }
+  ]) {
+    const p = lockedReference(); p.$('#reference-x1').click(); change(p);
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+  }
+});
+test('aria-hidden ratio icons remain readable, conflicting ratio text does not', () => {
+  const p = lockedReference(); p.$('#reference-x1').click();
+  p.$('#settings mat-icon').setAttribute('aria-hidden', 'true');
+  assert.equal(p.video.summary(p.$('#settings')).ratio, '9:16');
+  assert.ok(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())));
+  p.$('#settings').insertAdjacentHTML('beforeend', '<span>16:9</span>');
+  assert.equal(p.video.summary(p.$('#settings')).ratio, '');
+  assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+});
+test('the native retry script also requires current exact identity, x1 and no credit warning', () => {
+  for (const [index, change] of [
+    () => {}, p => p.models.reset(), p => { p.$('#settings').innerHTML = summary.replace('x1', 'x4'); },
+    p => p.$('.base-prompt-box').insertAdjacentHTML('beforeend', '<button aria-label="Insufficient credits warning">info</button>')
+  ].entries()) {
+    const p = drawer(); assert.equal(p.run().at(-1), 'SETTINGS_VERIFIED');
+    p.$('button[type="submit"]').setAttribute('data-flowgen-tap', 'tombol Generate');
+    p.w.__fgGenState = () => ({ sinceSubmit: 6 });
+    change(p);
+    const result = p.w.eval(script('verifyGenerationStarted'));
+    if (index === 0) assert.match(result, /^NATIVE_TAP/);
+    else assert.equal(result, 'RETRY_NOT_VERIFIED');
+  }
+});
+test('reference-approved single submit cannot reach either legacy second-click path', () => {
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+  p.$('button[type="submit"]').setAttribute('data-flowgen-tap', 'tombol Generate');
+  p.w.__fgGenState = () => ({ sinceSubmit: 10 });
+  assert.equal(p.w.eval(script('verifyGenerationStarted', { ...referenceTask, referenceApproved: true })), 'NOT_YET|10');
+  assert.equal(p.sends(), 1);
+});
+test('native consent exposes required UI for regular hidden browsers, invalidates on pause/navigation and is never persisted', () => {
+  const request = activity.split('private fun requestReferenceModelApproval()')[1].split('private fun configureFlowSettings')[0];
+  assert.match(request, /setHeadlessHidden\(false\)/);
+  assert.match(request, /browserResumed && batchIndex < 0/);
+  assert.match(request, /referenceConsentEpoch != requestEpoch/);
+  const pause = activity.split('override fun onPause()')[1].split('override fun onDestroy()')[0];
+  assert.match(pause, /referenceConsentInterrupted = true/); assert.match(pause, /clearReferenceConsent\(\)/);
+  const navigation = activity.split('override fun onPageStarted(')[1].split('override fun onPageFinished(')[0];
+  assert.match(navigation, /clearReferenceConsent\(resetPage = false\)/);
+  const persistence = activity.split('private fun persistTaskState()')[1].split('private fun createGenerationHistory()')[0];
+  assert.doesNotMatch(persistence, /referenceConsentToken/);
+  assert.match(persistence, /submittedExactModelVerified/);
+  assert.doesNotMatch(activity, /taskOutputCount = observedOutputCount|taskOutputCount = detectedFailures/);
+});
+
+test('missing output menu never clicks a same-labelled button in unrelated page content', () => {
+  const p = page(composer('<button id="settings" aria-label="Settings trigger">Video · 720p · 10s <mat-icon>crop_9_16</mat-icon> x4</button>') + '<article><button id="unrelated">x1</button></article>');
+  let unrelated = 0; p.$('#unrelated').addEventListener('click', () => unrelated++);
+  assert.equal(p.run().at(-1), 'OUTPUT_SELECTION_UNVERIFIED');
+  assert.equal(unrelated, 0); assert.equal(p.sends(), 0);
+});
+test('output controls also refuse a forceable/covered target and duplicate x1 options', () => {
+  const p = lockedReference({ covered: true }); p.run(referenceTask, 5);
+  assert.equal(p.outputs(), 0); assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  const q = lockedReference();
+  q.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<button role="radio">x1</button>');
+  assert.equal(q.run(referenceTask).at(-1), 'OUTPUT_AMBIGUOUS'); assert.equal(q.outputs(), 0);
 });

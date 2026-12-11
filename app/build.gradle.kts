@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 168
-        versionName = "0.5.55"
+        versionCode = 169
+        versionName = "0.5.56"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -90,6 +90,13 @@ android {
             excludes += "/META-INF/{LICENSE.md,NOTICE.md,LICENSE.txt,NOTICE.txt}"
         }
     }
+}
+
+// Robolectric resolves Android runtime jars itself, outside Gradle's repository
+// configuration. Use Maven Central's canonical HTTPS endpoint for those test-only
+// downloads as well; do not skip the Android tests on a resolver/network failure.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
 
 // Keep Lifecycle artifacts aligned to an API-36-compatible release.

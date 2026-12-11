@@ -646,6 +646,7 @@ private fun GoogleFlowGenerateContent(
                     }
                     CompactSectionLabel("MODEL")
                     if (type != FlowGenerateType.IMAGE) Text("Omni 1.1 Flash tidak lagi ditawarkan. Default video: Omni 1.2 Flash.", color = GenerateMuted, fontSize = 9.sp)
+                    if (isMotion) Text("Jika Flow menyembunyikan model setelah referensi video dipasang, konfirmasi setelan dan biaya diperlukan sebelum Generate. Nama model tidak ditebak dari credit.", color = GenerateMuted, fontSize = 10.sp)
                     ModelDropdown(
                         selectedModel = selectedModel,
                         models = models,
