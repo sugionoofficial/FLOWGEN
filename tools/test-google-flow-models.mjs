@@ -317,8 +317,15 @@ test('a current exact Omni selection needs verification but no redundant model c
 });
 
 const referencePanel = readFileSync(new URL('./fixtures/google-flow-reference-settings.html', import.meta.url), 'utf8');
+const localizedReferencePanel = readFileSync(new URL('./fixtures/google-flow-reference-settings-id.html', import.meta.url), 'utf8');
+const localizedSummary = summary.replace('10s', '10 dtk');
 const referenceTask = { motion: true, mode: 'ingredients', videos: 1, images: 1, names: ['motion-sample.mp4', 'character.jpg'] };
 function lockedReference(options = {}) {
+  const localized = options.locale === 'id', currentSummary = localized ? localizedSummary : summary;
+  const initialOutput = options.initialOutput ?? (localized ? 1 : 4);
+  const settingsLabel = localized ? 'Pemicu setelan' : 'Settings trigger';
+  const generateButton = `<button type="submit" aria-label="${localized ? 'Mulai pembuatan' : 'Start creation'}">Generate</button>`;
+  const warningButton = `<button id="warning" class="prompt-warning-button" aria-label="${localized ? 'Peringatan kredit tidak cukup' : 'Insufficient credits warning'}">info</button>`;
   const p = page(`<div class="base-prompt-box"><div class="prompt-box-body">
     <div class="prompt-top-row"><flow-ingredient-bar><div class="ingredient-bar-container">
       <flow-video-ingredient-chip><button aria-label="Ingredient" aria-busy="false"><img alt="Video ingredient image"><mat-icon>videocam</mat-icon></button></flow-video-ingredient-chip>
@@ -326,22 +333,29 @@ function lockedReference(options = {}) {
     </div></flow-ingredient-bar></div>
     <div role="textbox" contenteditable="true">${defaults.prompt}</div>
     <div class="bottom-controls"><div class="submit-controls">
-      <button id="settings" aria-label="Settings trigger">Video · 720p · 10s <mat-icon>crop_9_16</mat-icon> x4</button>
-      <button id="warning" class="prompt-warning-button" aria-label="Insufficient credits warning">info</button>
+      <button id="settings" aria-label="${settingsLabel}">${currentSummary.replace('x1', 'x' + initialOutput)}</button>
+      ${initialOutput === 1 && !options.insufficient ? generateButton : warningButton}
     </div></div>
-  </div></div>${referencePanel}`, options);
+  </div></div>${localized ? localizedReferencePanel : referencePanel}`, options);
   const { w, $ } = p; let outputs = 0, nativeToken = '', nativeCredits = -1;
   w.__flowgenReferencesVerified = true;
+  const setOutput = n => {
+    for (const count of [1, 4]) {
+      const el = $('#reference-x' + count);
+      el.setAttribute('aria-checked', String(n === count));
+      el.parentElement.classList.toggle('mat-button-toggle-checked', n === count);
+    }
+    $('#settings').innerHTML = currentSummary.replace('x1', 'x' + n);
+    $('#reference-cost span').textContent = String(n === 1 ? (options.cost ?? 30) : 120);
+  };
+  setOutput(initialOutput);
   $('#reference-x1').addEventListener('click', () => {
     outputs++;
     if (options.outputNoop) return;
-    $('#reference-x1').setAttribute('aria-checked', 'true'); $('#reference-x1').parentElement.classList.add('mat-button-toggle-checked');
-    $('#reference-x4').setAttribute('aria-checked', 'false'); $('#reference-x4').parentElement.classList.remove('mat-button-toggle-checked');
-    $('#settings').innerHTML = summary;
-    $('#reference-cost span').textContent = String(options.cost ?? 30);
+    setOutput(1);
     if (!options.insufficient) {
-      $('#warning').remove();
-      $('.submit-controls').insertAdjacentHTML('beforeend', '<button type="submit" aria-label="Start creation">Generate</button>');
+      $('#warning')?.remove();
+      if (!$('button[type="submit"]')) $('.submit-controls').insertAdjacentHTML('beforeend', generateButton);
     }
   });
   const close = () => $('#reference-settings-pane')?.remove();
@@ -357,6 +371,161 @@ function lockedReference(options = {}) {
   return { ...p, ctx, consent, outputs: () => outputs, close, video: w.__fgFlowVideo,
     generate: data => p.generate({ ...data, approvalToken: nativeToken, approvalCredits: nativeCredits }) };
 }
+test('Indonesian reference-only shape: selected Bahan at x1/30 reaches consent, not 21 failed waits', () => {
+  const p = lockedReference({ locale: 'id' });
+  assert.equal(p.models.inspect(p.ctx()).unobservable, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.video.summary(p.$('#settings')))),
+    { output: 1, ratio: '9:16', resolution: '720p', duration: 10, video: true });
+  const codes = p.run(referenceTask);
+  assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED', codes.join('\n'));
+  assert.ok(codes.length < 12); assert.equal(p.outputs(), 0);
+  assert.equal(p.w.__flowgenSettingsState.modelTries, 0);
+  assert.equal(p.w.__flowgenSettingsState.modeAccepted, 'ingredients');
+  assert.equal(p.video.proposal().credits, 30);
+  assert.equal(p.video.proposal().modelVerified, false);
+  assert.equal(p.w.__flowgenModelDiagnostic.observed, '');
+  assert.equal(p.w.__flowgenTaskSettingsVerified, undefined);
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+});
+for (const unit of ['dtk', 'detik']) {
+  test(`Indonesian ${unit} settings require simulated native consent and record an unknown model for one submit`, () => {
+    const p = lockedReference({ locale: 'id' });
+    p.$('#settings').innerHTML = localizedSummary.replace('dtk', unit);
+    p.$('#ingredient-duration').textContent = `Durasi berdasarkan bahan · 10 ${unit}`;
+    assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+    assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+    assert.equal(p.consent(), true);
+    assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+    const verified = p.w.__flowgenTaskSettingsVerified;
+    assert.equal(verified.modelConfirmed, false); assert.equal(verified.modelKey, '');
+    assert.equal(verified.modelSelection, 'flow-reference'); assert.equal(verified.duration, '10');
+    assert.equal(verified.videoMode, 'ingredients'); assert.equal(verified.outputToken, 'x1');
+    assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+    assert.equal(p.generate(referenceTask), 'ALREADY_CLICKED|flow-reference');
+    assert.equal(p.outputs(), 0); assert.equal(p.sends(), 1);
+  });
+}
+test('localized x4 is still reduced to x1 before quoting 30 credits, with no model guess', () => {
+  const p = lockedReference({ locale: 'id', initialOutput: 4 });
+  const codes = p.run(referenceTask);
+  assert.equal(codes[0], 'OUTPUT_SET'); assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+  assert.equal(p.outputs(), 1); assert.equal(p.video.proposal().credits, 30);
+  assert.equal(p.video.proposal().modelVerified, false); assert.equal(p.sends(), 0);
+});
+test('localized remaining credit warning is terminal, never accepted as an unknown-model proposal', () => {
+  const p = lockedReference({ locale: 'id', insufficient: true });
+  assert.equal(p.run(referenceTask).at(-1), 'INSUFFICIENT_CREDITS');
+  assert.equal(p.video.proposal(), null); assert.equal(p.outputs(), 0); assert.equal(p.sends(), 0);
+});
+test('localized approval called by the page alone cannot replace the native consent callback', () => {
+  const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+  const q = p.video.proposal(); assert.ok(q);
+  assert.equal(p.video.approve(q.token, q.task), true);
+  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+});
+test('known Ingredients labels match whole visible selected text, with icons, case and whitespace ignored', () => {
+  for (const label of ['Bahan', '  BAHAN\u00a0\n', 'Ingredients', 'Ingredient', 'Material', 'Materials']) {
+    const p = lockedReference({ locale: 'id' });
+    p.$('#localized-ingredients .toggle-text').textContent = label;
+    assert.ok(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), label);
+  }
+});
+test('duration prose or an unselected/hidden/missing Bahan control cannot prove Ingredients mode', () => {
+  for (const change of [
+    p => { p.$('#localized-ingredients').setAttribute('aria-checked', 'false'); p.$('#localized-ingredients').parentElement.classList.remove('mat-button-toggle-checked'); },
+    p => { p.$('#localized-ingredients').hidden = true; },
+    p => { p.$('#localized-ingredients').parentElement.setAttribute('aria-hidden', 'true'); },
+    p => { p.$('#localized-ingredients').style.opacity = '0'; },
+    p => p.$('#localized-ingredients').remove(),
+    p => { p.$('#localized-ingredients .toggle-text').textContent = 'Bahan tambahan'; },
+    p => { p.$('#localized-ingredients .toggle-text').textContent = 'Bahan / Frame'; },
+    p => { p.$('#localized-ingredients .toggle-text').textContent = 'No ingredients'; }
+  ]) {
+    const p = lockedReference({ locale: 'id' }); change(p);
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+    assert.equal(p.video.prepare(p.ctx(), p.models.inspect(p.ctx())), 'REFERENCE_PARAMETERS_WAIT');
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  }
+});
+for (const label of ['Gambar', 'Image', 'Frame', 'Frames', 'Bingkai']) {
+  test(`a selected conflicting ${label} mode rejects a localized Video/Bahan lock`, () => {
+    const p = lockedReference({ locale: 'id' });
+    const control = p.$(/gambar|image/i.test(label) ? '#localized-image' : '#localized-frames');
+    control.querySelector('.toggle-text').textContent = label;
+    control.setAttribute('aria-checked', 'true');
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  });
+}
+test('localized exact parameters, visible cost and verified reference counts remain mandatory', () => {
+  for (const change of [
+    p => { p.$('#ingredient-duration').textContent = 'Durasi berdasarkan bahan · 6 dtk'; },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', '6 dtk'); },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('crop_9_16', 'crop_16_9'); },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('720p', '360p'); },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('x1', 'x10'); },
+    p => { p.$('#reference-x4').setAttribute('aria-checked', 'true'); },
+    p => { p.$('#reference-x1').setAttribute('aria-checked', 'false'); p.$('#reference-x1').parentElement.classList.remove('mat-button-toggle-checked'); },
+    p => p.$('#reference-cost').remove(),
+    p => { p.$('#reference-cost').hidden = true; },
+    p => { p.$('#reference-cost span').textContent = 'tidak diketahui'; },
+    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<span>Pembuatan akan menggunakan 60 kredit</span>'),
+    p => { p.w.__flowgenReferencesVerified = false; },
+    p => p.$('flow-video-ingredient-chip').remove(),
+    p => p.$('flow-image-ingredient-chip').remove(),
+    p => { const chip = p.$('flow-image-ingredient-chip'); chip.after(chip.cloneNode(true)); },
+    p => { p.$('flow-video-ingredient-chip button').setAttribute('aria-busy', 'true'); }
+  ]) {
+    const p = lockedReference({ locale: 'id' }); change(p);
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  }
+});
+test('localized consent does not bypass a wrong, ambiguous or merely unselected model selector', () => {
+  for (const html of [
+    '<button aria-label="Pilih model">Omni 1.20 Flash</button>',
+    '<button aria-label="Pilih model">Omni 1.1 Flash</button>',
+    '<button aria-label="Pilih model">Veo 3.1 Lite</button>',
+    '<button aria-label="Pilih model">Model</button>',
+    '<div role="listbox"><button role="option">Omni 1.2 Flash</button></div>',
+    '<button aria-label="Pilih model">Omni 1.2 Flash</button><button aria-label="Pilih model">Veo 3.1 Lite</button>'
+  ]) {
+    const p = lockedReference({ locale: 'id' });
+    p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', html);
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  }
+});
+test('localized native consent remains task/quote/reference bound and expires before a paid action', () => {
+  for (const afterApproval of [false, true]) for (const change of [
+    p => { p.advance(300001); return {}; },
+    p => { p.dom.reconfigure({ url: 'https://flow.google.com/project/other' }); return {}; },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('720p', '360p'); return {}; },
+    p => { const chip = p.$('flow-video-ingredient-chip'); chip.replaceWith(chip.cloneNode(true)); return {}; },
+    p => { p.$('flow-image-ingredient-chip img').setAttribute('src', 'synthetic-changed-reference'); return {}; },
+    p => { p.video.reset(); return {}; }
+  ]) {
+    const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+    const q = p.video.proposal(); assert.ok(q);
+    assert.equal(p.video.approve(q.token, 'other-task'), false);
+    if (afterApproval) { assert.equal(p.consent(), true); p.run(referenceTask); }
+    change(p);
+    if (afterApproval) assert.notEqual(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+    else assert.equal(p.video.approve(q.token, q.task), false);
+    assert.equal(p.sends(), 0);
+  }
+  const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+  const q = p.video.proposal(); assert.ok(q);
+  p.$('#reference-cost span').textContent = '60';
+  assert.equal(p.video.approve(q.token, q.task), false); assert.equal(p.sends(), 0);
+});
+test('localized fixture contains only sanitized UI structure and declares its reconstructed tail', () => {
+  assert.doesNotMatch(localizedReferencePanel, /https?:\/\/|Signature=|Expires=|<img|contenteditable/);
+  assert.match(localizedReferencePanel, /representative reconstructions/);
+  assert.match(localizedReferencePanel, /Durasi berdasarkan bahan · 10 dtk/);
+  assert.match(localizedReferencePanel, /Pembuatan akan menggunakan <span>30<\/span> kredit/);
+});
 test('supplied reference-only shape: x4/120 is reduced to x1 before missing-model handling', () => {
   const p = lockedReference(), codes = p.run(referenceTask);
   assert.equal(codes[0], 'OUTPUT_SET', codes.join('\n'));

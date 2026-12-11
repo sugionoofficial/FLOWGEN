@@ -4694,12 +4694,14 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const referenceApproved = Video.approved(modelContext);
                 const sumModelOk = modelState.confirmed || referenceApproved;
                 const preparingWithoutModel = prepareMotion && modelState.unobservable;
-                const durM = sumPlain.match(/(?:^|\s)(\d{1,2})\s*s(?:\s|$)/);
-                const curDur = durM ? durM[1] : '';
+                // Share the visible summary parser with the final reference gate:
+                // Indonesian "10 dtk" / "10 detik" is the same duration as "10s".
+                const visibleSettings = Video.summary(settings);
+                const curDur = visibleSettings.duration ? String(visibleSettings.duration) : '';
                 const sumDurOk = !wantedDuration || !curDur || curDur === wantedDuration;
                 const curRatioTok = ((sumIcons + ' ' + sumText).match(/crop_[0-9_]+/) || [''])[0];
                 const sumRatioOk = curRatioTok === norm(ratioTokenInline) || (' ' + sumPlain + ' ').includes(' ' + norm(wantedRatio) + ' ');
-                const curOut = Video.summary(settings).output;
+                const curOut = visibleSettings.output;
                 const sumOutOk = curOut === wantedOutputN;
                 // Resolusi video ("Video · 360p · 8s …"). Flow default 360p.
                 const resM = sumPlain.match(/(?:^|\s)(\d{3,4})\s*p(?:\s|$)/);
