@@ -73,9 +73,23 @@ jobs:
           bash tools/build-maxadz-gen.sh
           MAXADZ_GEN_BUNDLE="$PWD/.cache/maxadz-gen.mjs" node --experimental-strip-types --test supabase/functions/maxadz-gen/index.test.ts
 
+  google-flow-model-regression:
+    name: Google Flow model selection tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated DOM test engine
+        run: npm install --prefix .cache/browser-test-deps --no-save --package-lock=false jsdom@26.1.0
+      - name: Test exact model selection and pre-Generate guard (offline fixtures)
+        run: node --test tools/test-google-flow-models.mjs
+
   assemble-debug:
     name: Compile debug APK
-    needs: [maxadz-regression, subscriptions-regression, tiktok-reply-regression]
+    needs: [maxadz-regression, subscriptions-regression, tiktok-reply-regression, google-flow-model-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -136,6 +150,25 @@ jobs:
           echo '--- log tail ---'
           tail -n 40 gradle-debug.log
           exit 1
+
+      - name: Verify Google Flow JVM regression report
+        run: |
+          python3 - <<'PYTHON'
+          import xml.etree.ElementTree as ET
+          report = ET.parse('app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.FlowVideoParamsTest.xml').getroot()
+          assert int(report.attrib['tests']) >= 21, report.attrib
+          assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
+          print('Google Flow policy regression:', report.attrib)
+          PYTHON
+
+      - name: Upload Android unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FLOWGEN-unit-test-reports
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

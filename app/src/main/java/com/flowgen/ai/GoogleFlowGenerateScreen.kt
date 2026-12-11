@@ -415,7 +415,7 @@ private fun GoogleFlowGenerateContent(
         when (req.type) {
             "video" -> {
                 type = FlowGenerateType.VIDEO
-                val m = pick(FlowVideoParams.MODELS, req.model) ?: FlowVideoParams.DEFAULT_MODEL
+                val m = FlowVideoParams.normalizeModel(req.model)
                 videoModel = m
                 pick(FlowVideoParams.RATIOS, req.ratio)?.let { videoRatio = it }
                 videoOutput = req.output.coerceIn(1, 4)
@@ -455,6 +455,9 @@ private fun GoogleFlowGenerateContent(
                     else -> "Parameter & prompt dari History dipakai ulang."
                 }
             )
+            if (req.type == "video" && FlowVideoParams.supportedModel(req.model) == null) {
+                append(" Model lama tidak tersedia; dipilih ${FlowVideoParams.DEFAULT_MODEL}. Periksa kembali parameter dan credit sebelum Generate.")
+            }
             if (dropped > 0) append(" Foto referensi sudah expired, dikosongkan.")
         }
         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
@@ -463,11 +466,9 @@ private fun GoogleFlowGenerateContent(
     // Motion punya aturan sendiri: hanya Omni, 10 detik, output 1 (credit khusus Motion).
     val isMotion = type == FlowGenerateType.MOTION
     LaunchedEffect(isMotion, videoModel, videoOutput) {
-        if (isMotion) {
-            val m = FlowVideoParams.normalizeModel(videoModel, true)
-            if (m != videoModel) videoModel = m
-            if (videoOutput != FlowVideoParams.MOTION_OUTPUT) videoOutput = FlowVideoParams.MOTION_OUTPUT
-        }
+        val m = FlowVideoParams.normalizeModel(videoModel, isMotion)
+        if (m != videoModel) videoModel = m
+        if (isMotion && videoOutput != FlowVideoParams.MOTION_OUTPUT) videoOutput = FlowVideoParams.MOTION_OUTPUT
     }
     val models = if (type == FlowGenerateType.IMAGE) {
         listOf("Nano banana 2.1", "Nano banana 2 lite", "Nano banana pro")
@@ -644,6 +645,7 @@ private fun GoogleFlowGenerateContent(
                         Text(videoMode.hint, color = GenerateMuted, fontSize = 8.sp)
                     }
                     CompactSectionLabel("MODEL")
+                    if (type != FlowGenerateType.IMAGE) Text("Omni 1.1 Flash tidak lagi ditawarkan. Default video: Omni 1.2 Flash.", color = GenerateMuted, fontSize = 9.sp)
                     ModelDropdown(
                         selectedModel = selectedModel,
                         models = models,

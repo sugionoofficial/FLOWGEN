@@ -107,7 +107,7 @@ enum class BulkFlowType { IMAGE, VIDEO }
 data class BulkFlowItem(
     val id: String = UUID.randomUUID().toString(),
     val type: BulkFlowType = BulkFlowType.IMAGE,
-    val model: String = BULK_IMAGE_MODELS.first(),
+    val model: String = if (type == BulkFlowType.VIDEO) FlowVideoParams.DEFAULT_MODEL else BULK_IMAGE_MODELS.first(),
     val ratio: String = "9:16",
     val output: Int = 1,
     /**
@@ -183,7 +183,7 @@ object BulkFlowConfig {
      * Batas maksimal OUTPUT per tugas bulk. null = tanpa batas (Turbo image).
      * - Image: maks akun paket × 4 (Premium 40, Pertamax 80, Turbo tanpa batas).
      * - Video: akun terpilih (credit ≥ 50) × video per akun menurut model
-     *   (Omni 1.1 flash ×3, Omni 1.2 flash ×2, Veo ×5).
+     *   (Omni 1.2 flash ×2, Veo ×5).
      */
     fun maxOutput(
         tier: FlowPlanTier, planMaxAccounts: Int, type: BulkFlowType, model: String,
@@ -514,6 +514,16 @@ fun BulkFlowScreen(
     // Satu sistem generate tunggal (bukan daftar item #1/#2/#3): satu set
     // parameter, referensi, dan prompt yang di-generate ke semua akun terpilih.
     val item = remember { mutableStateOf(BulkFlowItem()) }
+    // Migrate only while editing. Never swap the model of an in-flight batch.
+    LaunchedEffect(item.value.type, item.value.model) {
+        val current = item.value
+        if (current.type == BulkFlowType.VIDEO && !BulkFlowController.isRunning) {
+            val model = FlowVideoParams.normalizeModel(current.model)
+            if (model != current.model) item.value = current.copy(model = model,
+                resolution = FlowVideoParams.normalizeResolution(model, current.resolution),
+                duration = FlowVideoParams.normalizeDuration(model, current.duration))
+        }
+    }
     val selectedSlots = remember { mutableStateListOf<Int>() }
     // Runtime yang berjalan selama proses (detik).
     // Dibaca hanya di composable kecil (badge/teks) agar layar tidak
@@ -1643,7 +1653,7 @@ private fun BulkOutputCard(
             if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE)
                 "Pilih akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} untuk menentukan jumlah video."
             else "$eligibleSelected akun • maks ${FlowPlanLimits.videosPerAccount(item.model)} video/akun " +
-                "(Omni 1.1 ×3 • Omni 1.2 ×2 • Veo ×5) dan ≤ credit akun ÷ ${item.videoCreditEach()} credit/video",
+                "(Omni 1.2 ×2 • Veo ×5) dan ≤ credit akun ÷ ${item.videoCreditEach()} credit/video",
             color = if (eligibleSelected == 0 && planTier != FlowPlanTier.NONE) BulkBad else BulkMuted,
             fontSize = 8.sp
         )
