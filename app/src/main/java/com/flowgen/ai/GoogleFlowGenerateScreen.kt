@@ -761,7 +761,8 @@ private fun GoogleFlowGenerateContent(
                                         " (min ${FlowVideoParams.modelsFor(isMotion).minOf { FlowVideoParams.minCredit(it, isMotion) }}).", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                 }
                                 if (isMotion) {
-                                    Text("Credit Motion Control (10 detik • output 1 • rasio 16:9 / 9:16):", color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    Text("Perkiraan credit Motion Control (target 10 detik • output 1 • rasio 16:9 / 9:16):", color = GenerateMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    Text("Jika Flow mengunci durasi lebih pendek berdasarkan potongan video dan menyembunyikan model, durasi/biaya Flow hanya dipakai setelah konfirmasi. Target tugas tidak diubah otomatis.", color = GenerateMuted, fontSize = 8.sp)
                                     FlowVideoParams.MOTION_MODELS.forEach { m ->
                                         FlowVideoParams.resolutionsFor(m).forEach { r ->
                                             val c = FlowVideoParams.creditPerOutput(m, r, FlowVideoParams.MOTION_DURATION, true)

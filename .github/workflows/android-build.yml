@@ -196,7 +196,7 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
-          for name, minimum in [('FlowVideoParamsTest', 21), ('FlowReferencePolicyTest', 12)]:
+          for name, minimum in [('FlowVideoParamsTest', 21), ('FlowReferencePolicyTest', 21)]:
               report = ET.parse(f'app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.{name}.xml').getroot()
               assert int(report.attrib['tests']) >= minimum, report.attrib
               assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib

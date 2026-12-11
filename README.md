@@ -51,6 +51,13 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
 
+## Google Flow ingredient-locked duration (v0.5.59)
+
+- A Motion task still requests **10 seconds / x1**. If the reference-only UI hides the model and reports a shorter **ingredient-based** duration (for example **9 dtk / 27 kredit**), FLOWGEN no longer searches for a nonexistent duration option, silently accepts 9s, then rejects it against 10s.
+- The native dialog separately displays **requested duration**, **Flow's observed duration**, exact parameters/quote and unknown model. Only an explicit foreground **Gunakan setelan Flow** choice can authorize that snapshot; cancel sends nothing. Requested duration is never overwritten. A matching lock/summary within 1–10 whole seconds is required; generic duration mismatches do not qualify.
+- Duration joins the task/quote/reference-bound, 30-second, one-use consent check. History records the approved duration separately from `requested_duration`, keeps the model explicitly unobserved, and never restores execution permission from audit metadata. Exact-model Motion tasks cannot use a silent duration fallback either.
+- Inspection adds APK version and allowlisted duration/rejection evidence. Reproduction, **105 Flow + 31 TikTok** offline checks and **21 native reference-policy cases**: [`docs/google-flow-duration-0.5.59.md`](docs/google-flow-duration-0.5.59.md). No live provider generation, media fetch, trimming/upload change or backend mutation was performed.
+
 ## Google Flow Motion in Indonesian (v0.5.58)
 
 - Fix the final reference-settings check for selected **Bahan** (Ingredients). The reproduced Indonesian x1/30-credit layout previously reached `REFERENCE_SETTINGS_UNVERIFIED` after 21 waits even though mode selection had succeeded. The duration record now uses the same parser for **10 dtk / 10 detik / 10s**.
