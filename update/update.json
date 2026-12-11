@@ -1,11 +1,11 @@
 {
-  "versionCode": 171,
-  "versionName": "0.5.58",
+  "versionCode": 172,
+  "versionName": "0.5.59",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Google Flow Motion berbahasa Indonesia: mode Bahan kini dikenali pada pemeriksaan akhir, sehingga setelan x1 yang sudah cocok tidak berhenti setelah berulang kali menunggu Ingredients. Durasi 10 dtk/10 detik dibaca konsisten. Bila nama model tidak ditampilkan, aplikasi tetap meminta persetujuan eksplisit untuk parameter dan biaya Flow; tidak menganggapnya sebagai model Omni yang terverifikasi. Pemeriksaan x1, referensi, biaya, peringatan kredit, masa berlaku izin dan satu kali Generate tetap aktif. 83 uji Flow dan 31 uji browser TikTok lulus secara offline; tidak ada pengujian generate berbayar atau perubahan backend.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.58/flowgen-0.5.58.apk",
-  "sha256": "a5b53e74cc74e62fb4131792776ad4d853aa8fc47597a17597fa536d7c13f23c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.58",
-  "updatedAt": "2026-12-11T17:39:38Z"
+  "releaseNotes": "Perbaikan Motion saat Flow mengunci durasi berdasarkan video referensi, misalnya 9 detik dengan 27 kredit meskipun target tugas 10 detik. Aplikasi tidak lagi menerima durasi lain secara diam-diam lalu gagal memverifikasi. Dialog menampilkan durasi diminta, durasi Flow, parameter dan biaya sebenarnya serta peringatan bahwa model tidak ditampilkan; hanya persetujuan eksplisit yang mengizinkan satu Generate. Durasi disetujui dicatat terpisah dari permintaan awal. Pemeriksaan x1, referensi, batas durasi, biaya, masa berlaku dan satu kali kirim tetap aktif. Inspeksi menyertakan versi APK dan alasan pemeriksaan durasi. 105 uji Flow, 31 uji TikTok dan 21 uji kebijakan persetujuan lulus; tidak ada pengujian generasi berbayar atau perubahan backend.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.59/flowgen-0.5.59.apk",
+  "sha256": "fa799fc0e3126070a54fa49519c266b2e516119b72aade0acd2f67b6a7dd09e5",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.59",
+  "updatedAt": "2026-12-11T19:05:51Z"
 }
