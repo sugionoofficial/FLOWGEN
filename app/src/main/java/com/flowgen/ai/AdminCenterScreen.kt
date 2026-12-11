@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
@@ -170,7 +171,7 @@ fun AdminCenterScreen(
                 onSubscriptionChanged = onSubscriptionChanged
             )
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
-            AdminSection.Langganan -> Box(Modifier.weight(1f)) {
+            AdminSection.Langganan -> Box(Modifier.weight(1f).fillMaxWidth()) {
                 AdminSubscriptionHub(onSubscriptionChanged) { AdminLanggananSection() }
             }
             AdminSection.Provider -> AdminProviderSection()
@@ -1305,61 +1306,55 @@ internal fun planPriceLabel(plan: SubscriptionPlan): String {
 // ---- Langganan section ----
 
 @Composable
-private fun AdminLanggananSection() {
+internal fun AdminLanggananSection(
+    loadPlans: suspend () -> List<SubscriptionPlan> = { DashboardRepository.loadAllPlans() }
+) {
     val scope = rememberCoroutineScope()
-    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val state = remember { AdminListLoadState<SubscriptionPlan>("Gagal memuat daftar paket. Coba muat ulang.") }
+    val plans = state.rows.orEmpty()
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SubscriptionPlan?>(null) }
 
-    fun refresh() {
-        scope.launch {
-            loading = true
-            error = null
-            runCatching { DashboardRepository.loadAllPlans() }
-                .onSuccess { plans = it }
-                .onFailure { error = it.message ?: "Gagal memuat daftar paket." }
-            loading = false
-        }
-    }
+    fun refresh() { scope.launch { state.refresh(loadPlans) } }
+    LaunchedEffect(Unit) { state.refresh(loadPlans) }
 
-    LaunchedEffect(Unit) { refresh() }
-
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Kelola Paket Langganan", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { refresh() }, enabled = !loading) { Text("Muat ulang", color = AdminAccent) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Kelola Paket Langganan", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { refresh() }, enabled = !state.loading) { Text("Muat ulang", color = AdminAccent) }
         }
-        Text("Paket ini muncul di menu Langganan dan sebagai pilihan paket saat mengelola user.", color = AdminMuted, fontSize = 11.sp)
-        if (loading) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = AdminAccent)
+        Text("Daftar paket untuk pelanggan. Bukti transfer ada di tab Pembayaran; rekening tujuan di tab Rekening.", color = AdminMuted, fontSize = 11.sp)
+        if (state.loaded) Text("${plans.size} paket dimuat · ${plans.count { it.isActive }} aktif", color = AdminMuted, fontSize = 11.sp)
+        if (state.loading || (!state.loaded && state.error == null)) {
+            Row(Modifier.fillMaxWidth().testTag("admin_plans_loading"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = AdminAccent, strokeWidth = 2.dp)
+                Text("Memuat paket langganan…", color = AdminMuted, fontSize = 12.sp)
             }
-        } else if (error != null) {
-            Text(error.orEmpty(), color = AdminWarn, fontSize = 12.sp)
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(plans, key = { it.id }) { plan ->
-                    PlanCard(
-                        plan = plan,
-                        onEdit = { editing = plan },
-                        onDelete = {
-                            scope.launch {
-                                busy = true
-                                message = null
-                                runCatching { DashboardRepository.deletePlan(plan.id) }
-                                    .onSuccess {
-                                        refresh()
-                                        message = "Paket ${plan.name} dihapus."
-                                    }
-                                    .onFailure { message = it.message ?: "Gagal menghapus paket." }
-                                busy = false
-                            }
+        }
+        state.error?.let { error ->
+            Box(Modifier.testTag("admin_plans_error")) { MembershipError(error) { refresh() } }
+            if (state.loaded) Text("Menampilkan data terakhir; pembaruan belum berhasil.", color = AdminMuted, fontSize = 11.sp)
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("admin_plans_list"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
+            if (state.empty) item {
+                Text("Belum ada paket langganan di server. Daftar berhasil dimuat; ini bukan kesalahan koneksi.", color = AdminMuted, fontSize = 12.sp, modifier = Modifier.testTag("admin_plans_empty").padding(12.dp))
+            }
+            items(plans, key = { it.id }) { plan ->
+                PlanCard(
+                    plan = plan,
+                    onEdit = { if (!busy) editing = plan },
+                    onDelete = {
+                        if (!busy) scope.launch {
+                            busy = true
+                            message = null
+                            runCatching { DashboardRepository.deletePlan(plan.id) }
+                                .onSuccess { refresh(); message = "Paket ${plan.name} dihapus." }
+                                .onFailure { message = it.message ?: "Gagal menghapus paket." }
+                            busy = false
                         }
-                    )
-                }
+                    }
+                )
             }
         }
         message?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
@@ -1393,7 +1388,7 @@ private fun PlanCard(plan: SubscriptionPlan, onEdit: () -> Unit, onDelete: () ->
     Card(
         colors = CardDefaults.cardColors(containerColor = AdminPanel),
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("admin_plan_${plan.id}")
     ) {
         Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
