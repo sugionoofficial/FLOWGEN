@@ -1,11 +1,11 @@
 {
-  "versionCode": 167,
-  "versionName": "0.5.54",
+  "versionCode": 168,
+  "versionName": "0.5.55",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "TikTok Browser menambahkan Kirim semua dengan AI: satu konfirmasi untuk antrean komentar yang sedang dimuat, lalu AI membuat dan mengirim balasan yang lolos pemeriksaan tanpa menekan kirim tiap draf. Antrean terbatas pada satu postingan dan berhenti setelah selesai; tersedia progres, alasan ditahan, serta hitung mundur jeda minimal 2 menit antar kiriman. Kasus sensitif tetap ditahan dan hasil kirim belum pasti tidak dicoba ulang. Browser harus tetap aktif. Kesesuaian penerima/editor dan pengiriman TikTok nyata tetap eksperimental.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.54/flowgen-0.5.54.apk",
-  "sha256": "8e9da0037347206c28aca88ea5a8d9d51fb52210b48f2c7de2cea03c27dd6368",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.54",
-  "updatedAt": "2026-12-11T02:53:55Z"
+  "releaseNotes": "Google Flow: Omni 1.1 Flash yang sudah tidak tersedia dihapus dari pilihan; default video dan Motion kini Omni 1.2 Flash. Pemilihan model diperbaiki untuk menu listbox/option, label berbadge dan variasi spasi, dengan pemeriksaan versi/varian yang tepat sebelum Generate. Model tidak tersedia, nonaktif, ambigu atau belum terverifikasi akan menghentikan tugas tanpa mengganti model diam-diam. History dan Bulk mengikuti model aktif serta estimasi credit Omni 1.2, bukan harga lama 1.1. Kesesuaian halaman Flow yang sedang login tetap perlu diperiksa di perangkat bila layout berbeda.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.55/flowgen-0.5.55.apk",
+  "sha256": "54d0619117bb7e32081b93d230ff762acd336430360a1095b11c0e89fa5ec591",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.55",
+  "updatedAt": "2026-12-11T04:02:16Z"
 }
