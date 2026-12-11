@@ -72,7 +72,16 @@
       /^(insufficient credits warning|peringatan (kredit|credit) tidak (cukup|mencukupi))$/.test(norm(e.getAttribute('aria-label'))));
   }
   function selectedLabels(root) {
-    return Array.from(root.querySelectorAll('[role="radio"],[role="option"],[role^="menuitem"],button')).filter(visible).filter(checked).map(e => text(e, true));
+    return Array.from(root.querySelectorAll('[role="radio"],[role="option"],[role^="menuitem"],button')).filter(visible).filter(checked).map(e => {
+      // Flow localizes these controls independently of the hidden model. Match
+      // only whole, visible SELECTED labels, never ingredient/duration prose.
+      // Canonicalize conflicting modes too: Gambar/Frame must still reject a
+      // Video/Bahan lock even if a stale checked control is also present.
+      const label = text(e, true);
+      if (/^(ingredients?|bahan|materials?)$/.test(label)) return 'ingredients';
+      if (/^(frames?|bingkai)$/.test(label)) return 'frames';
+      return label === 'gambar' ? 'image' : label;
+    });
   }
   function scope(ctx) {
     return JSON.stringify([location.origin, location.pathname, ctx.task, ctx.type, ctx.model, ctx.mode, ctx.ratio,

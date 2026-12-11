@@ -51,6 +51,13 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
 
+## Google Flow Motion in Indonesian (v0.5.58)
+
+- Fix the final reference-settings check for selected **Bahan** (Ingredients). The reproduced Indonesian x1/30-credit layout previously reached `REFERENCE_SETTINGS_UNVERIFIED` after 21 waits even though mode selection had succeeded. The duration record now uses the same parser for **10 dtk / 10 detik / 10s**.
+- Only whole, visible, selected labels qualify; conflicting **Gambar / Frame / Bingkai** selections still reject the lock. Exact parameters, x1, reference readiness/counts, visible quote and insufficient-credit checks remain mandatory.
+- A hidden model is still **not verified Omni**. The existing native, one-task consent dialog must be accepted before a single submission; it is not approved by this fix or by a credit-price guess. No duplicate upload, paid test or backend change is part of the repair.
+- Reproduction, 83 Flow + 31 TikTok offline checks, limitations and device checklist: [`docs/google-flow-localization-0.5.58.md`](docs/google-flow-localization-0.5.58.md). The sanitized fixture explicitly marks the reconstructed tail of the truncated inspection.
+
 ## Admin Center subscription loading (v0.5.57)
 
 - Admin Center → Langganan opens **Paket** first. An empty payment-review queue no longer makes the subscription section appear to have no packages. Payment review and bank configuration remain separate tabs; the chosen subtab survives saved-state restoration.
