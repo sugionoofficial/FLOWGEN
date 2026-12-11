@@ -155,10 +155,11 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
-          report = ET.parse('app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.FlowVideoParamsTest.xml').getroot()
-          assert int(report.attrib['tests']) >= 21, report.attrib
-          assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
-          print('Google Flow policy regression:', report.attrib)
+          for name, minimum in [('FlowVideoParamsTest', 21), ('FlowReferencePolicyTest', 12)]:
+              report = ET.parse(f'app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.{name}.xml').getroot()
+              assert int(report.attrib['tests']) >= minimum, report.attrib
+              assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
+              print('Google Flow policy regression:', report.attrib)
           PYTHON
 
       - name: Upload Android unit test reports

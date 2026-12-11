@@ -4,7 +4,7 @@
  */
 (function () {
   'use strict';
-  if (window.__fgFlowModels && window.__fgFlowModels.version === 1) return;
+  if (window.__fgFlowModels && window.__fgFlowModels.version === 2) return;
   const controls = 'button,[role="button"],[role="combobox"],[role^="menuitem"],[role="option"],[role="radio"],mat-option,mat-button-toggle';
   const roots = '.flow-model-picker-panel,.mat-mdc-menu-panel,.mat-menu-panel,[role="menu"],[role="listbox"],[role="radiogroup"],[role="dialog"],mat-bottom-sheet-container,.cdk-overlay-pane';
   const optionRoles = '[role^="menuitem"],[role="option"],[role="radio"],mat-option';
@@ -146,10 +146,10 @@
     const confirmed = liveConfirmed || inherited;
     window.__flowgenModelDiagnostic = {
       wanted, observed: observedKeys.join(' | '), confirmed, liveConfirmed,
-      ambiguous: state.ambiguous, menu: !!state.menu,
+      ambiguous: state.ambiguous, menu: !!state.menu, unobservable: !invalid && !state.trigger && !state.menu && observedKeys.length === 0,
       options: state.items.slice(0, 14).map(item => ({ label: item.label.slice(0, 140), key: item.key, disabled: !enabled(item.el) }))
     };
-    return { ...state, confirmed, liveConfirmed, key: observedKeys.length === 1 ? observedKeys[0] : '' };
+    return { ...state, confirmed, liveConfirmed, unobservable: !invalid && !state.trigger && !state.menu && observedKeys.length === 0, key: observedKeys.length === 1 ? observedKeys[0] : '' };
   }
   function pick(state, wantedModel) {
     if (state.ambiguous) return { code: 'MODEL_AMBIGUOUS' };
@@ -192,5 +192,5 @@
     const el = event.target.closest && event.target.closest(controls);
     if (el && (proof.anchor.contains(el) || el.closest(roots))) reset();
   }, true);
-  window.__fgFlowModels = { version: 1, key: requestedKey, parse, read, visible, inspect, pick, seal, verify, click, reset };
+  window.__fgFlowModels = { version: 2, key: requestedKey, parse, read, visible, inspect, pick, seal, verify, click, reset };
 })();
