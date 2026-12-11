@@ -1,11 +1,11 @@
 {
-  "versionCode": 169,
-  "versionName": "0.5.56",
+  "versionCode": 170,
+  "versionName": "0.5.57",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Google Flow Motion: output x1 kini dipasang sebelum pemeriksaan model dan tidak diganti menjadi x4, termasuk saat retry. Setelan disiapkan sebelum referensi video, lalu diperiksa ulang tanpa mengunggah ulang referensi yang sudah terverifikasi. Bila Flow tidak menampilkan identitas model untuk referensi video, aplikasi menawarkan konfirmasi native Gunakan setelan Flow dengan parameter dan biaya yang terlihat, bukan menebak Omni 1.2 dari harga. Persetujuan hanya untuk satu tugas aktif dan satu klik; perubahan, kedaluwarsa atau peringatan credit menghentikan submit. Riwayat membedakan model yang diminta dari model yang tidak ditampilkan. Jalur model yang terlihat tetap memerlukan verifikasi tepat. Uji otomatis dan build Android lulus; kompatibilitas halaman akun tetap perlu diperiksa di perangkat.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.56/flowgen-0.5.56.apk",
-  "sha256": "6a08870f78b0ae1ce0edc46010998997cbb55710d10bb1d357ea60b92e72fa9e",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.56",
-  "updatedAt": "2026-12-11T05:30:19Z"
+  "releaseNotes": "Admin Center → Langganan kini membuka daftar Paket, bukan antrean pembayaran kosong. Tampilan membedakan proses memuat, daftar yang benar-benar kosong, dan kegagalan dengan tombol coba lagi; data terakhir tetap terlihat bila refresh gagal. Daftar paket dapat digulir, tab pembayaran menjelaskan antrean kosong serta menyediakan riwayat verifikasi dan tautan kembali ke paket. RPC daftar akun diperbaiki untuk tipe email Supabase tanpa mengubah harga, masa aktif, rekening, atau persetujuan pembayaran. Pemeriksaan database dan 19 uji state/antarmuka Android lulus; tidak ada aktivasi pembayaran otomatis.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.57/flowgen-0.5.57.apk",
+  "sha256": "21729780b66b7a45ab4293e29e588f41fc9abcd83fd26978573bfed907322817",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.57",
+  "updatedAt": "2026-12-11T07:14:23Z"
 }
