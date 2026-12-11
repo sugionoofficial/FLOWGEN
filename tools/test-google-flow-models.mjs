@@ -610,6 +610,14 @@ test('native duration consent is explicit, RAM-only and separate from requested 
   const result = activity.split('"REFERENCE_SETTINGS_VERIFIED" -> {')[1].split('"OUTPUT_AMBIGUOUS"')[0];
   assert.match(result, /referenceConsentTask != taskId \|\| referenceConsentToken\.isBlank\(\)/);
   assert.match(result, /browserResumed && batchIndex < 0, referenceConsentCredits, referenceConsentDuration/);
+  const generate = activity.split('private fun clickFlowGenerate(')[1].split('private fun verifyGenerationStarted')[0];
+  assert.match(generate, /val dispatchReferenceDuration = if \(dispatchReferenceToken\.isNotBlank\(\)\) referenceConsentDuration else -1/);
+  assert.match(generate, /val approvalDurationJson = dispatchReferenceDuration\.toString\(\)/);
+  const callback = generate.split('generateResult@{ raw ->')[1];
+  assert.match(callback, /taskId != dispatchTask \|\| batchGeneration != dispatchBatch/);
+  assert.equal((callback.match(/referenceFlowDuration = dispatchReferenceDuration/g) || []).length, 2);
+  assert.equal((callback.match(/referenceFlowQuotedCredits = dispatchReferenceCredits/g) || []).length, 2);
+  assert.doesNotMatch(callback, /referenceConsentDuration|referenceConsentCredits/);
   assert.match(script('clickFlowGenerate'), /Video\.verify\(videoContext, "", -1, -1\)/);
 });
 test('Indonesian reference-only shape: selected Bahan at x1/30 reaches consent, not 21 failed waits', () => {
@@ -938,7 +946,7 @@ test('aria-hidden ratio icons remain readable, conflicting ratio text does not',
   assert.equal(p.video.summary(p.$('#settings')).ratio, '');
   assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
 });
-test('the native retry script also requires current exact identity, x1 and no credit warning', () => {
+test('the native retry script also requires current exact identity, x1, Motion duration and no credit warning', () => {
   for (const [index, change] of [
     () => {}, p => p.models.reset(), p => { p.$('#settings').innerHTML = summary.replace('x1', 'x4'); },
     p => p.$('.base-prompt-box').insertAdjacentHTML('beforeend', '<button aria-label="Insufficient credits warning">info</button>')
@@ -950,6 +958,22 @@ test('the native retry script also requires current exact identity, x1 and no cr
     const result = p.w.eval(script('verifyGenerationStarted'));
     if (index === 0) assert.match(result, /^NATIVE_TAP/);
     else assert.equal(result, 'RETRY_NOT_VERIFIED');
+  }
+  for (const duration of ['10s', '9s', '', '8s 10s']) {
+    const p = drawer(); attachMotionFixture(p);
+    assert.equal(p.run(referenceTask).at(-1), 'SETTINGS_VERIFIED');
+    p.$('button[type="submit"]').setAttribute('data-flowgen-tap', 'tombol Generate');
+    p.w.__fgGenState = () => ({ sinceSubmit: 6 });
+    p.$('#settings').innerHTML = summary.replace('10s', duration);
+    // Isolate the independent duration check from model receipt invalidation.
+    p.models.verify = () => true;
+    const result = p.w.eval(script('verifyGenerationStarted', referenceTask));
+    if (duration === '10s') assert.match(result, /^NATIVE_TAP/);
+    else {
+      assert.equal(result, 'RETRY_NOT_VERIFIED');
+      assert.notEqual(p.w.__flowgenGenNativeRetry, true);
+    }
+    assert.equal(p.sends(), 0);
   }
 });
 test('reference-approved single submit cannot reach either legacy second-click path', () => {

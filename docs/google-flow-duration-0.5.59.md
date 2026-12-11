@@ -103,7 +103,9 @@ Generate independently checks this duration boundary.
 - All four history metadata writers use the same recording helper. Submitted
   audit duration survives process recovery, but the native token/consent duration
   does not. Legacy approved records could only have the original ten seconds;
-  recovery does not create permission for another submission.
+  recovery does not create permission for another submission. An in-flight
+  callback records that dispatched attempt's duration/quote, not mutable consent
+  that may have been cleared on pause; another task's callback is ignored.
 - The model remains **Flow (model tidak ditampilkan)** with the requested model
   separately recorded. There is no claim that Omni was observed.
 - The form keeps its ten-second target and existing estimates; it now labels

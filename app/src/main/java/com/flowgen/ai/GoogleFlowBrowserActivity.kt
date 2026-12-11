@@ -5208,9 +5208,19 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun clickFlowGenerate(attempt: Int) {
         if (isFinishing || isDestroyed || generationSubmitted || referenceConsentInterrupted || !::webView.isInitialized) return
         if (!validateVideoTaskModel()) return
-        val approvalTokenJson = JSONObject.quote(referenceConsentToken.takeIf { browserResumed && referenceConsentTask == taskId && isMotionReferenceTask }.orEmpty())
-        val approvalCreditsJson = referenceConsentCredits.toString()
-        val approvalDurationJson = referenceConsentDuration.toString()
+        val dispatchTask = taskId
+        val dispatchBatch = batchGeneration
+        val dispatchReferenceToken = referenceConsentToken.takeIf {
+            browserResumed && batchIndex < 0 && referenceConsentTask == dispatchTask && isMotionReferenceTask
+        }.orEmpty()
+        // Callback audit must describe this dispatched attempt, even if onPause
+        // clears RAM consent after the page click but before its result arrives.
+        // These local values do not restore permission or authorize a later call.
+        val dispatchReferenceCredits = if (dispatchReferenceToken.isNotBlank()) referenceConsentCredits else -1
+        val dispatchReferenceDuration = if (dispatchReferenceToken.isNotBlank()) referenceConsentDuration else -1
+        val approvalTokenJson = JSONObject.quote(dispatchReferenceToken)
+        val approvalCreditsJson = dispatchReferenceCredits.toString()
+        val approvalDurationJson = dispatchReferenceDuration.toString()
         val motionJson = taskMotion.toString()
         val videosJson = taskVideoReferenceCount.toString()
         val imagesJson = (taskReferenceUris.size - taskVideoReferenceCount).coerceAtLeast(0).toString()
@@ -5373,7 +5383,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (attempt == 0) {
             setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
         }
-        webView.evaluateJavascript(inspectorJs + modelPickerJs + script) { raw ->
+        webView.evaluateJavascript(inspectorJs + modelPickerJs + script) generateResult@{ raw ->
+            if (taskId != dispatchTask || batchGeneration != dispatchBatch) return@generateResult
             val full = raw?.trim('"').orEmpty()
             val code = full.substringBefore('|')
             val why = full.substringAfter('|', "")
@@ -5387,9 +5398,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     referenceFlowModelUsed = why == "flow-reference"
                     submittedExactModelVerified = !referenceFlowModelUsed
                     if (!referenceFlowModelUsed) referenceFlowQuotedCredits = -1
-                    else if (referenceConsentCredits >= 0) referenceFlowQuotedCredits = referenceConsentCredits
+                    else if (dispatchReferenceCredits >= 0) referenceFlowQuotedCredits = dispatchReferenceCredits
                     if (!referenceFlowModelUsed) referenceFlowDuration = -1
-                    else if (referenceConsentDuration >= 1) referenceFlowDuration = referenceConsentDuration
+                    else if (dispatchReferenceDuration >= 1) referenceFlowDuration = dispatchReferenceDuration
                     clearReferenceConsent()
                     persistTaskState()
                     setTaskStatus("Tombol Generate ditekan", "Memeriksa apakah Google Flow benar-benar mulai membuat hasil…")
@@ -5400,9 +5411,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     referenceFlowModelUsed = why == "flow-reference"
                     submittedExactModelVerified = !referenceFlowModelUsed
                     if (!referenceFlowModelUsed) referenceFlowQuotedCredits = -1
-                    else if (referenceConsentCredits >= 0) referenceFlowQuotedCredits = referenceConsentCredits
+                    else if (dispatchReferenceCredits >= 0) referenceFlowQuotedCredits = dispatchReferenceCredits
                     if (!referenceFlowModelUsed) referenceFlowDuration = -1
-                    else if (referenceConsentDuration >= 1) referenceFlowDuration = referenceConsentDuration
+                    else if (dispatchReferenceDuration >= 1) referenceFlowDuration = dispatchReferenceDuration
                     clearReferenceConsent()
                     persistTaskState()
                     setTaskStatus("Generasi sedang berjalan", "Perintah Generate sudah dikirim; mencegah pengiriman ganda. Melanjutkan inspeksi…")
@@ -5469,6 +5480,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private fun verifyGenerationStarted(attempt: Int) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         val allowRetryJson = (!referenceFlowModelUsed).toString()
+        val motionJson = taskMotion.toString()
+        val durationJson = JSONObject.quote(taskDuration)
         val taskJson = JSONObject.quote(taskId)
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
         val modelJson = JSONObject.quote(taskModel)
@@ -5491,6 +5504,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const inlineControls = document.querySelector('.base-prompt-box .bottom-controls,.prompt-box-body .bottom-controls,.bottom-controls');
                 const ctx = {task: $taskJson, type: $typeJson, model: $modelJson, settings, inlineControls};
                 if (!Models || !Video || !Models.verify(ctx) || Video.summary(settings || inlineControls).output !== $expected
+                  || ($motionJson && Video.summary(settings || inlineControls).duration !== Number($durationJson))
                   || Video.creditBlocked(settings ? settings.closest('.base-prompt-box,flow-base-prompt-box,.prompt-box-body') : inlineControls))
                   return 'RETRY_NOT_VERIFIED';
                 const gen = document.querySelector('[data-flowgen-tap="tombol Generate"]')
