@@ -73,6 +73,24 @@ jobs:
           bash tools/build-maxadz-gen.sh
           MAXADZ_GEN_BUNDLE="$PWD/.cache/maxadz-gen.mjs" node --experimental-strip-types --test supabase/functions/maxadz-gen/index.test.ts
 
+  maxadz-import-regression:
+    name: MaxAdz verified account import tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated PostgreSQL test engine
+        run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
+      - name: Test private import staging, RLS, single-use tickets and account preservation
+        run: |
+          node tools/test-maxadz-import.mjs
+          node tools/test-maxadz-import.mjs --hosted-schema
+      - name: Test credential privacy and one-attempt provider verification (mocked)
+        run: node --experimental-strip-types --test supabase/functions/maxadz-import-worker/index.test.ts
+
   google-flow-model-regression:
     name: Google Flow model selection tests
     runs-on: ubuntu-latest
@@ -89,7 +107,7 @@ jobs:
 
   assemble-debug:
     name: Compile debug APK
-    needs: [maxadz-regression, subscriptions-regression, tiktok-reply-regression, google-flow-model-regression]
+    needs: [maxadz-regression, maxadz-import-regression, subscriptions-regression, tiktok-reply-regression, google-flow-model-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
