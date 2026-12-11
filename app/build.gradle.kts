@@ -92,6 +92,13 @@ android {
     }
 }
 
+// Robolectric resolves Android runtime jars itself, outside Gradle's repository
+// configuration. Use Maven Central's canonical HTTPS endpoint for those test-only
+// downloads as well; do not skip the Android tests on a resolver/network failure.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
 // Keep Lifecycle artifacts aligned to an API-36-compatible release.
 configurations.configureEach {
     resolutionStrategy.eachDependency {

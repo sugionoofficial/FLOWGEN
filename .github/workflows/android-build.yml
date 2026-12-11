@@ -151,6 +151,29 @@ jobs:
           tail -n 40 gradle-debug.log
           exit 1
 
+      - name: Summarize Android JVM reports
+        if: always()
+        run: |
+          python3 - <<'PYTHON'
+          import glob, os, xml.etree.ElementTree as ET
+          reports = glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          lines = ['## Android JVM test reports', '', '| Suite | Tests | Failures | Errors | Skipped |', '|---|---:|---:|---:|---:|']
+          escape = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          for path in sorted(reports):
+              report = ET.parse(path).getroot()
+              counts = [report.attrib.get(k, '0') for k in ('tests', 'failures', 'errors', 'skipped')]
+              lines.append('| ' + report.attrib['name'] + ' | ' + ' | '.join(counts) + ' |')
+              for case in report.findall('testcase'):
+                  for failure in list(case.findall('failure')) + list(case.findall('error')):
+                      detail = (failure.text or failure.attrib.get('message', ''))[:3000]
+                      title = escape(report.attrib['name'] + '.' + case.attrib['name'])
+                      print(f'::error title={title}::{escape(detail)}')
+          if not reports:
+              lines.append('No XML reports produced; inspect the compile/dependency step.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n'.join(lines) + '\n')
+          PYTHON
+
       - name: Verify Google Flow JVM regression report
         run: |
           python3 - <<'PYTHON'
