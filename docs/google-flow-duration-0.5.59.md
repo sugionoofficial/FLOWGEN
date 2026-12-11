@@ -138,6 +138,18 @@ request immutability, accurate consent copy and history duration. CI now require
 **9 admin state + 10 Compose** cases with zero failures/errors/skips. Android
 compilation/JVM execution runs in CI; this workspace has no Java/Gradle.
 
+The initial source PR run compiled far enough to execute the JVM tests but
+failed when Robolectric's separate Maven downloader could not fetch its Android
+9 runtime jar (`IOException`). This is not a passing Android gate, and the
+available annotation did not establish the HTTP/network root cause. Test-only
+SDK 28 and compile-resource SDK 35 jars for the existing Robolectric 4.14.1 are
+now explicitly resolved by separate Gradle configurations and copied into the
+ignored build directory. Robolectric uses those jars offline; missing jars fail
+rather than skip tests. No test assertion, SDK level, timeout or APK dependency
+is relaxed. CI annotations expose suite counts and retain both ends of a failed
+stack so future resolver errors remain diagnosable. The final source head must
+pass all the same gates before publication.
+
 Source PR CI and exact-main signed publication must succeed before a separate
 manifest-only OTA PR. Release tag, public asset digest/notes and manifest bytes
 are checked; existing published APKs/tags are never overwritten. No schema,

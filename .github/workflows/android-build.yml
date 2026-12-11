@@ -181,9 +181,15 @@ jobs:
               report = ET.parse(path).getroot()
               counts = [report.attrib.get(k, '0') for k in ('tests', 'failures', 'errors', 'skipped')]
               lines.append('| ' + report.attrib['name'] + ' | ' + ' | '.join(counts) + ' |')
+              # Counts are also available through the Checks API when artifact
+              # downloads are unavailable. Retain the root cause of long stacks.
+              stats = ', '.join(f'{key}={value}' for key, value in zip(('tests', 'failures', 'errors', 'skipped'), counts))
+              print(f"::notice title={escape(report.attrib['name'])}::{stats}")
               for case in report.findall('testcase'):
                   for failure in list(case.findall('failure')) + list(case.findall('error')):
-                      detail = (failure.text or failure.attrib.get('message', ''))[:3000]
+                      detail = failure.text or failure.attrib.get('message', '')
+                      if len(detail) > 3000:
+                          detail = detail[:1100] + '\n... full stack in XML artifact ...\n' + detail[-1800:]
                       title = escape(report.attrib['name'] + '.' + case.attrib['name'])
                       print(f'::error title={title}::{escape(detail)}')
           if not reports:
