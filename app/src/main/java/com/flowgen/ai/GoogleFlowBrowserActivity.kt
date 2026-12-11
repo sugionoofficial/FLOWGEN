@@ -68,6 +68,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskBulkId = ""
     private var taskSkill = ""
     private var taskModel = ""
+    private var taskMotion = false
+    private val modelPickerJs by lazy {
+        assets.open("google-flow/model-picker.js").bufferedReader().use { it.readText() } + "\n"
+    }
     private var taskRatio = ""
     /** Skill (mis. Character Sheet) yang WAJIB memakai rasio pilihan — jangan pakai rasio Flow. */
     private var taskStrictRatio = false
@@ -816,6 +820,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         taskBulkId = task?.optString("bulkId").orEmpty()
         taskSkill = task?.optString("skill").orEmpty()
         taskModel = task?.optString("model").orEmpty()
+        taskMotion = task?.optBoolean("motion", false) ?: false
+        if (taskType.equals("VIDEO", true)) {
+            // Canonicalise supported spelling only. Old queued tasks must NOT
+            // silently change model/cost; History migration happens in the form.
+            FlowVideoParams.supportedModel(taskModel, taskMotion)?.let { taskModel = it }
+        }
         taskRatio = task?.optString("ratio").orEmpty()
         taskStrictRatio = task?.optBoolean("strictRatio", false) ?: false
         strictRatioRetries = 0
@@ -1827,8 +1837,17 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         }
     }
 
+    private fun validateVideoTaskModel(): Boolean {
+        if (!taskType.equals("VIDEO", true) || FlowVideoParams.supportedModel(taskModel, taskMotion) != null) return true
+        val explanation = if (FlowVideoParams.isRetiredModel(taskModel)) "Omni 1.1 Flash sudah tidak tersedia."
+            else "Model video \"$taskModel\" tidak didukung untuk tugas ini."
+        setTaskStatus("Model video perlu dipilih ulang", "$explanation Kembali ke Generate, pilih ${FlowVideoParams.DEFAULT_MODEL}, dan periksa parameter/credit. Generate tidak dikirim dan model tidak diganti diam-diam.", false)
+        return false
+    }
+
     private fun startTaskAutomation() {
         if (automationStarted || taskPrompt.isBlank() || isFinishing || isDestroyed) return
+        if (!generationSubmitted && !validateVideoTaskModel()) return
         if (!historyCreationReady) {
             if (!historyCreationStarted) createGenerationHistory()
             return
@@ -2377,6 +2396,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 fileInputs, controls, composers, dialogs,
                 inspectLog: (window.__flowgenInspectLog || []).slice(-40),
                 statusLog: $statusLogJson,
+                modelSelection: window.__flowgenModelDiagnostic || null,
                 settingsState: window.__flowgenSettingsState || null,
                 settingsVerified: window.__flowgenTaskSettingsVerified || null,
                 settingsNote: window.__flowgenSettingsNote || '',
@@ -4293,7 +4313,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private val SETTINGS_MAX_POLLS = 300
 
     private fun configureFlowSettings(attempt: Int) {
-        if (isFinishing || isDestroyed || !::webView.isInitialized) return
+        if (isFinishing || isDestroyed || !::webView.isInitialized || !validateVideoTaskModel()) return
+        val taskJson = JSONObject.quote(taskId)
         val typeJson = JSONObject.quote(if (taskType.equals("VIDEO", true)) "video" else "gambar")
         val modelJson = JSONObject.quote(taskModel)
         val ratioJson = JSONObject.quote(taskRatio)
@@ -4309,6 +4330,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         )
         val script = """
             (function() {
+              const wantedTask = $taskJson;
+              const Models = window.__fgFlowModels;
+              if (!Models) return 'MODEL_INSPECTOR_WAIT';
               const wantedVideoMode = $videoModeJson;
               const wantedRes = $resolutionJson;
               const wantedType = $typeJson;
@@ -4344,7 +4368,6 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               const inlineLabel = e => norm((e.innerText||e.textContent||'')+' '+(e.getAttribute('aria-label')||'')+' '+Array.from(e.querySelectorAll('mat-icon')).map(i=>i.textContent||'').join(' '));
               const inlineSummary = norm(inlineControls && (inlineControls.innerText||inlineControls.textContent));
               const ratioTokenInline = 'crop_' + wantedRatio.replace(/:/g, '_');
-              const modelReadyInline = inlineSummary.includes(norm(wantedModel));
               const ratioReadyInline = inlineSummary.includes(norm(ratioTokenInline)) || inlineSummary.includes(norm(wantedRatio));
               const outputReadyInline = inlineSummary.includes(wantedOutput);
               const typeRadio = radios.find(e => {
@@ -4399,7 +4422,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const pick = single.find(x => x.i.exact) || single[0] || leaves.find(x => x.i.exact) || null;
                 return pick ? pick.e : null;
               };
-              const S = window.__flowgenSettingsState = window.__flowgenSettingsState || {modelTries: 0, ratioTries: 0, outputTries: 0};
+              const stateKey = JSON.stringify([wantedTask, wantedType, wantedModel, wantedVideoMode, wantedRatio, wantedOutput, wantedDuration, wantedRes]);
+              if (!window.__flowgenSettingsState || window.__flowgenSettingsState.key !== stateKey) {
+                Models.reset();
+                window.__flowgenSettingsState = {key: stateKey, modelTries: 0, ratioTries: 0, outputTries: 0};
+              }
+              const S = window.__flowgenSettingsState;
               const wantedOutputN = parseInt(wantedOutput.slice(1), 10);
 
               // ===== Step demi step — sama seperti generate gambar =====
@@ -4407,22 +4435,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // itu belum terlihat, sistem hanya menginspeksi (tanpa klik apa pun);
               // begitu terlihat, step berikutnya baru dijalankan. Ini mencegah klik
               // beruntun yang membuat panel/menu model hanya buka-tutup.
-              const mkey = t => norm(t).replace(/\b(leaving|segera|new|baru)\b.*$/, '').replace(/[^a-z0-9.]+/g, '');
-              const wantedKey = mkey(wantedModel);
-              // Video: ringkasan tombol setelan TIDAK memuat nama model
-              // ("Video · 360p · 8s crop_9_16 x2"). Model dibaca dari tombol
-              // "Select model family" di panel; hasilnya diingat (S.modelConfirmed).
-              const familyBtn = Array.from(document.querySelectorAll('button')).filter(visible).find(b => {
-                const l = norm(b.getAttribute('aria-label') || '');
-                return l.includes('select model family') || l.includes('pilih rangkaian model')
-                  || l.includes('choose model') || l.includes('select model') || l.includes('pilih model');
-              }) || null;
-              const familyKey = familyBtn ? mkey(plain(familyBtn)) : '';
-              const modelMenuEl = Array.from(document.querySelectorAll('.flow-model-picker-panel,.mat-mdc-menu-panel,[role="menu"]'))
-                .filter(visible)
-                .filter(m => !familyBtn || !m.contains(familyBtn))
-                .filter(m => /omni|veo|banana|imagen/.test(norm(m.textContent)))
-                .pop() || null;
+              const modelContext = {task: wantedTask, type: wantedType, model: wantedModel, settings: settingsVisible ? settings : null, inlineControls};
+              const modelState = Models.inspect(modelContext);
+              const familyBtn = modelState.trigger;
+              const modelMenuEl = modelState.menu;
+              const modelReadyInline = modelState.confirmed;
               const isChecked = e => {
                 try {
                   const r = e.matches('[role="radio"]') ? e : e.querySelector('[role="radio"],button');
@@ -4459,7 +4476,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const mark = document.querySelector('[data-flowgen-expect]');
                 const met = ex.k === 'panel' ? panelUp
                   : ex.k === 'menu' ? !!modelMenuEl
-                  : ex.k === 'model' ? (!modelMenuEl && !!familyKey)
+                  : ex.k === 'model' ? (!modelMenuEl && modelState.confirmed)
                   : ex.k === 'opt' ? (!mark || isChecked(mark))
                   : ex.k === 'type' ? (!!typeRadio && selected(typeRadio))
                   : ex.k === 'armenu' ? !!arPanel
@@ -4471,10 +4488,37 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 if (!met) S.expectMiss = (S.expectMiss || 0) + 1;
               }
 
+              // Same exact, popup-scoped model path for every Flow layout.
+              const chooseModel = inline => {
+                S.modelTries++;
+                window.__flowgenModelTries = S.modelTries;
+                window.__flowgenModelOptions = modelState.items.map(i => i.label).filter(Boolean).slice(0, 14).join(' | ');
+                const choice = Models.pick(modelState, wantedModel);
+                if (choice.code === 'MODEL_AMBIGUOUS' || choice.code === 'MODEL_DISABLED') return choice.code;
+                if (choice.el) {
+                  if ((S.modelClicks || 0) >= 4) return 'MODEL_SELECTION_UNVERIFIED';
+                  if (!Models.click(choice.el, 'opsi model ' + wantedModel)) return 'INSPECTING';
+                  S.modelClicks = (S.modelClicks || 0) + 1;
+                  S.modelMenuOpened = false;
+                  expectStep('model', 'model ' + wantedModel + ' benar-benar terpilih', 3500);
+                  return inline ? 'INLINE_MODEL_SET' : 'MODEL_SET';
+                }
+                if (modelMenuEl) return S.modelTries > 14 ? 'INLINE_MODEL_NOT_FOUND' : 'MODEL_CONTROL_WAIT';
+                if (S.modelTries > 40) return 'INLINE_MODEL_NOT_FOUND';
+                if (familyBtn && (!S.modelMenuOpened || S.modelTries % 5 === 0)) {
+                  if (!Models.click(familyBtn, 'menu model ' + wantedModel)) return 'INSPECTING';
+                  S.modelMenuOpened = true;
+                  expectStep('menu', 'menu model terbuka', 3000);
+                  return inline ? 'INLINE_MODEL_MENU_OPENED' : 'MODEL_MENU_OPENED';
+                }
+                return 'MODEL_CONTROL_WAIT';
+              };
+
               // The mobile composer has NO image/video radio — the model decides
               // the type. Only require the radio when the desktop drawer is used.
-              if (!typeRadio && !inlineControls) return 'TYPE_CONTROL_WAIT';
+              if (!typeRadio && !inlineControls && !settingsVisible) return 'TYPE_CONTROL_WAIT';
               if (typeRadio && !selected(typeRadio)) {
+                Models.reset();
                 if (!window.__fgClickEl(typeRadio, 'jenis ' + wantedType)) return 'INSPECTING';
                 expectStep('type', 'jenis ' + wantedType + ' aktif', 3000);
                 return 'TYPE_SET';
@@ -4486,8 +4530,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const sumText = norm(settings.innerText || settings.textContent);
                 const sumIcons = Array.from(settings.querySelectorAll('mat-icon,.mat-icon')).map(i => norm(i.textContent)).join(' ');
                 const sumPlain = plain(settings);
-                if (familyKey) S.modelConfirmed = familyKey === wantedKey;
-                const sumModelOk = sumText.includes(norm(wantedModel)) || !!S.modelConfirmed;
+                const sumModelOk = modelState.confirmed;
                 const durM = sumPlain.match(/(?:^|\s)(\d{1,2})\s*s(?:\s|$)/);
                 const curDur = durM ? durM[1] : '';
                 const sumDurOk = !wantedDuration || !curDur || curDur === wantedDuration;
@@ -4503,10 +4546,11 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Mode video (Frames / Ingredients) tidak tampil di ringkasan →
                 // dipastikan lewat toggle di panel (S.modeAccepted).
                 const sumModeOk = !wantedVideoMode || !!S.modeAccepted;
-                const panelOpen = radios.length > 0 || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
+                const panelOpen = radios.length > 0 || !!modelMenuEl || !!familyBtn || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
                   || popupOptions.length > 0;
                 if (sumModeOk && sumModelOk && (sumRatioOk || S.ratioAccepted) && sumResOk && (sumDurOk || S.durationAccepted) && (sumOutOk || S.outputAccepted)) {
-                  if (panelOpen && (S.closeTries || 0) < 6) {
+                  if (panelOpen) {
+                    if ((S.closeTries || 0) >= 6) return 'MODEL_SELECTION_UNVERIFIED';
                     S.closeTries = (S.closeTries || 0) + 1;
                     if (S.closeTries <= 2 && !backdrop) {
                       if (!window.__fgClickEl(settings, 'tutup setelan')) return 'INSPECTING';
@@ -4519,8 +4563,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     S.outputReported = true;
                     return 'INLINE_OUTPUT_ACCEPTED|' + curOut;
                   }
+                  if (!Models.seal(modelContext)) return 'MODEL_CONTROL_WAIT';
                   window.__flowgenTaskSettingsVerified = {
-                    type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
+                    task: wantedTask, type: wantedType, model: wantedModel, modelKey: Models.key(wantedModel), ratio: wantedRatio, output: wantedOutput,
                     // Rasio yang dipilih pengguna wajib terlihat sebelum Generate; hanya
                     // bila Flow benar-benar menolak (fallback 5× klik / tidak ditemukan)
                     // rasio Flow dipakai. Dulu rasio salah (mis. crop_16_9) ikut tercatat
@@ -4530,8 +4575,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                       : ((S.ratioAccepted === norm(ratioTokenInline) && curRatioTok) ? norm(ratioTokenInline) : curRatioTok),
                     outputToken: curOut ? ('x' + curOut) : '',
                     duration: curDur,
-                    // Model dipastikan lewat panel (ringkasan video tidak memuat nama model).
-                    modelConfirmed: !sumText.includes(norm(wantedModel)) && !!S.modelConfirmed,
+                    // Exact visible evidence is scoped/expired by the model helper.
+                    modelConfirmed: true,
                     videoMode: wantedVideoMode ? (S.modeAccepted || '') : '',
                     resolution: curRes,
                     inline: true
@@ -4574,6 +4619,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     return 'VIDEO_MODE_CONTROL_WAIT';
                   }
                   if (option && (S.modeClicks || 0) < 5) {
+                    Models.reset();
                     if (!window.__fgClickEl(option, 'mode video ' + wantedVideoMode)) return 'INSPECTING';
                     S.modeClicks = (S.modeClicks || 0) + 1;
                     expectStep('opt', 'mode ' + (wantedVideoMode === 'frames' ? 'Frames' : 'Ingredients') + ' terpilih', 3000, option);
@@ -4590,54 +4636,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   }
                   return 'VIDEO_MODE_CONTROL_WAIT';
                 }
-                if (!sumModelOk) {
-                  S.modelTries++;
-                  window.__flowgenModelTries = S.modelTries;
-                  // Menu model terbuka? (panel "flow-model-picker-panel" / role=menu berisi
-                  // nama model). Pilih HANYA dari item menu itu — jangan pernah tombol
-                  // "Select model family" sendiri (teksnya juga nama model → dulu ditekan
-                  // berulang sehingga menu hanya buka-tutup).
-                  const modelMenu = modelMenuEl;
-                  const itemKey = e => { const lab = e.querySelector('.label'); return mkey(lab ? lab.textContent : plain(e)); };
-                  if (modelMenu) {
-                    const items = Array.from(modelMenu.querySelectorAll('[role^="menuitem"],button,mat-option')).filter(visible)
-                      .filter(e => e !== familyBtn);
-                    const option = items.find(e => itemKey(e) === wantedKey)
-                      || items.find(e => { const k = itemKey(e); return k.length > 2 && (k.includes(wantedKey) || wantedKey.includes(k)); });
-                    if (option) {
-                      if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING';
-                      S.modelMenuOpened = false;
-                      expectStep('model', 'menu model tertutup & model ' + wantedModel + ' terpasang', 3500);
-                      return 'MODEL_SET';
-                    }
-                    if (S.modelTries > 14) {
-                      window.__flowgenModelOptions = items.map(e => { const lab = e.querySelector('.label'); return (lab ? lab.textContent : (e.innerText || e.textContent || '')).replace(/\s+/g, ' ').trim(); })
-                        .filter(Boolean).slice(0, 14).join(' | ');
-                      return 'INLINE_MODEL_NOT_FOUND';
-                    }
-                    return 'MODEL_CONTROL_WAIT';
-                  }
-                  if (S.modelTries > 40) { window.__flowgenModelOptions = describeOptions(); return 'INLINE_MODEL_NOT_FOUND'; }
-                  const trigger = familyBtn
-                    || panelOpts.find(e => /banana|veo|omni|imagen/.test(optLabel(e)) && e.getAttribute('aria-haspopup'));
-                  if (trigger && (!S.modelMenuOpened || S.modelTries % 5 === 0)) {
-                    if (!window.__fgClickEl(trigger, 'pilih rangkaian model')) return 'INSPECTING';
-                    S.modelMenuOpened = true;
-                    expectStep('menu', 'menu model terbuka', 3000);
-                    return 'MODEL_MENU_OPENED';
-                  }
-                  // Model lama (desktop) tanpa tombol rangkaian: opsi langsung di panel.
-                  if (!trigger) {
-                    const optText = e => plain(e).replace(/^[^a-z0-9]+/, '');
-                    const option = panelOpts.find(e => mkey(optText(e)) === wantedKey);
-                    if (option) {
-                      if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING';
-                      expectStep('opt', 'model ' + wantedModel + ' terpilih', 3000, option);
-                      return 'MODEL_SET';
-                    }
-                  }
-                  return 'MODEL_CONTROL_WAIT';
-                }
+                if (!sumModelOk) return chooseModel(false);
                 if (!sumRatioOk && !S.ratioAccepted && (arTrigger || arPanel)) {
                   // Step: tombol rasio → menu rasio terbuka → pilih "16:9" → label tombol 16:9.
                   S.ratioTries++;
@@ -4777,23 +4776,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const ratioOk = ratioReadyInline || S.ratioAccepted;
                 const outputOk = (currentOutput ? currentOutput === wantedOutputN : outputReadyInline) || S.outputAccepted;
 
-                if (!modelReadyInline) {
-                  S.modelTries++;
-                  window.__flowgenModelTries = S.modelTries;
-                  const optText = e => plain(e).replace(/^[^a-z0-9]+/, '');
-                  const option = menuOptions.find(e => optText(e) === norm(wantedModel))
-                    || menuOptions.find(e => optText(e).length > 2
-                      && (optText(e).includes(norm(wantedModel)) || norm(wantedModel).includes(optText(e))));
-                  if (!option && S.modelTries > 14) {
-                    window.__flowgenModelOptions = describeOptions();
-                    return 'INLINE_MODEL_NOT_FOUND';
-                  }
-                  if (option) { if (!window.__fgClickEl(option, 'opsi model ' + wantedModel)) return 'INSPECTING'; return 'INLINE_MODEL_SET'; }
-                  const trigger = inlineButtons.find(e => /banana|veo|omni|imagen|model/.test(inlineLabel(e)));
-                  if (trigger && !backdrop) { if (!window.__fgClickEl(trigger, 'menu model')) return 'INSPECTING'; return 'INLINE_MODEL_MENU_OPENED'; }
-                  if (backdrop && S.modelTries % 4 === 0) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
-                  return 'INLINE_MODEL_WAIT';
-                }
+                if (!modelReadyInline) return chooseModel(true);
                 if (!ratioOk) {
                   S.ratioTries++;
                   const wantedRatioN = norm(wantedRatio);
@@ -4827,9 +4810,15 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   return 'INLINE_OUTPUT_WAIT';
                 }
                 // Never leave a model/ratio/output menu open over the Generate button.
-                if (backdrop) { closeMenus(); return 'INLINE_MENU_CLOSING'; }
+                if (backdrop || modelMenuEl) {
+                  if ((S.closeTries || 0) >= 6) return 'MODEL_SELECTION_UNVERIFIED';
+                  S.closeTries = (S.closeTries || 0) + 1;
+                  closeMenus(); return 'INLINE_MENU_CLOSING';
+                }
+                if (!Models.seal(modelContext)) return 'MODEL_CONTROL_WAIT';
                 window.__flowgenTaskSettingsVerified = {
-                  type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput,
+                  task: wantedTask, type: wantedType, model: wantedModel, modelKey: Models.key(wantedModel), ratio: wantedRatio, output: wantedOutput,
+                  modelConfirmed: true,
                   ratioToken: ratioReadyInline ? norm(ratioTokenInline) : (currentRatioToken || ''),
                   outputToken: currentOutput ? ('x' + currentOutput) : (outputReadyInline ? wantedOutput : ''),
                   inline: true
@@ -4845,28 +4834,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return 'RATIO_SET';
               }
 
-              const modelInSummary = settings && norm(settings.innerText||settings.textContent).includes(norm(wantedModel));
-              if (!modelInSummary) {
-                const menuItems = Array.from(document.querySelectorAll('[role="menuitem"],button,mat-option')).filter(visible);
-                const modelOption = menuItems.find(e => norm(e.innerText||e.textContent) === norm(wantedModel));
-                if (modelOption) {
-                  if (!window.__fgClickEl(modelOption, 'opsi model ' + wantedModel)) return 'INSPECTING';
-                  window.__flowgenSettingsOpened = false;
-                  return 'MODEL_SET';
-                }
-                const modelTrigger = document.querySelector('button[aria-label="Pilih rangkaian model"]')
-                  || document.querySelector('button[aria-label="Choose model range"]')
-                  || Array.from(document.querySelectorAll('button')).find(b => {
-                    const l = norm(b.getAttribute('aria-label') || '');
-                    return l.includes('pilih rangkaian model') || l.includes('choose model') || l.includes('select model');
-                  });
-                if (modelTrigger && !window.__flowgenModelMenuOpened) {
-                  if (!window.__fgClickEl(modelTrigger, 'pilih rangkaian model')) return 'INSPECTING';
-                  window.__flowgenModelMenuOpened = true;
-                  return 'MODEL_MENU_OPENED';
-                }
-                return 'MODEL_CONTROL_WAIT';
-              }
+              if (!modelState.confirmed) return chooseModel(false);
 
               const outputRadio = radios.find(e => radioLabel(e) === wantedOutput);
               if (!outputRadio) return 'OUTPUT_CONTROL_WAIT';
@@ -4877,19 +4845,22 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
               const summary = norm(settings && (settings.innerText||settings.textContent));
               const ratioToken = 'crop_' + wantedRatio.replace(/:/g, '_');
-              if (!summary.includes(norm(wantedModel))
-                || !summary.includes(ratioToken)
+              if (!modelState.confirmed || !summary.includes(ratioToken)
                 || !summary.includes(wantedOutput)) return 'SETTINGS_VERIFY_WAIT';
+              if (!Models.seal(modelContext)) {
+                closeMenus();
+                return 'SETTINGS_PANEL_CLOSING';
+              }
               window.__flowgenTaskSettingsVerified = {
-                type: wantedType, model: wantedModel, ratio: wantedRatio, output: wantedOutput
+                task: wantedTask, type: wantedType, model: wantedModel, modelKey: Models.key(wantedModel), ratio: wantedRatio, output: wantedOutput,
+                modelConfirmed: true
               };
-              if (!window.__fgClickEl(settings, 'tutup setelan')) return 'INSPECTING';
               return 'SETTINGS_VERIFIED';
             })();
         """.trimIndent()
-        if (attempt == 0) webView.evaluateJavascript("window.__flowgenModelTries=0;window.__flowgenSettingsState=null;window.__flowgenSettingsNote='';'OK';", null)
+        if (attempt == 0) webView.evaluateJavascript("window.__flowgenModelTries=0;window.__flowgenSettingsState=null;window.__flowgenTaskSettingsVerified=null;window.__fgFlowModels&&window.__fgFlowModels.reset();window.__flowgenSettingsNote='';'OK';", null)
         setTaskStatus("Mengatur parameter Google Flow", "Inspeksi & penerapan model, rasio, dan jumlah output sesuai konfigurasi FLOWGEN…")
-        webView.evaluateJavascript(inspectorJs + script) { raw ->
+        webView.evaluateJavascript(inspectorJs + modelPickerJs + script) { raw ->
             val code = raw?.trim('"').orEmpty()
             logStep("setelan", code)
             if (code == "INLINE_RATIO_ACCEPTED" && taskStrictRatio) {
@@ -4897,7 +4868,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 strictRatioRetries++
                 if (strictRatioRetries <= 2) {
                     setTaskStatus("Memilih ulang rasio $taskRatio", "Rasio Flow belum $taskRatio — menutup panel lalu memilih ulang (percobaan $strictRatioRetries/2)…")
-                    webView.evaluateJavascript("window.__flowgenSettingsState=null;window.__flowgenSettingsNote='';'OK';", null)
+                    webView.evaluateJavascript("window.__flowgenSettingsState=null;window.__flowgenTaskSettingsVerified=null;window.__fgFlowModels&&window.__fgFlowModels.reset();window.__flowgenSettingsNote='';'OK';", null)
                     handler.postDelayed({ configureFlowSettings(1) }, 800L)
                 } else {
                     setTaskStatus("Rasio $taskRatio tidak bisa dipilih", "Google Flow tidak menerima rasio $taskRatio. Generate tidak dikirim agar hasil tidak salah rasio. Tekan ANALISIS UI FLOW dan kirim hasilnya.", false)
@@ -4929,21 +4900,27 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 "INLINE_MENU_CLOSING", "SETTINGS_PANEL_CLOSING" -> {
                     setTaskStatus("Menutup menu setelan", "Menu model/rasio/output masih terbuka — menutupnya dulu lalu inspeksi ulang…")
                     if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 600L)
+                    else setTaskStatus("Panel setelan belum tertutup", "Menu Flow masih terbuka. Generate tidak dikirim; periksa ANALISIS UI FLOW.", false)
                 }
                 "INSPECTING" -> {
                     setTaskStatus("Inspeksi: setelan Flow", "Memastikan tombol setelan terlihat dan stabil sebelum ditekan…")
                     if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 200L)
                     else setTaskStatus("Setelan tidak lolos inspeksi", "Kode: INSPECTING. Generate tidak dikirim.", false)
                 }
-                "INLINE_MODEL_NOT_FOUND" -> {
+                "INLINE_MODEL_NOT_FOUND", "MODEL_DISABLED", "MODEL_AMBIGUOUS", "MODEL_SELECTION_UNVERIFIED" -> {
                     webView.evaluateJavascript("(function(){return window.__flowgenModelOptions||'';})()") { opts ->
                         val list = runCatching {
                             (org.json.JSONTokener("[" + opts + "]").nextValue() as JSONArray).optString(0)
                         }.getOrDefault("")
                         setTaskStatus(
-                            "Model tidak ditemukan di Google Flow",
-                            "Model \"$taskModel\" tidak ada di menu model Flow. Pilihan yang terlihat: " +
-                                list.ifBlank { "(tidak terbaca)" } + ". Generate tidak dikirim agar tidak memakai model yang salah.",
+                            when (code) {
+                                "MODEL_DISABLED" -> "Model tidak tersedia untuk akun ini"
+                                "MODEL_AMBIGUOUS" -> "Pilihan model Flow ambigu"
+                                "MODEL_SELECTION_UNVERIFIED" -> "Pilihan model belum terpasang"
+                                else -> "Model tidak ditemukan di Google Flow"
+                            },
+                            "Model \"$taskModel\" belum bisa diverifikasi ($code). Pilihan yang terlihat: " +
+                                list.ifBlank { "(tidak terbaca)" } + ". Generate tidak dikirim agar tidak memakai model yang salah. Buka Google Flow untuk memeriksa akses model, atau gunakan ANALISIS UI FLOW bila masih gagal.",
                             false
                         )
                     }
@@ -4992,6 +4969,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     private fun clickFlowGenerate(attempt: Int) {
         if (isFinishing || isDestroyed || generationSubmitted || !::webView.isInitialized) return
+        if (!validateVideoTaskModel()) return
+        val taskJson = JSONObject.quote(taskId)
         // The failure watcher must be running before Generate is pressed.
         monitorGenerationFailure()
         val promptJson = JSONObject.quote(taskPrompt)
@@ -5003,6 +4982,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         val framesJs = if (isFramesTask) "true" else "false"
         val script = """
             (function() {
+              const expectedTask = $taskJson;
+              const Models = window.__fgFlowModels;
+              if (!Models) return 'SETTINGS_VERIFY_WAIT|pemeriksa model belum siap';
               const expectedPrompt = $promptJson;
               const expectedModel = $modelJson;
               const expectedRatio = $ratioJson;
@@ -5067,8 +5049,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               // have been accepted from Flow when they could not be changed).
               const wantRatio = configured && configured.inline ? (configured.ratioToken || '') : ratioToken;
               const wantOutput = configured && configured.inline ? (configured.outputToken || '') : expectedOutput;
-              if (!configured || configured.type!==expectedType || norm(configured.model)!==norm(expectedModel)) return 'SETTINGS_VERIFY_WAIT|belum diverifikasi';
-              if (!configured.modelConfirmed && !summary.includes(norm(expectedModel))) return 'SETTINGS_VERIFY_WAIT|model ' + expectedModel + ' tidak terlihat di: ' + summary.slice(0, 80);
+              if (!configured || configured.task!==expectedTask || configured.type!==expectedType || configured.modelKey!==Models.key(expectedModel)) return 'SETTINGS_VERIFY_WAIT|belum diverifikasi';
+              if (!Models.verify({task: expectedTask, type: expectedType, model: expectedModel, settings: settingsShown, inlineControls})) return 'SETTINGS_VERIFY_WAIT|model ' + expectedModel + ' belum terverifikasi atau berubah; memilih ulang tanpa Generate';
               if (wantRatio && !summary.includes(wantRatio)) return 'SETTINGS_VERIFY_WAIT|rasio ' + wantRatio + ' tidak terlihat di: ' + summary.slice(0, 80);
               if (wantOutput && !summary.includes(wantOutput)) return 'SETTINGS_VERIFY_WAIT|output ' + wantOutput + ' tidak terlihat di: ' + summary.slice(0, 80);
               // Agent switch is optional: verify OFF only when the control exists.
@@ -5132,7 +5114,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (attempt == 0) {
             setTaskStatus("Memvalidasi tugas akhir", "Memastikan prompt, referensi, mode Toggle, dan parameter sudah benar…")
         }
-        webView.evaluateJavascript(inspectorJs + script) { raw ->
+        webView.evaluateJavascript(inspectorJs + modelPickerJs + script) { raw ->
             val full = raw?.trim('"').orEmpty()
             val code = full.substringBefore('|')
             val why = full.substringAfter('|', "")
@@ -6411,7 +6393,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     }
 
     /** Reset status JS halaman Flow sebelum mengulang generate di project yang sama. */
-    private val RETRY_RESET_JS = "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;"
+    private val RETRY_RESET_JS = "window.__flowgenAutoGenerateClicked=false;window.__flowgenTaskSettingsVerified=null;window.__fgFlowModels&&window.__fgFlowModels.reset();window.__flowgenSettingsOpened=false;window.__flowgenModelMenuOpened=false;window.__flowgenMaterialMenuOpened=false;window.__flowgenReferencePickerOpened=false;window.__flowgenUploadMediaClicked=false;window.__flowgenPromptUploadOptionClicked=false;window.__flowgenRefsFed=false;window.__flowgenAssetClickDone={};window.__flowgenAddBtnJsTapped=false;window.__flowgenUploadOptionJsTapped=false;window.__flowgenReferencesVerified=false;window.__flowgenInsertPhase=false;window.__flowgenPromptBaseline=null;window.__flowgenRestoreCount=0;window.__flowgenUploadConfirmed=false;window.__flowgenUploadInspections=0;window.__flowgenGenNativeRetry=false;window.__flowgenDlRequested=0;window.__flowgenViewDownloaded=null;window.__flowgenInsertedNames=[];window.__flowgenPendingName='';window.__flowgenChipsBeforeTap=0;"
 
     /** Flow meminta mengganti PROMPT ("Coba perintah lain" / "Try a different prompt"). */
     private fun isPromptRejection(message: String): Boolean = Regex(

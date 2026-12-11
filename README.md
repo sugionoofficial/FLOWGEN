@@ -14,7 +14,7 @@ FLOWGEN is a native Android AI creation app built with Kotlin and Jetpack Compos
 - Staff-only Subscription Control for Admin/Owner
 - Server-driven feature flags
 - Remote update manifest check
-- Google Flow currently opens through the system browser; embedded Google Flow authentication is not enabled
+- Google Flow uses per-account embedded browser sessions on Android 9+; Google sign-in is performed by the user.
 
 ## Technology
 
@@ -50,6 +50,13 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - Account status refreshes on resume and while the app is open, so approval does not require logging out.
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
+
+## Google Flow model selection (v0.5.55)
+
+- Video/Motion now default to **Omni 1.2 Flash**. Retired Omni 1.1 Flash is no longer offered; History reuse migrates in the editable form with a notice and recalculated credit. Old in-flight/queued task inputs are not silently switched to a different model.
+- One DOM adapter reads exact version/variant identities across drawer, inline and legacy menus, including `listbox`/`option`, linked popups, accessible labels, whitespace and New/Baru badges. Similar names, disabled/ambiguous choices and clicks without confirmed selection stop before Generate.
+- The final Generate gate rechecks task-scoped model evidence rather than trusting a stale boolean. Existing image, Veo, mode/ratio/resolution/duration/output and subscription policies remain in place. Existing Omni 1.2 credit estimates are retained, **not newly verified provider prices**.
+- Tests and live-device acceptance checklist: [`docs/google-flow-models-0.5.55.md`](docs/google-flow-models-0.5.55.md). Offline fixtures do not establish compatibility with every current authenticated Google Flow page; no live/paid generation was performed for this fix.
 
 ## TikTok AI Reply — browser / AI batch replies (v0.5.54)
 

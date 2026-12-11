@@ -14,7 +14,7 @@ enum class FlowPlanTier(val label: String) {
  *
  * | Paket    | Maks akun Google | Bulk image        | Bulk video (per akun credit ≥ 50) |
  * |----------|------------------|-------------------|-----------------------------------|
- * | Premium  | 10               | 10 × 4 = 40       | akun × 3 (Omni 1.1 flash)         |
+ * | Premium  | 10               | 10 × 4 = 40       | akun × 2 (Omni 1.2 flash)         |
  * | Pertamax | 20               | 20 × 4 = 80       | akun × 2 (Omni 1.2 flash)         |
  * | Turbo    | tanpa batas      | tanpa batas       | akun × 5 (semua model Veo)        |
  *
@@ -74,11 +74,8 @@ object FlowPlanLimits {
     }
 
     /** Video per akun (credit ≥ 50) menurut model. */
-    fun videosPerAccount(model: String): Int = when {
-        model.startsWith("Veo", ignoreCase = true) -> 5
-        model.contains("1.2") -> 2
-        else -> 3 // Omni 1.1 flash
-    }
+    fun videosPerAccount(model: String): Int =
+        if (FlowVideoParams.isVeo(FlowVideoParams.normalizeModel(model))) 5 else 2
 
     /**
      * Video per akun dengan memperhitungkan credit akun: min(jatah paket per
