@@ -10,6 +10,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -43,6 +44,7 @@ import com.flowgen.ai.reply.*
 import com.flowgen.ai.reply.browser.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -77,6 +79,10 @@ class TikTokBrowserActivity : ComponentActivity() {
     private var reserved: String? = null
     private var lastOperation = "none"
     private var lastCode = "none"
+    private var lastDeliveryIssue: JSONObject? = null
+    private var lastInferenceAt: Long? = null
+    private var batchRequest by mutableStateOf<BrowserBatchPlan?>(null)
+    private var batchProgress by mutableStateOf<BrowserBatchProgress?>(null)
     private var snapshot by mutableStateOf(JSONObject())
     private var status by mutableStateOf("Login sendiri di halaman TikTok. Buka profilmu, lalu tekan Inspeksi.")
     private var pageHost by mutableStateOf("")
@@ -162,7 +168,7 @@ class TikTokBrowserActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = !TikTokBrowserPolicy.navigationAllowed(url.orEmpty())
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     pause("Halaman berubah. Inspeksi ulang sebelum menjalankan balasan.")
-                    snapshot = JSONObject(); jobs = emptyList(); jobsPost = ""; loading = true
+                    snapshot = JSONObject(); jobs = emptyList(); jobsPost = ""; batchProgress = null; loading = true
                     pageHost = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -224,6 +230,8 @@ class TikTokBrowserActivity : ComponentActivity() {
     }
     private fun pause(message: String) {
         epoch++; work?.cancel(); work = null; busy = false; running = false
+        batchRequest = null
+        batchProgress?.takeIf { it.phase !in setOf("complete", "limited", "paused") }?.let { batchProgress = it.copy(phase = "paused") }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         reserved?.let { key -> updateJob(key) { it.copy(state = "uncertain", note = "Hasil belum pasti. Periksa di TikTok; jangan kirim ulang.") } }
         reserved = null; status = message
@@ -237,6 +245,7 @@ class TikTokBrowserActivity : ComponentActivity() {
         val e = epoch; busy = true
         work = lifecycleScope.launch {
             try { guard(e); action(e) }
+            catch (_: TimeoutCancellationException) { if (epoch == e) pause("Halaman tidak merespons. Antrean dijeda; periksa TikTok dan Salin inspeksi sebelum mencoba tindakan lain.") }
             catch (_: CancellationException) { /* Pause invalidates every continuation. */ }
             catch (t: Exception) { if (epoch == e) pause(t.message?.take(250) ?: "Proses berhenti. Inspeksi ulang halaman.") }
             finally { if (epoch == e) { busy = false; running = false; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
@@ -253,6 +262,7 @@ class TikTokBrowserActivity : ComponentActivity() {
             return JSON.stringify(window.__fgTikTok.run(${JSONObject.quote(op)},$safeArgs));
           } catch(e) { return JSON.stringify({ok:false,code:'adapter_error'}); }
         })();"""
+        lastOperation = op; lastCode = "pending"
         val raw = withTimeout(8_000) { suspendCancellableCoroutine<String> { continuation ->
             view.evaluateJavascript(js) { if (continuation.isActive) continuation.resume(it ?: "null") }
         } }
@@ -270,7 +280,8 @@ class TikTokBrowserActivity : ComponentActivity() {
         "challenge", "site_warning", "login" -> "TikTok meminta login/verifikasi atau membatasi aktivitas. Selesaikan sendiri; otomatisasi dijeda."
         "comment_changed", "already_replied" -> "Komentar berubah, ambigu, atau sudah dibalas. Tidak dikirim."
         "editor_not_empty", "editor_changed" -> "Kotak balasan berisi teks lain/berubah. Periksa dan kosongkan sendiri sebelum mencoba lagi."
-        "recipient_missing" -> "Penanda penerima balasan belum dikenali. Tidak menebak target; salin inspeksi untuk penyesuaian."
+        "recipient_missing" -> "Penanda penerima balasan belum dikenali. Tidak menebak target; Salin inspeksi untuk penyesuaian."
+        "filled" -> "Halaman menolak teks balasan. Tidak menekan Kirim; Salin inspeksi untuk penyesuaian."
         "covered", "not_visible", "disabled", "wait" -> "Target tidak terlihat/stabil/aktif atau tertutup. Periksa halaman lalu inspeksi ulang."
         else -> "Struktur halaman belum didukung ($code). Tidak menebak tombol; gunakan Salin inspeksi."
     }
@@ -300,10 +311,13 @@ class TikTokBrowserActivity : ComponentActivity() {
     }
     private fun updateJob(key: String, f: (BrowserJob) -> BrowserJob) { jobs = jobs.map { if (it.key == key) f(it) else it } }
     private fun input(comment: String) = ReplyInput(comment, context, facts, tone, language, model)
-    private fun requireRules() {
+    private fun requireCommonRules() {
         check(pinned.isNotBlank() && aiConsent) { "Konfirmasi akun dan persetujuan AI terlebih dahulu." }
         check(models.any { it.code == model }) { "Pilih model AI yang aktif." }
         check((daily.toIntOrNull() ?: 0) in 1..30) { "Batas kirim harian harus 1–30." }
+    }
+    private fun requireRules() {
+        requireCommonRules()
         if (automatic) check(sendConsent && facts.isNotBlank()) { "Mode otomatis perlu fakta/FAQ dan persetujuan kirim publik terpisah." }
     }
     private fun currentContext(result: JSONObject, expected: String) {
@@ -345,11 +359,11 @@ class TikTokBrowserActivity : ComponentActivity() {
                 }
                 status = "AI menyusun balasan untuk satu komentar…"
                 val rules = input(next.comment.text)
-                val draft = TikTokReplyRepository.browserDraft(rules, aiConsent, ::sessionToken)
+                val draft = draftWithPacing(rules, e)
                 guard(e)
                 val reply = draft.replies.first()
                 val safe = TikTokBrowserPolicy.automaticAllowed(rules, reply, draft.autoSafe)
-                val updated = next.copy(reply = reply, state = "review", note = draft.reviewNote, autoSafe = safe)
+                val updated = next.copy(reply = reply, state = "review", note = draft.reviewNote, autoSafe = safe, rulesKey = TikTokBrowserBatchPolicy.rulesKey(rules))
                 updateJob(next.key) { updated }
                 if (automatic && safe) {
                     val error = TikTokBrowserPolicy.budgetError(ledger.load(), next.key, reply, daily.toInt(), System.currentTimeMillis())
@@ -360,43 +374,147 @@ class TikTokBrowserActivity : ComponentActivity() {
             delay(20_000)
         }
     }
+    private fun settingsForBatch() = BrowserBatchSettings(model, tone, language, context, facts)
+
+    private suspend fun draftWithPacing(rules: ReplyInput, e: Long, beforeRequest: suspend () -> Unit = {}): ReplyResult {
+        val remaining = lastInferenceAt?.let { 20_000L - (SystemClock.elapsedRealtime() - it) } ?: 0L
+        if (remaining > 0) {
+            status = "Menunggu jeda AI (${(remaining + 999) / 1000} dtk)…"
+            delay(remaining)
+        }
+        guard(e); beforeRequest(); guard(e)
+        lastInferenceAt = SystemClock.elapsedRealtime()
+        val result = TikTokReplyRepository.browserDraft(rules, aiConsent, ::sessionToken)
+        guard(e)
+        return result
+    }
+
+    private fun prepareBatch() = operate("Membaca komentar untuk satu antrean Kirim semua…") { e ->
+        requireCommonRules()
+        val result = evaluate("inspect", JSONObject(), e); acceptSnapshot(result)
+        val selected = result.optString("post"); currentContext(result, selected)
+        attempts = ledger.load()
+        val plan = TikTokBrowserBatchPolicy.prepare(pinned, selected, settingsForBatch(), commentRows(result), jobs,
+            attempts, daily.toInt(), System.currentTimeMillis())
+        jobsPost = selected
+        jobs = jobs + plan.items.filter { item -> jobs.none { it.key == item.key } }
+        batchProgress = null
+        batchRequest = plan
+        status = "${plan.items.size} komentar masuk antrean. Konfirmasikan sekali agar AI menyusun dan mengirim balasan yang aman."
+    }
+
+    private fun guardBatch(plan: BrowserBatchPlan, e: Long) {
+        guard(e)
+        check(aiConsent && pinned == plan.account && jobsPost == plan.post && settingsForBatch() == plan.settings && daily.toIntOrNull() == plan.daily) {
+            "Akun, postingan atau aturan berubah. Konfirmasi ulang antrean."
+        }
+        check(models.any { it.code == plan.settings.model }) { "Model AI tidak aktif. Antrean dihentikan." }
+    }
+
+    private suspend fun inspectBatchContext(plan: BrowserBatchPlan, e: Long) {
+        guardBatch(plan, e)
+        val result = evaluate("inspect", JSONObject(), e)
+        snapshot = result
+        check(result.optBoolean("ok")) { problem(result.optString("code")) }
+        currentContext(result, plan.post)
+    }
+
+    private fun startBatch(plan: BrowserBatchPlan, approved: Boolean) = operate("Memulai satu antrean AI…") { e ->
+        // The consent dialog must close before any page action. This does not
+        // disable the existing focus-loss pause or allow a hidden WebView send.
+        withTimeout(3_000) { while (!hasWindowFocus()) { guard(e); delay(100) } }
+        guardBatch(plan, e)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        TikTokBrowserBatchRunner.run(plan, approved, object : BrowserBatchPort {
+            override fun now() = System.currentTimeMillis()
+            override fun attempts() = ledger.load().also { this@TikTokBrowserActivity.attempts = it }
+            override suspend fun checkContext(plan: BrowserBatchPlan) = inspectBatchContext(plan, e)
+            override suspend fun draft(input: ReplyInput) = draftWithPacing(input, e) { inspectBatchContext(plan, e) }
+            override suspend fun waitForGap(millis: Long) {
+                val until = SystemClock.elapsedRealtime() + millis
+                while (SystemClock.elapsedRealtime() < until) {
+                    guardBatch(plan, e)
+                    val left = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+                    batchProgress = batchProgress?.copy(waitMillis = left)
+                    status = "Menunggu jeda antar kiriman (${(left + 999) / 1000} dtk). AI melanjutkan sendiri; biarkan browser aktif."
+                    delay(minOf(left, 1_000L))
+                }
+            }
+            override suspend fun send(job: BrowserJob) {
+                guardBatch(plan, e)
+                this@TikTokBrowserActivity.send(job, job.reply, plan.post, e)
+            }
+            override fun update(job: BrowserJob) { updateJob(job.key) { job } }
+            override fun progress(value: BrowserBatchProgress, message: String) { batchProgress = value; status = message }
+        })
+    }
+
+    private fun operationName(op: String) = when (op) {
+        "open" -> "Membuka Balas"
+        "fill" -> "Mengisi balasan"
+        "ready" -> "Memeriksa tombol Kirim"
+        "submit" -> "Menekan Kirim"
+        "confirm" -> "Memeriksa hasil kirim"
+        else -> "Memeriksa pengiriman"
+    }
+
     private suspend fun waitFor(op: String, args: JSONObject, e: Long): JSONObject {
+        var code = "wait"
         repeat(16) {
             val r = evaluate(op, args, e)
             if (r.optBoolean("ok")) return r
-            if (r.optString("code") !in setOf("wait", "recipient_missing")) error(problem(r.optString("code")))
+            code = r.optString("code")
+            if (code !in setOf("wait", "recipient_missing")) error("${operationName(op)}: ${problem(code)}")
             delay(350)
         }
-        error("Target balasan belum siap. Proses dijeda tanpa memaksa klik.")
+        error("${operationName(op)}: ${problem(code)}")
     }
     private suspend fun send(job: BrowserJob, reply: String, post: String, e: Long) {
-        guard(e)
-        check(TikTokReplyPolicy.canCopy(reply, true)) { "Balasan tidak valid." }
-        check(job.key == TikTokBrowserPolicy.commentKey(pinned, post, job.comment.author, job.comment.text)) { "Target balasan berubah." }
-        TikTokBrowserPolicy.budgetError(ledger.load(), job.key, reply, daily.toInt(), System.currentTimeMillis())?.let { error(it) }
-        val args = JSONObject().put("post", post).put("account", pinned).put("author", job.comment.author).put("comment", job.comment.text)
-            .put("reply", reply.trim()).put("nonce", UUID.randomUUID().toString())
-        evaluate("cancel", JSONObject(), e)
-        waitFor("open", args, e); waitFor("fill", args, e); waitFor("ready", args, e)
-        guard(e)
-        ledger.reserve(job.key, reply, daily.toInt())
-        attempts = ledger.load(); reserved = job.key
-        updateJob(job.key) { it.copy(reply = reply, state = "sending", note = "Satu percobaan kirim. Jangan ulangi.") }
-        status = "Mengirim satu kali melalui halaman TikTok…"
-        // Never retry this evaluate, not even on timeout/cancellation/renderer loss.
-        val result = evaluate("submit", args, e)
-        check(result.optBoolean("ok") && result.optString("code") == "attempted") { "Hasil belum pasti. Periksa TikTok; komentar ini tidak akan dicoba ulang." }
-        repeat(12) {
-            delay(1000)
-            val check = evaluate("confirm", args, e)
-            if (check.optBoolean("ok") && check.optString("code") == "observed") {
-                ledger.observed(job.key); attempts = ledger.load(); reserved = null
-                updateJob(job.key) { it.copy(state = "observed", note = "Balasan akun sendiri terlihat di bawah komentar yang sama. Bukan jaminan moderasi/visibilitas permanen.") }
-                return
+        var didReserve = false
+        lastDeliveryIssue = null
+        lastOperation = "send_precheck"; lastCode = "local_guard"
+        try {
+            guard(e)
+            check(TikTokReplyPolicy.canCopy(reply, true)) { "Balasan tidak valid." }
+            check(job.key == TikTokBrowserPolicy.commentKey(pinned, post, job.comment.author, job.comment.text)) { "Target balasan berubah." }
+            TikTokBrowserPolicy.budgetError(ledger.load(), job.key, reply, daily.toInt(), System.currentTimeMillis())?.let { error(it) }
+            val args = JSONObject().put("post", post).put("account", pinned).put("author", job.comment.author).put("comment", job.comment.text)
+                .put("reply", reply.trim()).put("nonce", UUID.randomUUID().toString())
+            evaluate("cancel", JSONObject(), e)
+            waitFor("open", args, e); waitFor("fill", args, e); waitFor("ready", args, e)
+            guard(e)
+            ledger.reserve(job.key, reply, daily.toInt())
+            didReserve = true
+            attempts = ledger.load(); reserved = job.key
+            updateJob(job.key) { it.copy(reply = reply, state = "sending", note = "Satu percobaan kirim. Jangan ulangi.") }
+            status = "Mengirim satu kali melalui halaman TikTok…"
+            // Never retry this evaluate, not even on timeout/cancellation/renderer loss.
+            val result = evaluate("submit", args, e)
+            check(result.optBoolean("ok") && result.optString("code") == "attempted") { "Hasil belum pasti. Periksa TikTok; komentar ini tidak akan dicoba ulang." }
+            repeat(12) {
+                delay(1000)
+                val check = evaluate("confirm", args, e)
+                if (check.optBoolean("ok") && check.optString("code") == "observed") {
+                    ledger.observed(job.key); attempts = ledger.load(); reserved = null
+                    updateJob(job.key) { it.copy(state = "observed", note = "Balasan akun sendiri terlihat di bawah komentar yang sama. Bukan jaminan moderasi/visibilitas permanen.") }
+                    return
+                }
+                if (!check.optBoolean("ok")) error("Halaman berubah sesudah percobaan kirim. Hasil belum pasti; tidak dikirim ulang.")
             }
-            if (!check.optBoolean("ok")) error("Halaman berubah sesudah percobaan kirim. Hasil belum pasti; tidak dikirim ulang.")
+            error("Balasan belum terkonfirmasi di halaman. Otomatisasi dijeda; periksa TikTok tanpa mengirim ulang.")
+        } catch (t: Throwable) {
+            val code = when (t) {
+                is TimeoutCancellationException -> "timeout"
+                is CancellationException -> "native_pause"
+                else -> lastCode
+            }
+            lastDeliveryIssue = JSONObject().put("operation", lastOperation).put("code", code)
+                .put("outcome", if (didReserve) "uncertain" else "not_submitted")
+            if (!didReserve && t !is CancellationException) updateJob(job.key) {
+                it.copy(state = "review", note = "Belum dikirim: ${t.message.orEmpty().take(250)}")
+            }
+            throw t
         }
-        error("Balasan belum terkonfirmasi di halaman. Otomatisasi dijeda; periksa TikTok tanpa mengirim ulang.")
     }
     private fun manualSend(job: BrowserJob, reply: String, reviewed: Boolean) = operate("Memeriksa balasan yang disetujui…") { e ->
         check(reviewed && aiConsent && job.state == "review") { "Periksa dan setujui balasan terlebih dahulu." }
@@ -409,12 +527,16 @@ class TikTokBrowserActivity : ComponentActivity() {
         val d = snapshot.optJSONObject("diagnostics")
         val report = JSONObject().put("flowgen", BuildConfig.VERSION_NAME).put("adapter", 1)
             .put("last_operation", lastOperation).put("last_code", lastCode).put("structure", d ?: JSONObject())
+            .put("last_delivery_issue", lastDeliveryIssue ?: JSONObject.NULL)
+        batchProgress?.let { report.put("batch", JSONObject().put("total", it.total).put("processed", it.processed)
+            .put("observed", it.observed).put("held", it.held).put("phase", it.phase)) }
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Inspeksi TikTok tanpa isi komentar", report.toString(2)))
         status = "Struktur inspeksi disalin. Tidak memuat cookie, token, nama akun, isi komentar atau HTML."
     }
     private fun clearLogin() {
         pause("Menghapus sesi browser TikTok lokal…")
         pinned = ""; snapshot = JSONObject(); jobs = emptyList(); jobsPost = ""; aiConsent = false; sendConsent = false
+        batchProgress = null; lastDeliveryIssue = null
         browser?.stopLoading(); browser?.loadUrl("about:blank")
         WebStorage.getInstance().deleteAllData()
         CookieManager.getInstance().removeAllCookies {
@@ -470,12 +592,27 @@ class TikTokBrowserActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TikTokReplyPolicy.tones.forEach { (key, label) -> FilterChip(tone == key, { tone = key }, label = { Text(label, fontSize = 10.sp) }, enabled = !busy) } }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TikTokReplyPolicy.languages.forEach { (key, label) -> FilterChip(language == key, { language = key }, label = { Text(label, fontSize = 10.sp) }, enabled = !busy) } }
                     OutlinedTextField(context, { context = it.take(2000) }, label = { Text("Konteks postingan (opsional)") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(facts, { facts = it.take(3000) }, label = { Text("Fakta produk / FAQ · wajib untuk otomatis") }, enabled = !busy, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(facts, { facts = it.take(3000) }, label = { Text("Fakta konten / produk / FAQ · wajib untuk kirim AI") }, enabled = !busy, minLines = 2, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(daily, { daily = it.filter(Char::isDigit).take(2) }, label = { Text("Batas upaya kirim per hari · 1–30") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
                     Check(aiConsent, "Saya berhak memproses komentar akun ini dan setuju teks komentar/konteks/fakta dikirim ke provider AI Cloudflare.", !busy) { aiConsent = it }
-                    Check(automatic, "Mode otomatis (default: tinjau dulu)", !busy) { automatic = it; sendConsent = false }
+                    val batchHint = when {
+                        busy -> "Proses sedang berjalan. Tunggu selesai atau gunakan Jeda; kiriman yang belum pasti tidak diulang."
+                        loading -> "Tunggu halaman selesai dimuat."
+                        pinned.isBlank() -> "Konfirmasikan akun TikTok dan buka postingan sendiri terlebih dahulu."
+                        models.none { it.code == model } -> "Pilih model AI yang aktif."
+                        !aiConsent -> "Centang persetujuan pemrosesan teks oleh AI terlebih dahulu."
+                        facts.isBlank() -> "Isi fakta konten / produk / FAQ sekali sebagai dasar jawaban AI."
+                        (daily.toIntOrNull() ?: 0) !in 1..30 -> "Isi batas kirim harian 1–30."
+                        else -> "AI membuat dan mengirim balasan aman berurutan setelah satu konfirmasi. Tidak perlu Tinjau & kirim satu per satu."
+                    }
+                    TikTokBrowserBatchAction(!busy && !loading && pinned.isNotBlank() && aiConsent && facts.isNotBlank() &&
+                        models.any { it.code == model } && (daily.toIntOrNull() ?: 0) in 1..30, batchHint, ::prepareBatch)
+                    batchProgress?.let { TikTokBrowserBatchStatus(it) }
+                    HorizontalDivider()
+                    Text("Pilihan lain: tinjau draf atau pantau halaman", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Check(automatic, "Pantau & balas otomatis terus selama halaman aktif", !busy) { automatic = it; sendConsent = false }
                     if (automatic) Check(sendConsent, "Saya mengizinkan balasan publik otomatis pada postingan yang sedang dibuka, termasuk komentar lama yang dimuat. Kasus sensitif/ambigu tetap ditinjau. Maksimal sesuai batas harian di atas.", !busy) { sendConsent = it }
-                    Button(onClick = ::start, enabled = !busy && !loading && pinned.isNotBlank() && aiConsent && models.any { it.code == model } && (!automatic || (sendConsent && facts.isNotBlank())), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = ::start, enabled = !busy && !loading && pinned.isNotBlank() && aiConsent && models.any { it.code == model } && (!automatic || (sendConsent && facts.isNotBlank())), modifier = Modifier.fillMaxWidth()) {
                         Text(if (automatic) "Mulai balas otomatis di halaman" else "Mulai baca komentar & siapkan tinjauan", fontSize = 12.sp)
                     }
                     Text("Satu postingan aktif. Hanya komentar yang dimuat, bukan arsip lengkap. 1 AI/20 dtk, kuota bersama 4/menit dan 60/hari; kirim minimal 2 menit sekali. Batas kirim lokal perangkat, reset UTC. Tidak berjalan saat browser ditutup. Jeda tidak membatalkan klik kirim yang sudah terjadi.", fontSize = 10.sp, lineHeight = 14.sp, color = muted)
@@ -501,6 +638,14 @@ class TikTokBrowserActivity : ComponentActivity() {
                         attempts.takeLast(5).reversed().forEach { a -> Text("${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(a.at))} · ${a.key.take(8)} · ${stateLabel(a.state)}", fontSize = 10.sp, color = muted) }
                     }
                     TextButton(onClick = { clearConfirm = true }, enabled = !busy) { Text("Keluar TikTok & hapus sesi browser lokal", color = Color(0xFFFF778F), fontSize = 11.sp) }
+                }
+            }
+            batchRequest?.let { plan ->
+                TikTokBrowserBatchConfirmation(plan, onCancel = { batchRequest = null; status = "Antrean dibatalkan. Tidak ada kiriman dari konfirmasi ini." }) { approved ->
+                    if (batchRequest === plan) {
+                        batchRequest = null
+                        startBatch(plan, approved)
+                    }
                 }
             }
             if (chooseModel) AlertDialog(onDismissRequest = { chooseModel = false }, title = { Text("Model AI aktif") }, text = {

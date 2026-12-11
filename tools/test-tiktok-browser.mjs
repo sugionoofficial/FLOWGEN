@@ -191,3 +191,32 @@ test('native browser palette has at least 4.5 to 1 contrast for active text', ()
   }
   check('onPrimary', 'primary');
 });
+
+test('bulk AI action uses one explicit frozen-plan approval and the existing durable one-shot sender', () => {
+  const activity = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserActivity.kt', import.meta.url), 'utf8');
+  const batch = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/reply/browser/TikTokBrowserBatch.kt', import.meta.url), 'utf8');
+  const ui = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserBatchUi.kt', import.meta.url), 'utf8');
+  assert.match(activity, /TikTokBrowserBatchConfirmation\(plan/);
+  assert.match(activity, /batchRequest === plan/);
+  assert.match(activity, /this@TikTokBrowserActivity\.send\(job, job\.reply, plan\.post, e\)/);
+  assert.match(activity, /batchRequest = null/);
+  assert.match(activity, /override suspend fun draft\(input: ReplyInput\) = draftWithPacing/);
+  assert.match(batch, /validateApproval\(plan, approved, port\.now\(\)\)/);
+  assert.match(batch, /for \(item in plan\.items\)/);
+  assert.match(batch, /TikTokBrowserPolicy\.automaticAllowed\(input, job\.reply, job\.autoSafe\)/);
+  assert.equal((batch.match(/port\.send\(job\)/g) || []).length, 1);
+  assert.doesNotMatch(batch, /HttpURLConnection|CookieManager|addJavascriptInterface|evaluateJavascript/);
+  assert.match(ui, /enabled = approved && !submitted/);
+  assert.match(ui, /tanpa persetujuan per komentar/);
+});
+test('delivery failure diagnostics survive later inspection without including raw comment or reply text', () => {
+  const activity = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/TikTokBrowserActivity.kt', import.meta.url), 'utf8');
+  const copy = activity.slice(activity.indexOf('private fun copyDiagnostics()'), activity.indexOf('private fun clearLogin()'));
+  assert.match(copy, /last_delivery_issue/);
+  assert.match(copy, /\.put\("observed", it\.observed\)/);
+  assert.doesNotMatch(copy, /\.put\("(?:comment|reply|token|cookie|account|post|message|exception)"/);
+  const issue = activity.slice(activity.indexOf('lastDeliveryIssue = JSONObject()'), activity.indexOf('if (!didReserve'));
+  assert.match(issue, /"uncertain" else "not_submitted"/);
+  assert.doesNotMatch(issue, /t\.message|job\.comment|job\.reply|sessionToken/);
+  assert.match(activity, /catch \(_: TimeoutCancellationException\)/);
+});
