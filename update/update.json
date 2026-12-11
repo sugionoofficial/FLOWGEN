@@ -1,11 +1,11 @@
 {
-  "versionCode": 168,
-  "versionName": "0.5.55",
+  "versionCode": 169,
+  "versionName": "0.5.56",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Google Flow: Omni 1.1 Flash yang sudah tidak tersedia dihapus dari pilihan; default video dan Motion kini Omni 1.2 Flash. Pemilihan model diperbaiki untuk menu listbox/option, label berbadge dan variasi spasi, dengan pemeriksaan versi/varian yang tepat sebelum Generate. Model tidak tersedia, nonaktif, ambigu atau belum terverifikasi akan menghentikan tugas tanpa mengganti model diam-diam. History dan Bulk mengikuti model aktif serta estimasi credit Omni 1.2, bukan harga lama 1.1. Kesesuaian halaman Flow yang sedang login tetap perlu diperiksa di perangkat bila layout berbeda.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.55/flowgen-0.5.55.apk",
-  "sha256": "54d0619117bb7e32081b93d230ff762acd336430360a1095b11c0e89fa5ec591",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.55",
-  "updatedAt": "2026-12-11T04:02:16Z"
+  "releaseNotes": "Google Flow Motion: output x1 kini dipasang sebelum pemeriksaan model dan tidak diganti menjadi x4, termasuk saat retry. Setelan disiapkan sebelum referensi video, lalu diperiksa ulang tanpa mengunggah ulang referensi yang sudah terverifikasi. Bila Flow tidak menampilkan identitas model untuk referensi video, aplikasi menawarkan konfirmasi native Gunakan setelan Flow dengan parameter dan biaya yang terlihat, bukan menebak Omni 1.2 dari harga. Persetujuan hanya untuk satu tugas aktif dan satu klik; perubahan, kedaluwarsa atau peringatan credit menghentikan submit. Riwayat membedakan model yang diminta dari model yang tidak ditampilkan. Jalur model yang terlihat tetap memerlukan verifikasi tepat. Uji otomatis dan build Android lulus; kompatibilitas halaman akun tetap perlu diperiksa di perangkat.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.56/flowgen-0.5.56.apk",
+  "sha256": "6a08870f78b0ae1ce0edc46010998997cbb55710d10bb1d357ea60b92e72fa9e",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.56",
+  "updatedAt": "2026-12-11T05:30:19Z"
 }
