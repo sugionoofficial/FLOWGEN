@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 171
-        versionName = "0.5.58"
+        versionCode = 172
+        versionName = "0.5.59"
         // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -92,11 +92,34 @@ android {
     }
 }
 
-// Robolectric resolves Android runtime jars itself, outside Gradle's repository
-// configuration. Use Maven Central's canonical HTTPS endpoint for those test-only
-// downloads as well; do not skip the Android tests on a resolver/network failure.
+// Resolve the exact Robolectric 4.14.1 SDK jars through Gradle's repositories and
+// cache, not a second Maven downloader inside each test JVM. SDK 28 is used by
+// the @Config tests; SDK 35 supplies Robolectric's compile-time system resources.
+// Separate configurations avoid Gradle selecting only the newer of two versions
+// of android-all-instrumented. These are test inputs, never APK dependencies.
+val robolectricSdkConfigurations = mapOf(
+    28 to "9-robolectric-4913185-2-i7",
+    35 to "15-robolectric-12650502-i7"
+).map { (sdk, version) ->
+    configurations.create("robolectricSdk$sdk") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        dependencies.add(project.dependencies.create("org.robolectric:android-all-instrumented:$version@jar"))
+    }
+}
+val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdk")
+val prepareRobolectricSdks by tasks.registering(Sync::class) {
+    from(robolectricSdkConfigurations)
+    into(robolectricSdkDirectory)
+}
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    dependsOn(prepareRobolectricSdks)
+    inputs.files(robolectricSdkConfigurations).withPropertyName("robolectricSdks")
+    systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
+    systemProperty("robolectric.offline", "true")
+    // Missing jars or another SDK fail the test instead of skipping it or
+    // silently falling back to network access. Keep this map in sync on upgrades.
 }
 
 // Keep Lifecycle artifacts aligned to an API-36-compatible release.
