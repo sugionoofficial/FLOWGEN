@@ -2,6 +2,7 @@ package com.flowgen.ai
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,11 +14,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,62 +30,86 @@ import com.flowgen.ai.account.SubscriptionPaymentRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal enum class AdminSubscriptionTab(val label: String) {
+    Plans("Paket"), Payments("Pembayaran"), Destination("Rekening")
+}
+
 @Composable
-internal fun AdminSubscriptionHub(onSubscriptionChanged: () -> Unit, planManager: @Composable () -> Unit) {
-    var tab by remember { mutableStateOf("Pembayaran") }
-    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            listOf("Pembayaran","Rekening","Paket").forEach { title ->
-                FilterChip(selected=tab==title,onClick={ tab=title },label={ Text(title,fontSize=11.sp) })
+internal fun AdminSubscriptionHub(
+    onSubscriptionChanged: () -> Unit,
+    loadPayments: suspend () -> List<SubscriptionPayment> = { SubscriptionPaymentRepository.adminQueue() },
+    planManager: @Composable () -> Unit
+) {
+    // Langganan historically opened the plan list. An empty review queue must
+    // not hide all packages just because there is currently nothing to approve.
+    var tab by rememberSaveable { mutableStateOf(AdminSubscriptionTab.Plans) }
+    Column(Modifier.fillMaxSize().testTag("admin_subscription_hub"), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            AdminSubscriptionTab.entries.forEach { destination ->
+                FilterChip(selected=tab==destination,onClick={ tab=destination },
+                    label={ Text(destination.label,fontSize=11.sp) },
+                    modifier=Modifier.testTag("admin_subscription_tab_${destination.name.lowercase()}"))
             }
         }
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when(tab) {
-                "Pembayaran" -> PaymentReviewQueue(onSubscriptionChanged)
-                "Rekening" -> PaymentDestinationSettings()
-                else -> planManager()
+                AdminSubscriptionTab.Plans -> planManager()
+                AdminSubscriptionTab.Payments -> PaymentReviewQueue(onSubscriptionChanged,
+                    onOpenPlans={ tab=AdminSubscriptionTab.Plans }, loadPayments=loadPayments)
+                AdminSubscriptionTab.Destination -> PaymentDestinationSettings()
             }
         }
     }
 }
 
 @Composable
-private fun PaymentReviewQueue(onSubscriptionChanged: () -> Unit) {
+internal fun PaymentReviewQueue(
+    onSubscriptionChanged: () -> Unit,
+    onOpenPlans: () -> Unit,
+    loadPayments: suspend () -> List<SubscriptionPayment> = { SubscriptionPaymentRepository.adminQueue() }
+) {
     val scope=rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<SubscriptionPayment>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf("") }
+    val state=remember { AdminListLoadState<SubscriptionPayment>("Gagal memuat pembayaran. Coba muat ulang.") }
+    val rows=state.rows.orEmpty()
     var message by remember { mutableStateOf("") }
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<SubscriptionPayment?>(null) }
-    suspend fun refresh() {
-        loading=true; error=""
-        runCatching { SubscriptionPaymentRepository.adminQueue() }.onSuccess { rows=it }.onFailure { error=it.message.orEmpty() }
-        loading=false
-    }
+    suspend fun refresh() { state.refresh(loadPayments) }
     LaunchedEffect(Unit) { refresh(); while(true) { delay(20_000); if(selected==null) refresh() } }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Verifikasi pembayaran",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)
-                Text("${rows.count { it.status=="pending" }} menunggu persetujuan",color=MembershipMuted,fontSize=11.sp)
+                Text(when {
+                    state.loaded -> "${rows.count { it.status=="pending" }} menunggu persetujuan · ${rows.size} riwayat verifikasi"
+                    state.error!=null -> "Daftar pembayaran belum berhasil dimuat"
+                    else -> "Memuat daftar pembayaran…"
+                },color=MembershipMuted,fontSize=11.sp)
             }
-            IconButton(onClick={ scope.launch { refresh() } },enabled=!loading) { Icon(Icons.Default.Refresh,"Muat ulang pembayaran",tint=MembershipAccent) }
+            IconButton(onClick={ scope.launch { refresh() } },enabled=!state.loading) { Icon(Icons.Default.Refresh,"Muat ulang pembayaran",tint=MembershipAccent) }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FilterChip(!showAll,{ showAll=false },label={ Text("Menunggu",fontSize=11.sp) })
-            FilterChip(showAll,{ showAll=true },label={ Text("Semua riwayat",fontSize=11.sp) })
+            FilterChip(showAll,{ showAll=true },label={ Text("Riwayat verifikasi",fontSize=11.sp) })
         }
-        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth(),color=MembershipAccent)
-        if(error.isNotBlank()) MembershipError(error) { scope.launch { refresh() } }
+        if(state.loading || (!state.loaded && state.error==null)) LinearProgressIndicator(
+            Modifier.fillMaxWidth().testTag("admin_payments_loading"),color=MembershipAccent)
+        state.error?.let { error ->
+            Box(Modifier.testTag("admin_payments_error")) { MembershipError(error) { scope.launch { refresh() } } }
+            if(state.loaded) Text("Menampilkan data terakhir; pembaruan belum berhasil.",color=MembershipMuted,fontSize=11.sp)
+        }
         if(message.isNotBlank()) Text(message,color=MembershipGreen,fontSize=11.sp)
         val visible=rows.filter { showAll || it.status=="pending" }
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=18.dp)) {
-            if(!loading && visible.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("admin_payments_list"),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=18.dp)) {
+            if(state.loaded && !state.loading && state.error==null && visible.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().testTag("admin_payments_empty").padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.ReceiptLong,null,tint=MembershipMuted,modifier=Modifier.size(30.dp))
-                    Text("Belum ada pembayaran ${if(showAll) "" else "menunggu verifikasi"}",color=MembershipMuted,fontSize=12.sp)
-                    Text("Bukti yang dikirim pengguna muncul otomatis di sini.",color=MembershipMuted,fontSize=11.sp)
+                    Text(if(showAll) "Belum ada riwayat verifikasi." else "Tidak ada pembayaran menunggu verifikasi.",color=MembershipMuted,fontSize=12.sp)
+                    Text("Ini antrean bukti transfer, bukan daftar paket. Paket langganan tetap tersedia di tab Paket.",color=MembershipMuted,fontSize=11.sp)
+                    if(!showAll && rows.isNotEmpty()) TextButton(onClick={ showAll=true }) {
+                        Text("Lihat ${rows.size} riwayat verifikasi",color=MembershipAccent)
+                    }
+                    TextButton(onClick=onOpenPlans) { Text("Lihat paket langganan",color=MembershipAccent) }
                 }
             }
             items(visible,key={ it.id }) { r ->

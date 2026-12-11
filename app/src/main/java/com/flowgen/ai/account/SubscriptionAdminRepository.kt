@@ -20,8 +20,8 @@ data class SubscriptionAccount(
     val planName: String
 )
 
-/** Hasil pemanggilan RPC: status HTTP, body mentah, dan hasil parse. */
-private data class SubscriptionRpcResult(val status: Int, val body: String, val parsed: Any?)
+/** Do not retain/log the account response body in diagnostics. */
+private data class SubscriptionRpcResult(val status: Int, val parsed: Any?)
 
 object SubscriptionAdminRepository {
     private const val TAG = "SubscriptionAdminRepository"
@@ -30,8 +30,7 @@ object SubscriptionAdminRepository {
         val result = request("admin_list_subscription_accounts", JSONObject(), "POST")
         val rows = result.parsed as? JSONArray
             ?: throw IllegalStateException(
-                "Respons admin_list_subscription_accounts tidak valid (HTTP ${result.status}). " +
-                    "Body: ${result.body.take(500)}"
+                "Respons daftar akun langganan tidak valid (HTTP ${result.status}). Coba muat ulang."
             )
         buildList {
             for (index in 0 until rows.length()) {
@@ -84,7 +83,7 @@ object SubscriptionAdminRepository {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            Log.d(TAG, "RPC $function -> HTTP $code: ${response.take(800)}")
+            Log.d(TAG, "RPC $function -> HTTP $code")
             if (code !in 200..299) {
                 val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
@@ -94,7 +93,7 @@ object SubscriptionAdminRepository {
             else runCatching { JSONArray(response) }.getOrNull()
                 ?: runCatching { JSONObject(response) }.getOrNull()
                 ?: response.trim().trim('"')
-            return SubscriptionRpcResult(code, response, parsed)
+            return SubscriptionRpcResult(code, parsed)
         } finally {
             connection.disconnect()
         }

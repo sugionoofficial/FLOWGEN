@@ -575,6 +575,9 @@ object DashboardRepository {
                 throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
                     ?: "Gagal mengakses data dashboard ($code).")
             }
+            // PostgREST list GETs must return JSON (including [] for a real
+            // empty list). A missing response is a load failure, not zero plans.
+            check(method != "GET" || response.isNotBlank()) { "Respons daftar dari server kosong. Coba muat ulang." }
             return if (response.isBlank()) JSONArray() else JSONArray(response)
         } finally {
             connection.disconnect()

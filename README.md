@@ -45,11 +45,18 @@ Password recovery uses the redirect URI `flowgen://auth`. Add this exact URI und
 - The membership page shows a compact status summary and live plan prices. Choosing a card opens checkout. The database snapshots the price, duration, and bank recipient; clients cannot override the payable amount.
 - **Setup required:** in Admin Center → Langganan → Rekening, enter the real bank/e-wallet recipient and enable transfers. No account number is seeded. Checkout fails safely until this is configured.
 - JPG/PNG/WebP transfer proofs (maximum 5 MB) go to the **private** `subscription-proofs` bucket. Only the owner and staff can read them. No public or permanent signed proof URLs are used, and clients cannot replace a submitted proof.
-- Admin Center → Langganan → Pembayaran displays submitted requests. Staff review the proof and actual receipt of funds, then approve or reject with a reason. Approval activates the package in the same transaction and is idempotent; uploading alone never grants a subscription.
+- Admin Center → Langganan opens the package list; its Pembayaran tab displays submitted requests and review history. Staff review the proof and actual receipt of funds, then approve or reject with a reason. Approval activates the package in the same transaction and is idempotent; uploading alone never grants a subscription.
 - Renewing the same active plan adds the purchased period to its existing expiry. Changing plans starts a fresh period on approval, without converting unused time from the old plan. These terms are shown before submission.
 - Account status refreshes on resume and while the app is open, so approval does not require logging out.
 - Server authorization and ownership RLS remain in place. Regular free Google Flow history and result uploads are allowed; free storage uploads must match the user's recorded task. Skill/bulk metadata and non-Google providers still require a subscription.
 - Payment migrations and offline PostgreSQL/RLS regression tests are in `supabase/migrations/20261210000000_subscription_transfer_checkout.sql`, `20261210001000_free_flow_access.sql`, and `tools/test-subscriptions.mjs`. Tests use isolated synthetic data, never real transfers or production subscriptions.
+
+## Admin Center subscription loading (v0.5.57)
+
+- Admin Center → Langganan opens **Paket** first. An empty payment-review queue no longer makes the subscription section appear to have no packages. Payment review and bank configuration remain separate tabs; the chosen subtab survives saved-state restoration.
+- Package and payment lists distinguish initial loading, successfully empty data, read failures with retry, and last-known data after a refresh failure. The package list has a bounded, scrollable viewport; an empty review queue links back to packages and existing review history.
+- Fix `admin_list_subscription_accounts()` for hosted Supabase's `varchar(255)` auth email column: explicit text casts prevent SQLSTATE 42804 without changing permissions, prices, subscriptions, or payment approval. Account response bodies are no longer logged.
+- Regression and validation scope: [`docs/admin-subscriptions-0.5.57.md`](docs/admin-subscriptions-0.5.57.md). Checkout still requires an actual staff review; no live payment decision or account activation is part of this repair.
 
 ## Google Flow Motion / reference settings (v0.5.56)
 
