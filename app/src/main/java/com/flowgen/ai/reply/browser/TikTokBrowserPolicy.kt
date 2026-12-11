@@ -60,4 +60,4 @@ object TikTokBrowserPolicy {
 data class BrowserPost(val owner: String, val url: String)
 data class BrowserComment(val author: String, val text: String, val replied: Boolean, val replyControl: Boolean)
 data class BrowserAttempt(val key: String, val replyHash: String, val at: Long, val state: String = "uncertain")
-data class BrowserJob(val key: String, val comment: BrowserComment, val reply: String = "", val state: String = "queued", val note: String = "", val autoSafe: Boolean = false)
+data class BrowserJob(val key: String, val comment: BrowserComment, val reply: String = "", val state: String = "queued", val note: String = "", val autoSafe: Boolean = false, val rulesKey: String = "")
