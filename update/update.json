@@ -1,11 +1,11 @@
 {
-  "versionCode": 166,
-  "versionName": "0.5.53",
+  "versionCode": 167,
+  "versionName": "0.5.54",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan keterbacaan layar TikTok Browser: judul, nama akun, antrean/riwayat, komentar dan draf balasan memakai teks terang pada latar gelap. Teks bantuan lebih jelas; tombol, kolom isian, dialog tinjauan dan layar error tetap kontras. Berlaku pada pengaturan terang maupun gelap perangkat. Tidak mengubah login TikTok, CAPTCHA, atau aturan pengiriman balasan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.53/flowgen-0.5.53.apk",
-  "sha256": "e1898a82546d7f9653c91434ad5e46e8a94b0772f4596261976785e9db4afb14",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.53",
-  "updatedAt": "2026-12-10T14:18:41Z"
+  "releaseNotes": "TikTok Browser menambahkan Kirim semua dengan AI: satu konfirmasi untuk antrean komentar yang sedang dimuat, lalu AI membuat dan mengirim balasan yang lolos pemeriksaan tanpa menekan kirim tiap draf. Antrean terbatas pada satu postingan dan berhenti setelah selesai; tersedia progres, alasan ditahan, serta hitung mundur jeda minimal 2 menit antar kiriman. Kasus sensitif tetap ditahan dan hasil kirim belum pasti tidak dicoba ulang. Browser harus tetap aktif. Kesesuaian penerima/editor dan pengiriman TikTok nyata tetap eksperimental.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.54/flowgen-0.5.54.apk",
+  "sha256": "8e9da0037347206c28aca88ea5a8d9d51fb52210b48f2c7de2cea03c27dd6368",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.54",
+  "updatedAt": "2026-12-11T02:53:55Z"
 }
