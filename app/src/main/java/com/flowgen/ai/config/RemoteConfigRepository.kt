@@ -164,7 +164,7 @@ object RemoteConfigRepository {
         }
 
         val encodedKey = URLEncoder.encode("feature_flags", Charsets.UTF_8.name())
-        val url = URL("$base/rest/v1/app_settings?select=value&key=eq.$encodedKey&limit=1")
+        val url = URL("$baseUrl/rest/v1/app_settings?select=value&key=eq.$encodedKey&limit=1")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8_000
