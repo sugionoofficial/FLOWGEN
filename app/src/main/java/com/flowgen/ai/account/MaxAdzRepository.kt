@@ -773,6 +773,10 @@ data class MaxAdzRef(
  */
 object MaxAdzRepository {
     private const val FUNCTION = "maxadz"
+    /** Options terakhir yang berhasil dimuat — cadangan saat server membatasi. */
+    @Volatile private var lastOptions: MaxAdzOptions? = null
+    @Volatile private var lastOptionsAt: Long = 0L
+    private const val OPTIONS_FALLBACK_MAX_MS = 15 * 60_000L
 
     // ---- Admin Center → Provider → MaxAdz -------------------------------------
     suspend fun accounts(): List<MaxAdzAccount> = withContext(Dispatchers.IO) {
@@ -859,7 +863,18 @@ object MaxAdzRepository {
 
     // ---- Generate → MaxAdz Video ----------------------------------------------
     suspend fun options(): MaxAdzOptions = withContext(Dispatchers.IO) {
-        MaxAdzOptions.from(call(JSONObject().put("action", "options"), timeoutMs = 60_000).optJSONObject("options"))
+        runCatching {
+            MaxAdzOptions.from(call(JSONObject().put("action", "options"), timeoutMs = 60_000).optJSONObject("options"))
+        }.onSuccess {
+            lastOptions = it
+            lastOptionsAt = System.currentTimeMillis()
+        }.getOrElse { err ->
+            // Saat MaxAdz/shim sedang membatasi (rate limit), pakai options terakhir
+            // yang berhasil (maks.15 menit) supaya layar generate tidak gagal total
+            // hanya karena pembatasan sesaat.
+            lastOptions?.takeIf { System.currentTimeMillis() - lastOptionsAt <= OPTIONS_FALLBACK_MAX_MS }
+                ?: throw err
+        }
     }
 
     suspend fun points(): Long = withContext(Dispatchers.IO) {

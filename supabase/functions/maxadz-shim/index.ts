@@ -10,12 +10,13 @@
 // diteruskan apa adanya supaya verifikasi JWT tetap dilakukan fungsi tujuan.
 //
 // Anti-rate-limit — menanggapi keluhan "terlalu banyak permintaan" dari MaxAdz:
-//   • action `list` (panggilan riwayat History) di-cache60 detik per kunci,
-//     sehingga auto-refresh History tidak memanggil maxadz-tools tiap10 detik
+//   • action `list` (riwayat History) di-cache60 detik per kunci, `options` &
+//     `template_categories`5 menit, `points`60 detik — membuka layar MaxAdz
+//     tidak lagi meledak jadi puluhan request scan akun tiap kali
 //   • respons membatasi (429 / pesan rate limit) dari fungsi tujuan →
-//     cooldown60 detik per action; selama cooldown `list` menyajikan cache
-//     terakhir (maks.5 menit) dan action lain membalas {error} tanpa
-//     menyentuh MaxAdz sama sekali
+//     cooldown60 detik per action; selama cooldown action ber-cache menyajikan
+//     cache terakhir (list30 menit, options/kategori1 jam) dan action lain
+//     membalas {error} tanpa menyentuh MaxAdz sama sekali
 //   • action gen (submit/status/records/estimate) selalu diteruskan apa
 //     adanya — polling status tidak boleh ditahan cache
 
@@ -59,12 +60,20 @@ function targetFor(action: string): string {
 }
 
 // ------------------------------------------------------ anti rate-limit ----
-const LIST_CACHE_TTL_MS = 60_000;
-const LIST_STALE_MAX_MS = 300_000;
 const RATE_COOLDOWN_MS = 60_000;
 const RATE_MSG =
   "MaxAdz sedang membatasi permintaan (rate limit). Tunggu ±1 menit, lalu coba lagi.";
-const listCache = new Map<string, { at: number; text: string }>();
+// Kebijakan cache per action: `fresh` disajikan tanpa memanggil fungsi tujuan,
+// `stale` masih boleh disajikan saat cooldown/gagal — membuka layar MaxAdz
+// (options + points + list) tidak boleh meledak jadi puluhan request scan
+// akun tiap kali, dan data statis (options/kategori) tidak kritis real-time.
+const CACHE_POLICY: Record<string, { fresh: number; stale: number }> = {
+  list: { fresh: 60_000, stale: 30 * 60_000 },
+  options: { fresh: 5 * 60_000, stale: 60 * 60_000 },
+  template_categories: { fresh: 5 * 60_000, stale: 60 * 60_000 },
+  points: { fresh: 60_000, stale: 5 * 60_000 },
+};
+const bodyCache = new Map<string, { at: number; text: string }>();
 const rateCooldownUntil = new Map<string, number>();
 
 function isRateLimited(status: number, text: string): boolean {
@@ -77,12 +86,30 @@ function isRateLimited(status: number, text: string): boolean {
   );
 }
 
-function cachedList(key: string, allowStale: boolean): string | null {
-  const hit = listCache.get(key);
+function cacheKey(action: string, body: Record<string, unknown>): string {
+  return action + "\n" + JSON.stringify(body);
+}
+
+function readCache(
+  key: string,
+  policy: { fresh: number; stale: number },
+  allowStale: boolean,
+): string | null {
+  const hit = bodyCache.get(key);
   if (!hit) return null;
   const age = Date.now() - hit.at;
-  if (age < LIST_CACHE_TTL_MS) return hit.text;
-  return allowStale && age < LIST_STALE_MAX_MS ? hit.text : null;
+  if (age < policy.fresh) return hit.text;
+  return allowStale && age < policy.stale ? hit.text : null;
+}
+
+function storeCache(key: string, text: string): void {
+  // Sisipkan ulang → urutan Map jadi urutan akses (eviction LRU kasar).
+  bodyCache.delete(key);
+  bodyCache.set(key, { at: Date.now(), text });
+  if (bodyCache.size > 12) {
+    const oldest = bodyCache.keys().next().value;
+    if (oldest !== undefined) bodyCache.delete(oldest);
+  }
 }
 
 /** Ubah teks cache menjadi respons; null bila bukan JSON valid (dibuang). */
@@ -109,22 +136,23 @@ Deno.serve(async (req: Request) => {
   const action = String(body?.action ?? "");
   const target = targetFor(action);
   const isGen = target === "maxadz-gen";
-  const isList = action === "list";
-  const listKey = isList ? JSON.stringify(body) : "";
+  const policy = CACHE_POLICY[action];
+  const key = policy ? cacheKey(action, body) : "";
 
   if (!isGen) {
     // Sedang cooldown karena MaxAdz membatasi → jangan panggil fungsi tujuan.
     if (Date.now() < (rateCooldownUntil.get(action) ?? 0)) {
-      if (isList) {
-        const cached = cachedResponse(cachedList(listKey, true));
+      // Action ber-cache: sajikan data stale (bila ada) supaya layar tetap terisi.
+      if (policy) {
+        const cached = cachedResponse(readCache(key, policy, true));
         if (cached) return cached;
       }
       return json({ error: RATE_MSG }, 429);
     }
-    // Cache segar untuk `list` → cukup sajikan, tanpa memindai akun.
-    if (isList) {
-      const cached = cachedResponse(cachedList(listKey, false));
-      if (cached) return cached;
+    // Cache segar → cukup sajikan, tanpa memanggil fungsi tujuan.
+    if (policy) {
+      const fresh = cachedResponse(readCache(key, policy, false));
+      if (fresh) return fresh;
     }
   }
 
@@ -142,20 +170,14 @@ Deno.serve(async (req: Request) => {
   if (!isGen && isRateLimited(res.status, text)) {
     // MaxAdz membatasi → aktifkan cooldown dan sajikan cache bila ada.
     rateCooldownUntil.set(action, Date.now() + RATE_COOLDOWN_MS);
-    if (isList) {
-      const cached = cachedResponse(cachedList(listKey, true));
+    if (policy) {
+      const cached = cachedResponse(readCache(key, policy, true));
       if (cached) return cached;
     }
     return json({ error: RATE_MSG }, 429);
   }
 
-  if (isList && res.ok) {
-    listCache.set(listKey, { at: Date.now(), text });
-    if (listCache.size > 8) {
-      const oldest = listCache.keys().next().value;
-      if (oldest !== undefined) listCache.delete(oldest);
-    }
-  }
+  if (policy && res.ok) storeCache(key, text);
 
   return new Response(text, {
     status: res.status,
