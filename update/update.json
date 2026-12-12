@@ -1,6 +1,6 @@
 {
-  "versionCode": 178,
-  "versionName": "0.5.65",
+  "versionCode": 179,
+  "versionName": "0.5.66",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Perbaikan error MaxAdz \"terlalu banyak permintaan\" saat membuka layar Generate. Server kini menyimpan cache untuk konfigurasi model, poin, kategori template, dan riwayat (hingga30 menit), sehingga membuka layar MaxAdz tidak lagi memicu puluhan permintaan sekaligus dan tetap menampilkan data terakhir selama masa pembatasan. Aplikasi juga memakai konfigurasi terakhir (maks15 menit) bila server sedang membatasi, sehingga form generate tetap tampil. Generate, unggah, dan pemantauan status tetap berjalan langsung tanpa ditahan cache.",
