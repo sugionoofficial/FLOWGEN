@@ -2916,7 +2916,12 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                   el.dispatchEvent(new Event('input', {bubbles:true}));
                   el.dispatchEvent(new Event('change', {bubbles:true}));
                 } else return 'UNSUPPORTED';
-                return ((el.innerText || el.value || el.textContent || '').trim() === value.trim()) ? 'INSERTED' : 'VERIFY';
+                const promptOk = ((el.innerText || el.value || el.textContent || '').trim() === value.trim());
+                // Prompt sudah masuk: lepas fokus supaya query box (editor tempat
+                // mengetik) tidak tetap terbuka/keyboard muncul selama verifikasi
+                // setelan sampai Generate diklik.
+                if (promptOk) { try { el.blur(); } catch (e) {} }
+                return promptOk ? 'INSERTED' : 'VERIFY';
               }
               // ---- home: step 1 klip "Project baru" (inspek sampai target, baru klik) ----
               if (step <= 1) {
@@ -3387,6 +3392,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                     editor.dispatchEvent(new InputEvent('input', {bubbles: true, data: expectedPrompt, inputType: 'insertText'}));
                   }
                 } catch (err) {}
+                // Pemulihan teks selesai: lepas fokus supaya query box tidak
+                // tertinggal terbuka saat proses berlanjut ke Generate.
+                try { editor.blur(); } catch (err) {}
                 return 'PROMPT_RESTORED';
               }
 
@@ -5261,6 +5269,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
               };
               if (window.__flowgenAutoGenerateClicked) return window.__flowgenSubmittedModelSelection === 'flow-reference' ? 'ALREADY_CLICKED|flow-reference' : 'ALREADY_CLICKED';
+              // Query box (editor prompt) tidak boleh tetap fokus saat Generate:
+              // tutup keyboard dulu supaya pemeriksaan tombol memakai layout final
+              // dan query tidak ikut terlihat terbuka.
+              try {
+                const ae = document.activeElement;
+                if (ae && ae !== document.body && (ae.isContentEditable || ae.matches('input,textarea,[contenteditable="true"]'))) ae.blur();
+              } catch (e) {}
               const prompt = document.querySelector('[role="textbox"][aria-label="Apa yang ingin Anda buat?"]')
                 || document.querySelector('[role="textbox"][aria-label="What do you want to create?"]')
                 || document.querySelector('[role="textbox"][contenteditable="true"]');
