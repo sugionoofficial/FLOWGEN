@@ -114,6 +114,7 @@ import com.flowgen.ai.account.SubscriptionPlan
 import com.flowgen.ai.account.DashboardVideo
 import com.flowgen.ai.account.ProfileRepository
 import com.flowgen.ai.account.UserProfile
+import com.flowgen.ai.config.FeatureKeys
 import com.flowgen.ai.config.RemoteConfigRepository
 import com.flowgen.ai.config.RemoteFeatureConfig
 import com.flowgen.ai.update.AppUpdate
@@ -1817,6 +1818,19 @@ private fun CreateScreen(
     // Generate → Freebeat Music (halaman premium generate musik).
     var showFreebeat by remember { mutableStateOf(FreebeatUiState.open) }
     val musicAllowed = premiumUnlocked
+    // Maintenance mengalahkan status paket: pengguna melihat tampilan premium
+    // perawatan, fitur tidak bisa dibuka sampai admin mematikan maintenance.
+    if (showFreebeat && config.maintenanceFor(FeatureKeys.FREEBEAT)) {
+        BackHandler { FreebeatUiState.open = false; showFreebeat = false }
+        FeatureMaintenanceScreen(
+            featureName = "Freebeat Music",
+            message = config.maintenanceMessageFor(FeatureKeys.FREEBEAT),
+            accent = listOf(FreebeatPurple, FreebeatPink),
+            onBack = { FreebeatUiState.open = false; showFreebeat = false },
+            padding = padding
+        )
+        return
+    }
     // Tanpa paket aktif, fitur premium tidak dirender sama sekali: yang tampil
     // hanya kartu premium berisi daftar paket langganan.
     if (showFreebeat && !musicAllowed) {
@@ -1842,6 +1856,17 @@ private fun CreateScreen(
     }
     // Generate → MaxAdz Video (halaman premium generate video iklan AI).
     var showMaxAdz by remember { mutableStateOf(MaxAdzUiState.open) }
+    if (showMaxAdz && config.maintenanceFor(FeatureKeys.MAXADZ)) {
+        BackHandler { MaxAdzUiState.open = false; showMaxAdz = false }
+        FeatureMaintenanceScreen(
+            featureName = "MaxAdz",
+            message = config.maintenanceMessageFor(FeatureKeys.MAXADZ),
+            accent = listOf(Color(0xFFFF8A1F), Color(0xFFFF5E2B)),
+            onBack = { MaxAdzUiState.open = false; showMaxAdz = false },
+            padding = padding
+        )
+        return
+    }
     if (showMaxAdz && !musicAllowed) {
         BackHandler { MaxAdzUiState.open = false; showMaxAdz = false }
         PremiumLockedScreen(
@@ -1873,7 +1898,18 @@ private fun CreateScreen(
         // Kartu Freebeat/MaxAdz tetap terlihat; tanpa paket klik membuka kartu premium.
         onOpenFreebeat = { FreebeatUiState.open = true; showFreebeat = true },
         onOpenMaxAdz = { MaxAdzUiState.open = true; showMaxAdz = true },
-        premiumUnlocked = musicAllowed
+        premiumUnlocked = musicAllowed,
+        googleFlowInfo = config.infoFor(FeatureKeys.GOOGLE_FLOW),
+        googleFlowMaintenance = config.maintenanceFor(FeatureKeys.GOOGLE_FLOW),
+        googleFlowMaintenanceMessage = config.maintenanceMessageFor(FeatureKeys.GOOGLE_FLOW),
+        freebeatInfo = config.infoFor(FeatureKeys.FREEBEAT),
+        freebeatActive = config.freebeat,
+        freebeatMaintenance = config.maintenanceFor(FeatureKeys.FREEBEAT),
+        freebeatMaintenanceMessage = config.maintenanceMessageFor(FeatureKeys.FREEBEAT),
+        maxAdzInfo = config.infoFor(FeatureKeys.MAXADZ),
+        maxAdzActive = config.maxadz,
+        maxAdzMaintenance = config.maintenanceFor(FeatureKeys.MAXADZ),
+        maxAdzMaintenanceMessage = config.maintenanceMessageFor(FeatureKeys.MAXADZ)
     )
 }
 

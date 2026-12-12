@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -106,6 +107,7 @@ enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphic
     Dashboard("Dashboard", Icons.Default.Build),
     User("User", Icons.Default.Person),
     Langganan("Langganan", Icons.Default.VideoLibrary),
+    Fitur("Fitur", Icons.Default.Info),
     Provider("Provider", Icons.Default.Cloud),
     TikTok("TikTok", Icons.Default.VideoLibrary),
     Mail("Mail", Icons.Default.Email),
@@ -174,6 +176,7 @@ fun AdminCenterScreen(
             AdminSection.Langganan -> Box(Modifier.weight(1f).fillMaxWidth()) {
                 AdminSubscriptionHub(onSubscriptionChanged) { AdminLanggananSection() }
             }
+            AdminSection.Fitur -> Box(Modifier.weight(1f)) { AdminFeatureSection() }
             AdminSection.Provider -> AdminProviderSection()
             AdminSection.TikTok -> Box(Modifier.weight(1f)) { AdminTikTokSection() }
             AdminSection.Mail -> AdminMailSection()
