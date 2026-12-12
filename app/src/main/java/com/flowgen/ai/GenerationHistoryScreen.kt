@@ -211,7 +211,22 @@ private data class HistoryPage(
 private object GenerationHistoryRepository {
     private val http by lazy { HttpClient(Android) }
 
-    suspend fun load(category: String, page: Int, pageSize: Int): HistoryPage = withContext(Dispatchers.IO) {
+    /**
+     * Cache riwayat MaxAdz per kategori. Auto-refresh (tiap10 detik) memakai
+     * cache ini agar tidak memanggil daftar (pemindaian semua akun aktif)
+     * terlalu sering ke MaxAdz — memicu rate limit "terlalu banyak permintaan"
+     * yang membuat generate ikut ditolak. Muat ulang manual tetap segar.
+     */
+    private const val MAXADZ_TTL_MS = 120_000L
+    private val maxadzCache = HashMap<String, Pair<Long, List<HistoryEntry>>>()
+
+    suspend fun load(
+        category: String,
+        page: Int,
+        pageSize: Int,
+        /** false = auto-refresh (boleh pakai cache MaxAdz); true = muat ulang manual. */
+        refreshMaxAdz: Boolean = true
+    ): HistoryPage = withContext(Dispatchers.IO) {
         val token = AuthRepository.currentAccessToken()
             ?: error("Sesi login berakhir. Silakan login kembali.")
         val userId = AuthRepository.currentUserId()
@@ -347,12 +362,29 @@ private object GenerationHistoryRepository {
             }
         }
         // ---- Riwayat MaxAdz digabung sesuai kategori (image/video) ----
-        // Diambil langsung dari server MaxAdz (digabung semua akun aktif).
-        // Gagal / bukan pelanggan (403) → daftar tetap tampil tanpa entri MaxAdz.
+        // Auto-refresh memakai cache TTL2 menit; muat ulang manual selalu segar.
+        // Gagal / bukan pelanggan (403) → pakai cache lama bila ada.
         val maxadzEntries = if (category == "image" || category == "video") {
-            runCatching {
-                MaxAdzRepository.list(pageNum = 1, pageSize = 50, type = if (category == "image") 1 else 2)
-            }.getOrDefault(emptyList()).map { it.toHistoryEntry(category) }
+            val cached = synchronized(maxadzCache) { maxadzCache[category] }
+            val cacheFresh = cached != null && System.currentTimeMillis() - cached.first < MAXADZ_TTL_MS
+            if (!refreshMaxAdz && cacheFresh && cached != null) {
+                cached.second
+            } else {
+                val fetched = runCatching {
+                    MaxAdzRepository.list(pageNum = 1, pageSize = 50, type = if (category == "image") 1 else 2)
+                        .map { it.toHistoryEntry(category) }
+                }.getOrNull()
+                when {
+                    fetched != null -> {
+                        synchronized(maxadzCache) {
+                            maxadzCache[category] = System.currentTimeMillis() to fetched
+                        }
+                        fetched
+                    }
+                    cached != null -> cached.second // gagal → data terakhir lebih baik daripada kosong
+                    else -> emptyList()
+                }
+            }
         } else emptyList()
         val pageEntries = if (page == 1 && maxadzEntries.isNotEmpty()) {
             // Akun MaxAdz ganda bisa mengembalikan record yang sama dua kali →
@@ -548,7 +580,9 @@ fun GenerationHistoryScreen(
             kotlinx.coroutines.delay(AUTO_REFRESH_MS)
             if (loading) continue
             if (lifecycle != null && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) continue
-            runCatching { GenerationHistoryRepository.load(category, page, pageSize) }
+            // Auto-refresh: riwayat MaxAdz boleh dari cache (TTL) — jangan
+            // memanggil pemindaian semua akun tiap10 detik (anti rate limit).
+            runCatching { GenerationHistoryRepository.load(category, page, pageSize, refreshMaxAdz = false) }
                 .onSuccess {
                     entries = it.items
                     total = it.total
