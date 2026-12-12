@@ -2117,18 +2117,31 @@ private fun Toast(context: Context, message: String) {
 
 /** Kartu "MAXADZ" di halaman Generate (di bawah FREEBEAT MUSIC). */
 @Composable
-fun MaxAdzEntryCard(onClick: () -> Unit, locked: Boolean = false) {
+fun MaxAdzEntryCard(
+    onClick: () -> Unit,
+    locked: Boolean = false,
+    active: Boolean = true,
+    maintenance: Boolean = false,
+    maintenanceMessage: String = "",
+    info: String = ""
+) {
+    val accent = when {
+        !active -> Color(0xFF6B6B75)
+        maintenance -> Color(0xFFFFC46B)
+        locked -> Color(0xFFFF3038)
+        else -> MzAccent
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF241608), Color(0xFF2A1509), Color(0xFF14100B))))
-            .border(1.dp, Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B), Color(0xFFFFB454))), RoundedCornerShape(10.dp))
-            .clickable { onClick() }
+            .border(1.dp, Brush.linearGradient(listOf(accent, Color(0xFFFF5E2B), Color(0xFFFFB454))), RoundedCornerShape(10.dp))
+            .clickable(enabled = active) { onClick() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier.size(22.dp).clip(RoundedCornerShape(6.dp))
-                .background(Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B)))),
+                .background(Brush.linearGradient(listOf(accent, Color(0xFFFF5E2B)))),
             contentAlignment = Alignment.Center
         ) { Icon(Icons.Default.Movie, null, tint = Color.White, modifier = Modifier.size(14.dp)) }
         Spacer(Modifier.width(8.dp))
@@ -2136,20 +2149,40 @@ fun MaxAdzEntryCard(onClick: () -> Unit, locked: Boolean = false) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("MAXADZ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
+                val badge = when {
+                    !active -> "NONAKTIF"
+                    maintenance -> "PERAWATAN"
+                    locked -> "PREMIUM"
+                    else -> "BETA"
+                }
                 Text(
-                    if (locked) "PREMIUM" else "BETA",
+                    badge,
                     color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
                     modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(if (locked) Color(0xFFFF3038) else MzAccent)
+                        .background(accent)
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
             Text(
-                if (locked) "Khusus pelanggan paket — lihat paket langganan"
-                else "Video & gambar iklan AI dari prompt dan foto referensi",
-                color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
+                when {
+                    !active -> "MaxAdz sedang dinonaktifkan"
+                    maintenance -> maintenanceMessage.trim().ifBlank { "Sedang dalam perawatan — kembali sebentar lagi" }
+                    locked -> "Khusus pelanggan paket — lihat paket langganan"
+                    info.isNotBlank() -> info.trim()
+                    else -> "Video & gambar iklan AI dari prompt dan foto referensi"
+                },
+                color = if (maintenance && active) Color(0xFFFFC46B) else Color.White.copy(alpha = 0.65f),
+                fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
         }
-        Text(if (locked) "PAKET  ›" else "BUKA  ›", color = MzAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(
+            when {
+                !active -> "NONAKTIF  ›"
+                maintenance -> "PERAWATAN  ›"
+                locked -> "PAKET  ›"
+                else -> "BUKA  ›"
+            },
+            color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold
+        )
     }
 }

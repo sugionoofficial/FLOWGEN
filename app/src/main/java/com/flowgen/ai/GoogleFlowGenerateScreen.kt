@@ -97,7 +97,18 @@ fun GoogleFlowGenerateScreen(
     onRequireSubscription: () -> Unit = {},
     onOpenFreebeat: () -> Unit = {},
     onOpenMaxAdz: () -> Unit = {},
-    premiumUnlocked: Boolean = true
+    premiumUnlocked: Boolean = true,
+    googleFlowInfo: String = "",
+    googleFlowMaintenance: Boolean = false,
+    googleFlowMaintenanceMessage: String = "",
+    freebeatInfo: String = "",
+    freebeatActive: Boolean = true,
+    freebeatMaintenance: Boolean = false,
+    freebeatMaintenanceMessage: String = "",
+    maxAdzInfo: String = "",
+    maxAdzActive: Boolean = true,
+    maxAdzMaintenance: Boolean = false,
+    maxAdzMaintenanceMessage: String = ""
 ) {
     val context = LocalContext.current
     val generateStatus by produceState<FlowGenerateStatusStore.Status?>(null) {
@@ -129,7 +140,18 @@ fun GoogleFlowGenerateScreen(
             onRequireSubscription = onRequireSubscription,
             onOpenFreebeat = onOpenFreebeat,
             onOpenMaxAdz = onOpenMaxAdz,
-            premiumUnlocked = premiumUnlocked
+            premiumUnlocked = premiumUnlocked,
+            googleFlowInfo = googleFlowInfo,
+            googleFlowMaintenance = googleFlowMaintenance,
+            googleFlowMaintenanceMessage = googleFlowMaintenanceMessage,
+            freebeatInfo = freebeatInfo,
+            freebeatActive = freebeatActive,
+            freebeatMaintenance = freebeatMaintenance,
+            freebeatMaintenanceMessage = freebeatMaintenanceMessage,
+            maxAdzInfo = maxAdzInfo,
+            maxAdzActive = maxAdzActive,
+            maxAdzMaintenance = maxAdzMaintenance,
+            maxAdzMaintenanceMessage = maxAdzMaintenanceMessage
         )
         FlowGenerateStatusOverlay(
             status = generateStatus,
@@ -249,13 +271,37 @@ private fun GoogleFlowGenerateContent(
     onRequireSubscription: () -> Unit,
     onOpenFreebeat: () -> Unit,
     onOpenMaxAdz: () -> Unit,
-    premiumUnlocked: Boolean = true
+    premiumUnlocked: Boolean = true,
+    googleFlowInfo: String = "",
+    googleFlowMaintenance: Boolean = false,
+    googleFlowMaintenanceMessage: String = "",
+    freebeatInfo: String = "",
+    freebeatActive: Boolean = true,
+    freebeatMaintenance: Boolean = false,
+    freebeatMaintenanceMessage: String = "",
+    maxAdzInfo: String = "",
+    maxAdzActive: Boolean = true,
+    maxAdzMaintenance: Boolean = false,
+    maxAdzMaintenanceMessage: String = ""
 ) {
     // Tombol USE di History langsung membuka workspace Google Flow.
     var showFlowWorkspace by remember { mutableStateOf(FlowReuse.pending != null) }
+    var showMaintenance by remember { mutableStateOf(false) }
     val pendingReuse = FlowReuse.pending
     LaunchedEffect(pendingReuse) {
-        if (pendingReuse != null && enabled) showFlowWorkspace = true
+        if (pendingReuse != null && enabled && !googleFlowMaintenance) showFlowWorkspace = true
+    }
+
+    // Maintenance Google Flow: tampilan premium, workspace tidak bisa dibuka.
+    if (showMaintenance) {
+        FeatureMaintenanceScreen(
+            featureName = "Google Flow",
+            message = googleFlowMaintenanceMessage,
+            accent = listOf(Color(0xFFFFC46B), Color(0xFFFF8A3D)),
+            onBack = { showMaintenance = false },
+            padding = padding
+        )
+        return
     }
 
     if (!showFlowWorkspace) {
@@ -291,23 +337,72 @@ private fun GoogleFlowGenerateContent(
                 color = GenerateMuted, fontSize = 11.sp
             )
             Card(
-                modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { showFlowWorkspace = true },
+                modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) {
+                    if (googleFlowMaintenance) showMaintenance = true else showFlowWorkspace = true
+                },
                 colors = CardDefaults.cardColors(containerColor = GeneratePanel),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, tint = GenerateAccent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.PlayArrow, null, tint = if (googleFlowMaintenance && enabled) Color(0xFFFFC46B) else GenerateAccent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("GOOGLE FLOW", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(if (!enabled) "Google Flow sedang dinonaktifkan" else if (!hasActiveSubscription) "GRATIS • Generate gambar & video dengan 1 akun" else "Generate Image & Generate Video", color = GenerateMuted, fontSize = 10.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("GOOGLE FLOW", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            if (enabled && googleFlowMaintenance) {
+                                Spacer(Modifier.size(6.dp))
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(50))
+                                        .background(Color(0xFFFFC46B))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) { Text("PERAWATAN", color = Color(0xFF14100B), fontSize = 7.sp, fontWeight = FontWeight.Black) }
+                            }
+                        }
+                        Text(
+                            when {
+                                !enabled -> "Google Flow sedang dinonaktifkan"
+                                googleFlowMaintenance -> googleFlowMaintenanceMessage.trim()
+                                    .ifBlank { "Sedang dalam perawatan — kembali sebentar lagi" }
+                                googleFlowInfo.isNotBlank() -> googleFlowInfo.trim()
+                                !hasActiveSubscription -> "GRATIS • Generate gambar & video dengan 1 akun"
+                                else -> "Generate Image & Generate Video"
+                            },
+                            color = if (enabled && googleFlowMaintenance) Color(0xFFFFC46B) else GenerateMuted,
+                            fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text("BUKA  ›", color = GenerateAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        when {
+                            !enabled -> "NONAKTIF  ›"
+                            googleFlowMaintenance -> "PERAWATAN  ›"
+                            else -> "BUKA  ›"
+                        },
+                        color = when {
+                            !enabled -> GenerateMuted
+                            googleFlowMaintenance -> Color(0xFFFFC46B)
+                            else -> GenerateAccent
+                        },
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold
+                    )
                 }
             }
-            FreebeatEntryCard(onClick = onOpenFreebeat, locked = !premiumUnlocked)
+            FreebeatEntryCard(
+                onClick = onOpenFreebeat,
+                locked = !premiumUnlocked,
+                active = freebeatActive,
+                maintenance = freebeatMaintenance,
+                maintenanceMessage = freebeatMaintenanceMessage,
+                info = freebeatInfo
+            )
             Spacer(Modifier.height(6.dp))
-            MaxAdzEntryCard(onClick = onOpenMaxAdz, locked = !premiumUnlocked)
+            MaxAdzEntryCard(
+                onClick = onOpenMaxAdz,
+                locked = !premiumUnlocked,
+                active = maxAdzActive,
+                maintenance = maxAdzMaintenance,
+                maintenanceMessage = maxAdzMaintenanceMessage,
+                info = maxAdzInfo
+            )
         }
         return
     }
