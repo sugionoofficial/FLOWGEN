@@ -1,11 +1,11 @@
 {
-  "versionCode": 176,
-  "versionName": "0.5.63",
+  "versionCode": 177,
+  "versionName": "0.5.64",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center kini punya halaman Fitur & Maintenance: kelola informasi kartu dan status maintenance untuk Google Flow, Freebeat Music, dan MaxAdz langsung dari aplikasi. Saat maintenance aktif, pengguna melihat tampilan perawatan premium dan fitur tidak bisa dibuka; kartu nonaktif menjadi tidak bisa diklik. Informasi fitur yang diedit admin tampil di halaman Generate tanpa perlu pembaruan aplikasi.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.63/flowgen-0.5.63.apk",
-  "sha256": "7a31123527359155acc8545409393ac24b5fa5012b801ae0387d77684f7ad05b",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.63",
-  "updatedAt": "2026-12-12T17:03:44Z"
+  "releaseNotes": "Perbaikan error MaxAdz \"terlalu banyak permintaan\" saat membuka layar Generate. Server kini menyimpan cache untuk konfigurasi model, poin, kategori template, dan riwayat (hingga30 menit), sehingga membuka layar MaxAdz tidak lagi memicu puluhan permintaan sekaligus dan tetap menampilkan data terakhir selama masa pembatasan. Aplikasi juga memakai konfigurasi terakhir (maks15 menit) bila server sedang membatasi, sehingga form generate tetap tampil. Generate, unggah, dan pemantauan status tetap berjalan langsung tanpa ditahan cache.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.64/flowgen-0.5.64.apk",
+  "sha256": "852cf86b6abeffd7303c4189c89b5302dddc4b5e618a0142e5dafe49dd54edaa",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.64",
+  "updatedAt": "2026-12-12T17:59:09Z"
 }
