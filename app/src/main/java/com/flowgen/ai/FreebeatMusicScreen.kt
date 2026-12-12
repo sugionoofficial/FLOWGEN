@@ -711,17 +711,30 @@ private fun MusicGeneratingCard(startedAt: Long, modelName: String) {
 
 /** Kartu "FREEBEAT MUSIC" di halaman Generate (di bawah GOOGLE FLOW). */
 @Composable
-fun FreebeatEntryCard(onClick: () -> Unit, locked: Boolean = false) {
+fun FreebeatEntryCard(
+    onClick: () -> Unit,
+    locked: Boolean = false,
+    active: Boolean = true,
+    maintenance: Boolean = false,
+    maintenanceMessage: String = "",
+    info: String = ""
+) {
+    val accent = when {
+        !active -> Color(0xFF6B6B75)
+        maintenance -> Color(0xFFFFC46B)
+        locked -> Color(0xFFFF3038)
+        else -> FreebeatPink
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF241536), Color(0xFF2A1022), Color(0xFF0F2229))))
-            .border(1.dp, Brush.linearGradient(listOf(FreebeatPurple, FreebeatPink, FreebeatCyan)), RoundedCornerShape(10.dp))
-            .clickable { onClick() }
+            .border(1.dp, Brush.linearGradient(listOf(accent, FreebeatPurple, FreebeatCyan)), RoundedCornerShape(10.dp))
+            .clickable(enabled = active) { onClick() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(FreebeatPink, FreebeatPurple))),
+            Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(accent, FreebeatPurple))),
             contentAlignment = Alignment.Center
         ) { Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(14.dp)) }
         Spacer(Modifier.size(8.dp))
@@ -729,20 +742,40 @@ fun FreebeatEntryCard(onClick: () -> Unit, locked: Boolean = false) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("FREEBEAT MUSIC", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
+                val badge = when {
+                    !active -> "NONAKTIF"
+                    maintenance -> "PERAWATAN"
+                    locked -> "PREMIUM"
+                    else -> "NEW"
+                }
                 Text(
-                    if (locked) "PREMIUM" else "NEW",
+                    badge,
                     color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black,
                     modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(if (locked) Color(0xFFFF3038) else FreebeatPink)
+                        .background(accent)
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
             Text(
-                if (locked) "Khusus pelanggan paket — lihat paket langganan"
-                else "Generate lagu AI — vokal, lirik & instrumental",
-                color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp
+                when {
+                    !active -> "Freebeat Music sedang dinonaktifkan"
+                    maintenance -> maintenanceMessage.trim().ifBlank { "Sedang dalam perawatan — kembali sebentar lagi" }
+                    locked -> "Khusus pelanggan paket — lihat paket langganan"
+                    info.isNotBlank() -> info.trim()
+                    else -> "Generate lagu AI — vokal, lirik & instrumental"
+                },
+                color = if (maintenance && active) Color(0xFFFFC46B) else Color.White.copy(alpha = 0.65f),
+                fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
         }
-        Text(if (locked) "PAKET  ›" else "BUKA  ›", color = FreebeatPink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(
+            when {
+                !active -> "NONAKTIF  ›"
+                maintenance -> "PERAWATAN  ›"
+                locked -> "PAKET  ›"
+                else -> "BUKA  ›"
+            },
+            color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold
+        )
     }
 }
