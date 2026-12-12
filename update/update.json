@@ -1,11 +1,11 @@
 {
-  "versionCode": 172,
-  "versionName": "0.5.59",
+  "versionCode": 173,
+  "versionName": "0.5.60",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Motion saat Flow mengunci durasi berdasarkan video referensi, misalnya 9 detik dengan 27 kredit meskipun target tugas 10 detik. Aplikasi tidak lagi menerima durasi lain secara diam-diam lalu gagal memverifikasi. Dialog menampilkan durasi diminta, durasi Flow, parameter dan biaya sebenarnya serta peringatan bahwa model tidak ditampilkan; hanya persetujuan eksplisit yang mengizinkan satu Generate. Durasi disetujui dicatat terpisah dari permintaan awal. Pemeriksaan x1, referensi, batas durasi, biaya, masa berlaku dan satu kali kirim tetap aktif. Inspeksi menyertakan versi APK dan alasan pemeriksaan durasi. 105 uji Flow, 31 uji TikTok dan 21 uji kebijakan persetujuan lulus; tidak ada pengujian generasi berbayar atau perubahan backend.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.59/flowgen-0.5.59.apk",
-  "sha256": "fa799fc0e3126070a54fa49519c266b2e516119b72aade0acd2f67b6a7dd09e5",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.59",
-  "updatedAt": "2026-12-11T19:05:51Z"
+  "releaseNotes": "Perbaikan error \"terlalu banyak permintaan\" dari MaxAdz saat generate dan membuka riwayat. Fungsi server MaxAdz kini menyimpan cache riwayat selama60 detik dan berhenti memanggil MaxAdz selama60 detik ketika dibatasi, sehingga auto-refresh halaman riwayat tidak lagi membanjiri MaxAdz dengan permintaan tiap10 detik. Pemuatan riwayat pada aplikasi juga memakai cache2 menit, sedangkan tombol Muat ulang tetap memaksa data terbaru. Aksi generate, perkiraan biaya dan pemantauan status tetap diteruskan langsung tanpa ditahan cache. Setelah masa pembatasan selesai, generate kembali normal tanpa perlu menunggu lama.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.60/flowgen-0.5.60.apk",
+  "sha256": "83d8c8099bc51f803a7549bffa2bdfc3ecc04faae7daaf7d249e2913f765a674",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.60",
+  "updatedAt": "2026-12-12T03:57:07Z"
 }
