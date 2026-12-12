@@ -155,12 +155,16 @@ object RemoteConfigRepository {
         }
     }
 
-    suspend fun fetch(): RemoteFeatureConfig = withContext(Dispatchers.IO) {
+    /**
+     * Versi ketat: null bila tidak terbaca (tanpa sesi / jaringan gagal) supaya
+     * pemanggil bisa MEMPERTAHANKAN config lama, bukan men-reset ke default.
+     */
+    suspend fun fetchOrNull(): RemoteFeatureConfig? = withContext(Dispatchers.IO) {
         val token = AuthRepository.currentAccessToken()
-            ?: return@withContext RemoteFeatureConfig()
+            ?: return@withContext null
         val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
         if (!baseUrl.startsWith("https://") || BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) {
-            return@withContext RemoteFeatureConfig()
+            return@withContext null
         }
 
         val encodedKey = URLEncoder.encode("feature_flags", Charsets.UTF_8.name())
@@ -175,14 +179,17 @@ object RemoteConfigRepository {
             setRequestProperty("Cache-Control", "no-cache")
         }
         try {
-            if (connection.responseCode !in 200..299) return@withContext RemoteFeatureConfig()
+            if (connection.responseCode !in 200..299) return@withContext null
             val rows = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
             val flags = rows.optJSONObject(0)?.optJSONObject("value") ?: JSONObject()
             parseFeatureFlags(flags)
         } catch (_: Exception) {
-            RemoteFeatureConfig()
+            null
         } finally {
             connection.disconnect()
         }
     }
+
+    /** Config untuk startup: bila gagal, default aman dipakai. */
+    suspend fun fetch(): RemoteFeatureConfig = fetchOrNull() ?: RemoteFeatureConfig()
 }
