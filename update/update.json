@@ -1,11 +1,11 @@
 {
-  "versionCode": 174,
-  "versionName": "0.5.61",
+  "versionCode": 175,
+  "versionName": "0.5.62",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan penting untuk tugas Google Flow Video Gerakan: sebelumnya durasi yang ditampilkan panel (misalnya8 detik, tampilan awal sebelum bahan terpasang) membuat tugas gagal sebelum referensi diunggah, sehingga video gerakan tidak pernah terkirim ke Flow. Kini referensi diunggah terlebih dahulu, lalu durasi diverifikasi ulang secara ketat setelah bahan terpasang — generate tetap diblokir bila durasi tidak sesuai, tidak ada pengisian durasi senyap. Tugas non-motion dan alur yang sudah berjalan tidak berubah.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.61/flowgen-0.5.61.apk",
-  "sha256": "fdf8093b831f14a6b4f0b0dabc1d3e421600aca40818edf7dfbd2e5db71b52d1",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.61",
-  "updatedAt": "2026-12-12T10:20:06Z"
+  "releaseNotes": "Perbaikan tampilan saat generate Google Flow: kotak tempat mengetik prompt (query box) kadang tetap terbuka sehingga keyboard ikut muncul selama proses automation berjalan. Kini editor otomatis dilepas fokusnya setelah prompt dimasukkan, setelah teks prompt dipulihkan, dan tepat sebelum tombol Generate diperiksa sehingga query box tidak lagi tertinggal terbuka. Tidak ada perubahan pada hasil generate atau alur tugas.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.62/flowgen-0.5.62.apk",
+  "sha256": "9a30c4e19ad2f89bc5873c2bb25c65e15c026ea80c8fb754ddd349a1808c6ec4",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.62",
+  "updatedAt": "2026-12-12T13:48:28Z"
 }
