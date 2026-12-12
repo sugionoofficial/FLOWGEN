@@ -348,6 +348,7 @@ private fun FlowGenRoot(
                 FlowGenApp(
                     profile = profile,
                     remoteConfig = remoteConfig,
+                    onConfigRefreshed = { remoteConfig = it },
                     accountError = accountError,
                     update = update,
                     updateAvailable = update != null,
@@ -923,6 +924,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 private fun FlowGenApp(
     profile: UserProfile?,
     remoteConfig: RemoteFeatureConfig,
+    onConfigRefreshed: (RemoteFeatureConfig) -> Unit,
     accountError: String?,
     update: AppUpdate?,
     updateAvailable: Boolean,
@@ -1131,7 +1133,7 @@ private fun FlowGenApp(
                         // langsung terpakai tanpa restart aplikasi. Gagal jaringan →
                         // config lama tetap dipakai (fetchOrNull).
                         LaunchedEffect(Unit) {
-                            RemoteConfigRepository.fetchOrNull()?.let { remoteConfig = it }
+                            RemoteConfigRepository.fetchOrNull()?.let { onConfigRefreshed(it) }
                         }
                         CreateScreen(
                             padding,
