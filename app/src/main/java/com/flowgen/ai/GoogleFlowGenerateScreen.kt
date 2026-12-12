@@ -445,6 +445,8 @@ private fun GoogleFlowGenerateContent(
     var motionUrlDownloading by remember { mutableStateOf<String?>(null) }
     var motionStartMs by remember { mutableStateOf(0L) }
     var motionLengthMs by remember { mutableStateOf(0L) }
+    // Rincian gerakan per detik (opsional): satu baris per beat → prompt timeline.
+    var motionBeats by remember { mutableStateOf("") }
     // Hasil "POTONG VIDEO": file potongan yang dikirim ke Google Flow.
     var motionCut by remember { mutableStateOf<FlowMotion.Prepared?>(null) }
     var motionCutProgress by remember { mutableStateOf(0f) }
@@ -987,6 +989,27 @@ private fun GoogleFlowGenerateContent(
                                 colors = SwitchDefaults.colors(checkedTrackColor = GenerateAccent)
                             )
                         }
+                        OutlinedTextField(
+                            value = motionBeats,
+                            onValueChange = { motionBeats = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("DETAIL GERAKAN PER DETIK (OPSIONAL)", fontSize = 9.sp) },
+                            placeholder = {
+                                Text(
+                                    "satu baris per detik/beat, mis.:\nberdiri tegak\nangkat tangan kanan\nputar badan ke kiri",
+                                    fontSize = 9.sp
+                                )
+                            },
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                            minLines = 2,
+                            maxLines = 6,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        Text(
+                            "Baris otomatis dibagi rata sepanjang durasi klip; boleh juga semua baris diawali rentang eksplisit (0-2s: …). Hasilnya jadi timeline per detik yang mengikuti gerakan video referensi.",
+                            color = GenerateMuted,
+                            fontSize = 8.sp
+                        )
                         Button(
                             onClick = { imageReferencePicker.launch(arrayOf("image/*")) },
                             modifier = Modifier.fillMaxWidth().height(30.dp),
@@ -1159,7 +1182,12 @@ private fun GoogleFlowGenerateContent(
                         val imgNames = imgIdx.map { referenceNames[it] }
                         val location = if (imgIdx.isNotEmpty()) motionLocation else FlowMotion.Location.VIDEO
                         val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
-                        val finalPrompt = (prompt.trim() + " " + directive).trim()
+                        // Timeline per detik (beat user, opsional) + sinkronisasi durasi klip —
+                        // membuat Flow mengikuti gerakan referensi detik demi detik.
+                        val clipSec = ((if (motionLengthMs > 0L) motionLengthMs else videoDuration * 1000L) / 1000L)
+                            .toInt().coerceAtLeast(1)
+                        val timeline = FlowMotion.timelinePrompt(clipSec, motionBeats.lines())
+                        val finalPrompt = (prompt.trim() + " " + timeline + " " + directive).trim()
                         val keepAudio = motionKeepAudio
                         val cutStart = motionStartMs
                         val cutLen = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L

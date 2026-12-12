@@ -430,6 +430,47 @@ object FlowMotion {
     enum class Location { VIDEO, IMAGE }
 
     /**
+     * Timeline gerakan PER DETIK untuk prompt Motion Control — Google Flow.
+     *
+     * Satu baris beat; dua mode:
+     * - **Semua baris berawal rentang eksplisit** (`0-2s: berjalan`) → rentang dipakai apa adanya.
+     * - **Selain itu** → baris dibagi rata sepanjang durasi klip [clipSeconds]
+     *   (satu baris per detik bila jumlah baris = durasi; rentang eksplisit yang
+     *   tercampur dibuang supaya tidak dobel).
+     *
+     * Tanpa baris → hanya kalimat sinkronisasi durasi. Semua teks Inggris,
+     * netral kebijakan (tanpa kata person/face/identity/voice/lip sync).
+     */
+    fun timelinePrompt(clipSeconds: Int, beats: List<String>): String {
+        val dur = clipSeconds.coerceAtLeast(1)
+        val lines = beats.map { it.trim() }.filter { it.isNotEmpty() }
+        val sync = "Stay in perfect sync with @video1: every second of the $dur-second output " +
+            "must mirror the same second of @video1 from start to finish."
+        if (lines.isEmpty()) return sync
+        val range = Regex("""^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*s?\s*[:.-]?\s+(.+)$""")
+        val parsed = lines.map { l -> range.find(l)?.let { m ->
+            Triple(m.groupValues[1].toDouble(), m.groupValues[2].toDouble(), m.groupValues[3].trim())
+        } }
+        val body = if (parsed.all { it != null }) {
+            parsed.filterNotNull().joinToString(" ") { (a, b, t) -> "[${fmtT(a)}s - ${fmtT(b)}s] $t." }
+        } else {
+            val n = lines.size
+            lines.mapIndexed { i, raw ->
+                val t = range.find(raw)?.groupValues?.get(3)?.trim() ?: raw
+                val a = i * dur.toDouble() / n
+                val b = (i + 1) * dur.toDouble() / n
+                "[${fmtT(a)}s - ${fmtT(b)}s] $t."
+            }.joinToString(" ")
+        }
+        return "Second-by-second motion timeline of @video1 (total ${dur}s): $body $sync"
+    }
+
+    /** Format angka detik tanpa locale (1 → "1", 1.666 → "1.7"). */
+    private fun fmtT(v: Double): String =
+        if (v == v.toLong().toDouble()) v.toLong().toString()
+        else String.format(java.util.Locale.US, "%.1f", v)
+
+    /**
      * Prompt Motion berkualitas (bahasa Inggris, netral kebijakan — tanpa kata
      * person/face/identity/voice/lip sync). Gerakan & kamera SELALU dari @video1;
      * lokasi/latar dari @video1 atau dari foto karakter sesuai [location].
