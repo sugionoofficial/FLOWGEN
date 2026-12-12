@@ -167,6 +167,18 @@ test('actual settings script selects Omni 1.2 role=option, verifies drawer label
   assert.equal(p.w.__flowgenTaskSettingsVerified.modelKey, 'omni1.2flash');
   assert.equal(p.generate(), 'GENERATE_CLICKED'); assert.equal(p.generate(), 'ALREADY_CLICKED'); assert.equal(p.sends(), 1);
 });
+test('Generate gate releases a still-focused prompt query box before clicking', () => {
+  // Kotak tempat mengetik (query) tidak boleh tetap fokus/terbuka saat Generate.
+  const p = drawer();
+  assert.equal(p.run().at(-1), 'SETTINGS_VERIFIED');
+  const query = p.$('[role="textbox"][contenteditable="true"]');
+  query.setAttribute('tabindex', '-1');
+  query.focus();
+  assert.equal(p.w.document.activeElement, query);
+  assert.equal(p.generate(), 'GENERATE_CLICKED');
+  assert.notEqual(p.w.document.activeElement, query, 'query box masih fokus setelah Generate');
+  assert.equal(p.sends(), 1);
+});
 test('same flow supports Indonesian model-trigger label and unclassed linked popup', () => {
   const p = drawer({ triggerLabel: 'Pilih model', menuAttrs: 'class="new-popup"' });
   assert.equal(p.run().at(-1), 'SETTINGS_VERIFIED'); assert.equal(p.generate(), 'GENERATE_CLICKED');
