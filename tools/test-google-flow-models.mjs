@@ -569,6 +569,41 @@ test('Motion can still select a real 10s control and verify the actual updated s
   assert.equal(p.run(referenceTask).at(-1), 'SETTINGS_VERIFIED'); assert.equal(p.video.proposal(), null);
   assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED'); assert.equal(p.sends(), 1);
 });
+test('pre-upload Motion defers an unreadable panel duration to after reference upload instead of failing', () => {
+  // Skenario pengguna nyata: ringkasan Flow masih menampilkan durasi awal (8s)
+  // karena video gerakan BELUM terunggah — tugas tidak boleh gagal sebelum bahan.
+  const p = drawer({ current: wanted }); attachMotionFixture(p);
+  p.w.__flowgenReferencesVerified = false; // pra-unggah: referensi belum terverifikasi
+  p.$('#settings').innerHTML = summary.replace('10s', '8s');
+  const codes = p.run({ ...referenceTask, prepareMotion: true });
+  assert.equal(codes.at(-1), 'MOTION_SETTINGS_PREPARED', codes.join('\n'));
+  assert.equal(p.w.__flowgenSettingsState.durationAccepted, undefined);
+  assert.equal(p.w.__flowgenTaskSettingsVerified, undefined);
+  assert.equal(p.sends(), 0);
+});
+test('pre-upload Motion with a stale checked10s option prepares instead of polling to a false failure', () => {
+  const p = drawer({ current: wanted }); attachMotionFixture(p);
+  p.w.__flowgenReferencesVerified = false; // pra-unggah: referensi belum terverifikasi
+  p.$('#settings').innerHTML = summary.replace('10s', '8s');
+  p.open();
+  p.$('#panel').insertAdjacentHTML('beforeend', '<button role="radio" aria-checked="true">10s</button>');
+  const codes = p.run({ ...referenceTask, prepareMotion: true });
+  assert.equal(codes.at(-1), 'MOTION_SETTINGS_PREPARED', codes.join('\n'));
+  assert.ok(codes.length < 24, codes.join('\n'));
+  assert.equal(p.sends(), 0);
+});
+test('a deferred Motion duration is re-checked strictly after the reference upload', () => {
+  const p = drawer({ current: wanted }); attachMotionFixture(p);
+  p.w.__flowgenReferencesVerified = false; // pra-unggah: referensi belum terverifikasi
+  p.$('#settings').innerHTML = summary.replace('10s', '8s');
+  assert.equal(p.run({ ...referenceTask, prepareMotion: true }).at(-1), 'MOTION_SETTINGS_PREPARED');
+  // Sesi berikutnya: motionSettingsPrepared=true → prepareMotionJson=false dan
+  // referensi sudah terverifikasi; ringkasan tetap8s → durasi gagal keras.
+  p.w.__flowgenReferencesVerified = true;
+  const codes = p.run({ ...referenceTask, prepareMotion: false });
+  assert.equal(codes.at(-1), 'MOTION_DURATION_UNVERIFIED', codes.join('\n'));
+  assert.equal(p.sends(), 0);
+});
 test('inline Motion without readable duration cannot silently claim a ten-second task', () => {
   const p = page(composer(`<button aria-haspopup="menu">${wanted}</button><button><mat-icon>crop_9_16</mat-icon></button><button>x1</button>`));
   assert.equal(p.run(referenceTask).at(-1), 'MOTION_DURATION_UNVERIFIED'); assert.equal(p.sends(), 0);

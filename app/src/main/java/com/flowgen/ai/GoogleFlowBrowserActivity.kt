@@ -4739,7 +4739,13 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 const sumModeOk = !wantedVideoMode || !!S.modeAccepted;
                 const panelOpen = radios.length > 0 || !!modelMenuEl || !!familyBtn || !!backdrop || settings.getAttribute('aria-expanded') === 'true'
                   || popupOptions.length > 0;
-                if (sumModeOk && (sumModelOk || preparingWithoutModel) && (sumRatioOk || S.ratioAccepted) && sumResOk && (sumDurOk || (!motion && S.durationAccepted)) && sumOutOk) {
+                // Motion pra-unggah referensi: durasi di panel masih tampilan awal
+                // Flow (bahan belum terpasang, jadi belum terkunci). Jangan gagalkan
+                // tugas di sini — loloskan ke MOTION_SETTINGS_PREPARED agar video
+                // gerakan terunggah dulu; durasi diverifikasi ulang secara KETAT
+                // setelah bahan terpasang (prepareMotion kini false, blok durasi
+                // di bawah berlaku penuh termasuk kegagalan Motion tanpa fallback).
+                if (sumModeOk && (sumModelOk || preparingWithoutModel) && (sumRatioOk || S.ratioAccepted) && sumResOk && (sumDurOk || (!motion && S.durationAccepted) || prepareMotion) && sumOutOk) {
                   if (panelOpen) {
                     if ((S.closeTries || 0) >= 6) return 'MODEL_SELECTION_UNVERIFIED';
                     S.closeTries = (S.closeTries || 0) + 1;
