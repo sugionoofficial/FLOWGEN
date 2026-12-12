@@ -316,6 +316,14 @@ private fun FlowGenRoot(
         }
     }
 
+    // Fitur remote (info / maintenance / aktif) ikut disegarkan saat app kembali
+    // dari latar belakang — perubahan Admin Center terbawa tanpa restart. Gagal
+    // jaringan → config lama tetap dipakai (fetchOrNull).
+    LaunchedEffect(appResumed, signedIn, checkingSession) {
+        if (!appResumed || !signedIn || checkingSession) return@LaunchedEffect
+        RemoteConfigRepository.fetchOrNull()?.let { remoteConfig = it }
+    }
+
     // Email + credit of every Google Flow account are refreshed periodically in
     // the background (invisible WebView per account process) while FLOWGEN is open.
     LaunchedEffect(appResumed, signedIn) {
@@ -340,6 +348,7 @@ private fun FlowGenRoot(
                 FlowGenApp(
                     profile = profile,
                     remoteConfig = remoteConfig,
+                    onConfigRefreshed = { remoteConfig = it },
                     accountError = accountError,
                     update = update,
                     updateAvailable = update != null,
@@ -915,6 +924,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 private fun FlowGenApp(
     profile: UserProfile?,
     remoteConfig: RemoteFeatureConfig,
+    onConfigRefreshed: (RemoteFeatureConfig) -> Unit,
     accountError: String?,
     update: AppUpdate?,
     updateAvailable: Boolean,
@@ -1117,17 +1127,26 @@ private fun FlowGenApp(
             } else {
                 when (selectedTab) {
                     Tab.Dashboard -> HomeScreen(padding, remoteConfig, profile?.userId)
-                    Tab.Generate -> CreateScreen(
-                        padding,
-                        onStartGoogleFlowGeneration,
-                        remoteConfig,
-                        updateAvailable = updateAvailable,
-                        onUpdateClick = onUpdateClick,
-                        hasActiveSubscription = hasActiveSubscription,
-                        premiumUnlocked = premiumUnlocked,
-                        onRequireSubscription = { showSubscriptionGate = true },
-                        onOpenHistory = { selectedTab = Tab.History }
-                    )
+                    Tab.Generate -> {
+                        // Config remote (info / maintenance / aktif) diambil ulang
+                        // setiap halaman Generate dibuka: perubahan Admin Center
+                        // langsung terpakai tanpa restart aplikasi. Gagal jaringan →
+                        // config lama tetap dipakai (fetchOrNull).
+                        LaunchedEffect(Unit) {
+                            RemoteConfigRepository.fetchOrNull()?.let { onConfigRefreshed(it) }
+                        }
+                        CreateScreen(
+                            padding,
+                            onStartGoogleFlowGeneration,
+                            remoteConfig,
+                            updateAvailable = updateAvailable,
+                            onUpdateClick = onUpdateClick,
+                            hasActiveSubscription = hasActiveSubscription,
+                            premiumUnlocked = premiumUnlocked,
+                            onRequireSubscription = { showSubscriptionGate = true },
+                            onOpenHistory = { selectedTab = Tab.History }
+                        )
+                    }
                     Tab.ChatAI -> if (!premiumUnlocked) {
                         // Chat-GPT terkunci: yang tampil hanya kartu premium + daftar paket.
                         PremiumLockedScreen(
