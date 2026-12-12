@@ -1,11 +1,11 @@
 {
-  "versionCode": 175,
-  "versionName": "0.5.62",
+  "versionCode": 176,
+  "versionName": "0.5.63",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan tampilan saat generate Google Flow: kotak tempat mengetik prompt (query box) kadang tetap terbuka sehingga keyboard ikut muncul selama proses automation berjalan. Kini editor otomatis dilepas fokusnya setelah prompt dimasukkan, setelah teks prompt dipulihkan, dan tepat sebelum tombol Generate diperiksa sehingga query box tidak lagi tertinggal terbuka. Tidak ada perubahan pada hasil generate atau alur tugas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.62/flowgen-0.5.62.apk",
-  "sha256": "9a30c4e19ad2f89bc5873c2bb25c65e15c026ea80c8fb754ddd349a1808c6ec4",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.62",
-  "updatedAt": "2026-12-12T13:48:28Z"
+  "releaseNotes": "Admin Center kini punya halaman Fitur & Maintenance: kelola informasi kartu dan status maintenance untuk Google Flow, Freebeat Music, dan MaxAdz langsung dari aplikasi. Saat maintenance aktif, pengguna melihat tampilan perawatan premium dan fitur tidak bisa dibuka; kartu nonaktif menjadi tidak bisa diklik. Informasi fitur yang diedit admin tampil di halaman Generate tanpa perlu pembaruan aplikasi.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.63/flowgen-0.5.63.apk",
+  "sha256": "7a31123527359155acc8545409393ac24b5fa5012b801ae0387d77684f7ad05b",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.63",
+  "updatedAt": "2026-12-12T17:03:44Z"
 }
