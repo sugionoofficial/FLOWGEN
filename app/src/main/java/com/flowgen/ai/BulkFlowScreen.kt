@@ -556,21 +556,22 @@ fun BulkFlowScreen(
     }
 
     // Pilih akun pertama otomatis; bersihkan slot yang sudah tidak ada.
-    // Syarat bulk: credit akun ≥ 50 — akun di bawahnya tidak bisa dipilih.
-    LaunchedEffect(accounts) {
+    // Syarat bulk VIDEO: credit akun ≥ 50 — akun di bawahnya tidak bisa dipilih.
+    // IMAGE gratis (free credit): semua akun bisa dipilih, termasuk credit 0.
+    LaunchedEffect(accounts, item.value.type) {
         if (BulkFlowController.isRunning) return@LaunchedEffect
         selectedSlots.removeAll { slot ->
-            accounts.firstOrNull { it.slot == slot }?.let { !FlowPlanLimits.bulkEligible(it) } ?: true
+            accounts.firstOrNull { it.slot == slot }?.let { !FlowPlanLimits.bulkEligible(it, item.value.type) } ?: true
         }
         if (selectedSlots.isEmpty()) {
-            accounts.firstOrNull { FlowPlanLimits.bulkEligible(it) }?.let { selectedSlots.add(it.slot) }
+            accounts.firstOrNull { FlowPlanLimits.bulkEligible(it, item.value.type) }?.let { selectedSlots.add(it.slot) }
         }
     }
     val eligibleSelected = selectedSlots.count { slot ->
-        accounts.firstOrNull { it.slot == slot }?.let { FlowPlanLimits.bulkEligible(it) } == true
+        accounts.firstOrNull { it.slot == slot }?.let { FlowPlanLimits.bulkEligible(it, item.value.type) } == true
     }
     val selectedCredits = selectedSlots.mapNotNull { slot ->
-        accounts.firstOrNull { it.slot == slot }?.takeIf { FlowPlanLimits.bulkEligible(it) }?.creditNumber
+        accounts.firstOrNull { it.slot == slot }?.takeIf { FlowPlanLimits.bulkEligible(it, item.value.type) }?.creditNumber
     }
     val maxOutput = BulkFlowConfig.maxOutput(
         planTier, maxAccounts, item.value.type, item.value.model, selectedCredits, item.value.videoCreditEach()
@@ -697,8 +698,8 @@ fun BulkFlowScreen(
         } else {
             if (selectedSlots.size >= maxAccounts) return
             val acc = accounts.firstOrNull { it.slot == slot } ?: return
-            if (!FlowPlanLimits.bulkEligible(acc)) {
-                notify("Akun #${slot + 1} tidak bisa dipilih: credit minimal ${FlowPlanLimits.MIN_BULK_CREDIT} untuk Bulk Flow.", true)
+            if (!FlowPlanLimits.bulkEligible(acc, item.value.type)) {
+                notify("Akun #${slot + 1} tidak bisa dipilih: credit minimal ${FlowPlanLimits.MIN_BULK_CREDIT} untuk Bulk Flow video.", true)
                 return
             }
             selectedSlots.add(slot)
@@ -711,15 +712,20 @@ fun BulkFlowScreen(
             return
         }
         if (item.value.prompt.isBlank()) return
-        // Syarat bulk: setiap akun terpilih minimal credit 50.
+        // Syarat bulk VIDEO: setiap akun terpilih minimal credit 50 (IMAGE gratis — semua akun lolos).
         val chosen = selectedSlots.mapNotNull { slot -> accounts.firstOrNull { it.slot == slot } }
-        val lowCredit = chosen.filterNot { FlowPlanLimits.bulkEligible(it) }
+        val lowCredit = chosen.filterNot { FlowPlanLimits.bulkEligible(it, item.value.type) }
         if (lowCredit.isNotEmpty()) {
             notify("Credit akun ${lowCredit.joinToString(", ") { "#" + (it.slot + 1) }} di bawah ${FlowPlanLimits.MIN_BULK_CREDIT}. Bulk dihentikan.", true)
             return
         }
         if (chosen.isEmpty()) {
-            notify("Pilih minimal 1 akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}.", true)
+            notify(
+                if (item.value.type == BulkFlowType.VIDEO)
+                    "Pilih minimal 1 akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT}."
+                else "Pilih minimal 1 akun.",
+                true
+            )
             return
         }
         val requested = item.value.resolvedOutput()
@@ -942,7 +948,7 @@ fun BulkFlowScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             accounts.forEach { account ->
                                 val checked = selectedSlots.contains(account.slot)
-                                val eligible = FlowPlanLimits.bulkEligible(account)
+                                val eligible = FlowPlanLimits.bulkEligible(account, item.value.type)
                                 val disabled = !eligible || (!checked && selectedSlots.size >= maxAccounts)
                                 Row(
                                     Modifier.fillMaxWidth()
@@ -985,7 +991,9 @@ fun BulkFlowScreen(
                         }
                         Text(
                             "Centang akun mana saja yang akan digunakan (maks ${if (FlowPlanLimits.isUnlimited(planTier)) "tanpa batas" else maxAccounts.toString()} sesuai paket). " +
-                                "Hanya akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} yang bisa dipilih.",
+                                if (item.value.type == BulkFlowType.VIDEO)
+                                    "Hanya akun dengan credit ≥ ${FlowPlanLimits.MIN_BULK_CREDIT} yang bisa dipilih."
+                                else "Generate image gratis (free credit) — semua akun bisa dipilih, termasuk credit 0.",
                             color = BulkMuted, fontSize = 8.sp
                         )
                     } else {

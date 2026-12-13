@@ -87,8 +87,14 @@ object FlowPlanLimits {
         return minOf(plan, credit / creditPerVideo)
     }
 
-    /** true bila akun memenuhi syarat credit bulk (credit terbaca dan ≥ 50). */
-    fun bulkEligible(account: GoogleFlowAccount) = account.creditNumber >= MIN_BULK_CREDIT
+    /**
+     * true bila akun memenuhi syarat credit bulk per tipe:
+     * - VIDEO: credit terbaca dan ≥ [MIN_BULK_CREDIT] (50).
+     * - IMAGE: generate image gratis (free credit) — semua akun bisa dipilih,
+     *   termasuk credit 0 maupun credit yang belum terbaca (-1).
+     */
+    fun bulkEligible(account: GoogleFlowAccount, type: BulkFlowType) =
+        type == BulkFlowType.IMAGE || account.creditNumber >= MIN_BULK_CREDIT
 
     // ---------------------------------------------------------------- MaxAdz --
     /** Model video MaxFlash yang bisa dipakai paket PREMIUM (selain PERTAMAX/TURBO). */
