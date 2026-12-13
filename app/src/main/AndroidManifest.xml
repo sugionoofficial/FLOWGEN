@@ -27,23 +27,10 @@
                 <data android:scheme="flowgen" android:host="auth" />
             </intent-filter>
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="flowgen" android:host="tiktok" android:path="/connected" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity android:name=".TikTokBrowserActivity" android:process=":tiktok_browser" android:launchMode="singleTask"
-            android:exported="false" android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
-        <provider android:name=".reply.browser.TikTokBrowserSessionProvider"
-            android:authorities="${applicationId}.tiktok-browser-session" android:exported="false"
-            android:grantUriPermissions="false" />
 
         <activity android:name=".ChatGptLoginActivity" android:process=":chatgpt_login" android:exported="false" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <activity android:name=".FreebeatLoginActivity" android:process=":freebeat_login" android:exported="false" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />

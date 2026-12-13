@@ -109,7 +109,6 @@ enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphic
     Langganan("Langganan", Icons.Default.VideoLibrary),
     Fitur("Fitur", Icons.Default.Info),
     Provider("Provider", Icons.Default.Cloud),
-    TikTok("TikTok", Icons.Default.VideoLibrary),
     Mail("Mail", Icons.Default.Email),
     Inspek("Inspek", Icons.Default.BugReport)
 }
@@ -178,7 +177,6 @@ fun AdminCenterScreen(
             }
             AdminSection.Fitur -> Box(Modifier.weight(1f)) { AdminFeatureSection() }
             AdminSection.Provider -> AdminProviderSection()
-            AdminSection.TikTok -> Box(Modifier.weight(1f)) { AdminTikTokSection() }
             AdminSection.Mail -> AdminMailSection()
             AdminSection.Inspek -> AdminInspekSection()
         }

@@ -3,7 +3,7 @@
   "versionName": "0.5.67",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Bulk Flow (Skill): untuk VIDEO, akun yang bisa dipilih tetap wajib credit minimal50. Untuk IMAGE, semua akun kini bisa dipilih — termasuk credit0 — karena generate image gratis (free credit). Footer pemilih akun menyesuaikan tipe, dan pemeriksaan syarat berjalan otomatis saat berganti tipe Image/Video.",
+  "releaseNotes": "Pembersihan besar: fitur TikTok AI Reply dihapus sepenuhnya dari aplikasi — kartu tool di tab Tools, layar browser/batch, deep-link OAuth, panel Admin Center, fungsi backend, skrip, test, dan job CI terkait ikut dibuang. Tab Tools kini hanya berisi alat video/metadata/audio/upscale. (Migrasi database dipertahankan karena sudah terpasang.)",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.67/flowgen-0.5.67.apk",
   "sha256": "fb281623bfdeb922085c2de6321bd4cc747fc86d329bf44e9c2b668c15b24973",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.67",
