@@ -3,7 +3,7 @@
   "versionName": "0.5.66",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Prompt Motion Control kini memakai timeline gerakan per detik yang mengikuti video referensi: isi field opsional \"Detail Gerakan Per Detik\" (satu baris per beat) dan prompt otomatis menyusun rentang waktu [0s - 1s] … sepanjang durasi klip, plus kalimat sinkronisasi agar setiap detik hasil mengikuti detik yang sama pada video referensi. Tanpa isian pun prompt kini menyertakan instruksi sinkronisasi durasi. Perbaikan: tautan unduhan pembaruan sebelumnya masih menunjuk APK lama — manifest kini selalu diperbarui otomatis setiap rilis.",
+  "releaseNotes": "Bulk Flow (Skill): untuk VIDEO, akun yang bisa dipilih tetap wajib credit minimal50. Untuk IMAGE, semua akun kini bisa dipilih — termasuk credit0 — karena generate image gratis (free credit). Footer pemilih akun menyesuaikan tipe, dan pemeriksaan syarat berjalan otomatis saat berganti tipe Image/Video.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.66/flowgen-0.5.66.apk",
   "sha256": "de6d5aa152621f89ebb16c98703aa05fe9b2b9de75f66b8379bada48831723ad",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.66",
