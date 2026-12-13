@@ -1,11 +1,11 @@
 {
-  "versionCode": 181,
-  "versionName": "0.5.68",
+  "versionCode": 182,
+  "versionName": "0.5.69",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Clip Otomatis AI: unduh video TikTok / Facebook / YouTube, analisis hook dan saran durasi klip, potong tanpa kompres ulang, salin caption, serta ekspor subtitle visual ke clipboard atau SRT/VTT. Subtitle memakai analisis frame, bukan transkripsi audio.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.68/flowgen-0.5.68.apk",
-  "sha256": "305f814c3e38732a67ef08185c42e25ddbabb0b084e7d1216c6261b6298e9473",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.68",
-  "updatedAt": "2026-12-13T06:25:22Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.69/flowgen-0.5.69.apk",
+  "sha256": "bc42913a9387d8364c14cb81176e391ab268bdd7233030f181d0aae55d0a86ee",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.69",
+  "updatedAt": "2026-12-13T08:59:39Z"
 }
