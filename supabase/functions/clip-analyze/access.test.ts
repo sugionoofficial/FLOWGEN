@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 (globalThis as any).Deno={ env:{ get:(k:string)=> k==='SUPABASE_URL'?'https://database.test':undefined },serve:()=>{} };
-const { requireUser, normalizeClipAnalysis, parseClipJson, clampMs }=await import('./index.ts');
+const { requireUser, normalizeClipAnalysis, parseClipJson, clampMs, buildClipPrompt, buildClipFrameParts, firstClipFrameOnly }=await import('./index.ts');
 test('Clip allows a signed-in free user without querying subscriptions',async()=>{
  const paths:string[]=[];
  globalThis.fetch=(async(input:any)=>{
@@ -50,6 +50,44 @@ test('normalizeClipAnalysis drops invalid ranges and sorts clips by score',()=>{
  assert.equal(out.clips.length,2);
  assert.equal(out.clips[0].title,'Tinggi');
  assert.equal(out.clips[1].title,'Rendah');
+});
+test('normalization preserves actual nonzero clip ranges, removes duplicates and caps length',()=>{
+ const out=normalizeClipAnalysis({ clips:[
+   {start_ms:12000,end_ms:30000,title:'Bagian awal',score:100},
+   {start_ms:13000,end_ms:31000,title:'Duplikat',score:99},
+   {start_ms:90000,end_ms:180000,title:'Bagian akhir',score:90},
+   {start_ms:200000,end_ms:206000,title:'Bagian penutup',score:80},
+ ] },240000,5);
+ assert.equal(out.clips.length,3);
+ assert.deepEqual([out.clips[0].start_ms,out.clips[0].end_ms],[12000,30000]);
+ assert.deepEqual([out.clips[1].start_ms,out.clips[1].end_ms],[90000,150000]);
+ assert.deepEqual([out.clips[2].start_ms,out.clips[2].end_ms],[200000,206000]);
+});
+test('clip prompt does not anchor AI to the first 30 seconds',()=>{
+ const prompt=buildClipPrompt({
+   filename:'video.mp4',durationMs:120000,width:1080,height:1920,
+   language:'id',languageName:'Bahasa Indonesia',targetPlatform:'tiktok',maxClips:5,
+   frameTimesMs:[10000,45000,90000],
+ });
+ assert.match(prompt,/Jangan memakai rentang contoh\/default/);
+ assert.match(prompt,/10000 ms/);
+ assert.match(prompt,/90000 ms/);
+ assert.doesNotMatch(prompt,/"start_ms"\s*:\s*0/);
+ assert.doesNotMatch(prompt,/"end_ms"\s*:\s*30000/);
+});
+test('each image is paired with its own timestamp, including the single-frame fallback',()=>{
+ const parts=buildClipFrameParts([
+   {t_ms:12500,data_url:'data:image/jpeg;base64,YQ=='},
+   {t_ms:87500,data_url:'data:image/jpeg;base64,Yg=='},
+ ]);
+ assert.equal(parts[0].type,'text');
+ assert.match(parts[0].text,/12500 ms/);
+ assert.equal(parts[1].type,'image_url');
+ assert.equal(parts[2].type,'text');
+ assert.match(parts[2].text,/87500 ms/);
+ assert.equal(parts[3].type,'image_url');
+ const fallback=firstClipFrameOnly([{type:'text',text:'instructions'},...parts]);
+ assert.deepEqual(fallback,[{type:'text',text:'instructions'},parts[0],parts[1]]);
 });
 test('parseClipJson accepts fenced and plain JSON, rejects garbage',()=>{
  assert.deepEqual(parseClipJson('```json\n{"summary":"x"}\n```'),{summary:'x'});

@@ -154,6 +154,24 @@ private fun saveSubtitleDocument(context: Context, file: File, displayName: Stri
     return target.absolutePath
 }
 
+private suspend fun exportClipToGallery(
+    context: Context,
+    source: VideoInfo,
+    startMs: Long,
+    endMs: Long,
+    clipNumber: Int,
+    onProgress: (Float) -> Unit
+): String = withContext(Dispatchers.IO) {
+    val safeBase = source.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(30).ifBlank { "video" }
+    val (file, ext) = trimVideoLossless(context, source.uri, startMs, endMs, onProgress)
+    try {
+        val name = "flowgen_clip_${safeBase}_${startMs / 1000}s-${endMs / 1000}s_${clipNumber}_${System.currentTimeMillis() % 100000}.$ext"
+        saveToGalleryFile(context, file, name, if (ext == "webm") "video/webm" else "video/mp4", true)
+    } finally {
+        file.delete()
+    }
+}
+
 @Composable
 fun ClipToolScreen(
     padding: PaddingValues,
@@ -270,18 +288,43 @@ fun ClipToolScreen(
         resultText = null
         scope.launch {
             val res = runCatching {
-                withContext(Dispatchers.IO) {
-                    val (file, ext) = trimVideoLossless(context, src.uri, startMs, endMs) { p -> cutProgress = p }
-                    try {
-                        val base = src.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(30).ifBlank { "video" }
-                        val name = "flowgen_clip_${base}_${startMs / 1000}s-${endMs / 1000}s_${System.currentTimeMillis() % 100000}.$ext"
-                        saveToGalleryFile(context, file, name, if (ext == "webm") "video/webm" else "video/mp4", true)
-                    } finally { file.delete() }
+                exportClipToGallery(context, src, startMs, endMs, 1) { p ->
+                    scope.launch { cutProgress = p }
                 }
             }
             cutting = false
-            res.onSuccess { where -> resultOk = true; resultText = "Klip terpotong & tersimpan ke $where" }
+            res.onSuccess { where -> resultOk = true; resultText = "Klip ${fmtShort(startMs)}–${fmtShort(endMs)} tersimpan ke $where" }
                 .onFailure { err -> resultOk = false; resultText = "Gagal memotong klip: " + (err.message ?: err.javaClass.simpleName) }
+        }
+    }
+
+    fun cutAllClips() {
+        val src = info ?: return
+        val suggestions = analysis?.clips.orEmpty()
+        if (cutting || suggestions.isEmpty()) return
+        cutting = true
+        cutProgress = 0f
+        resultText = null
+        scope.launch {
+            var saved = 0
+            val failures = mutableListOf<String>()
+            suggestions.forEachIndexed { index, clip ->
+                val res = runCatching {
+                    exportClipToGallery(context, src, clip.startMs, clip.endMs, index + 1) { p ->
+                        scope.launch { cutProgress = ((index + p) / suggestions.size).coerceIn(0f, 1f) }
+                    }
+                }
+                res.onSuccess { saved++ }
+                    .onFailure { err -> failures += "Klip ${index + 1}: ${err.message ?: err.javaClass.simpleName}" }
+            }
+            cutting = false
+            cutProgress = 1f
+            resultOk = failures.isEmpty()
+            resultText = if (failures.isEmpty()) {
+                "$saved klip AI berhasil dipotong sesuai rentang waktu dan disimpan ke Movies/FLOWGEN."
+            } else {
+                "$saved dari ${suggestions.size} klip tersimpan. Gagal: ${failures.joinToString("; ")}"
+            }
         }
     }
 
@@ -521,7 +564,22 @@ fun ClipToolScreen(
 
                 // Saran klip
                 if (result.clips.isNotEmpty()) {
-                    Text("SARAN KLIP SIAP POSTING", color = CtMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("SARAN KLIP SIAP POSTING", color = CtMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("${result.clips.size} BAGIAN", color = CtGold, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { cutAllClips() },
+                        enabled = !cutting && !analyzing,
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CtAccent),
+                        shape = RoundedCornerShape(9.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCut, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("POTONG & SIMPAN SEMUA ${result.clips.size} KLIP", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                     result.clips.forEach { clip ->
                         ClipCard(
                             clip = clip,

@@ -107,10 +107,13 @@ export function normalizeClipAnalysis(parsed: unknown, durationMs: number, maxCl
     .slice(0, 6);
 
   const clipsRaw = Array.isArray(root.clips) ? root.clips : [];
-  const clips = clipsRaw
+  const candidates = clipsRaw
     .map((c) => {
-      const range = normalizeRange(c, dur, 3_000);
-      if (!range) return null;
+      const rawRange = normalizeRange(c, dur, 5_000);
+      if (!rawRange) return null;
+      // Guardrail for malformed model output; never export a >60-second clip.
+      const range = { ...rawRange, end_ms: Math.min(rawRange.end_ms, rawRange.start_ms + 60_000) };
+      if (range.end_ms - range.start_ms < 5_000) return null;
       const o = (c ?? {}) as Record<string, unknown>;
       const scoreRaw = Number(o.score ?? o.skor ?? 0);
       const score = Number.isFinite(scoreRaw) ? Math.round(Math.min(Math.max(scoreRaw, 0), 100)) : 0;
@@ -128,8 +131,18 @@ export function normalizeClipAnalysis(parsed: unknown, durationMs: number, maxCl
       };
     })
     .filter((c): c is NonNullable<typeof c> => c !== null)
-    .sort((a, b) => b.score - a.score || a.start_ms - b.start_ms)
-    .slice(0, Math.min(Math.max(maxClips || 5, 1), 10));
+    .sort((a, b) => b.score - a.score || a.start_ms - b.start_ms);
+  const clips: typeof candidates = [];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const duplicate = clips.some((existing) => {
+      const intersection = Math.max(0, Math.min(existing.end_ms, candidate.end_ms) - Math.max(existing.start_ms, candidate.start_ms));
+      const shorter = Math.min(existing.end_ms - existing.start_ms, candidate.end_ms - candidate.start_ms);
+      return shorter > 0 && intersection / shorter >= 0.9;
+    });
+    if (!duplicate) clips.push(candidate);
+    if (clips.length >= Math.min(Math.max(maxClips || 5, 1), 10)) break;
+  }
 
   const subsRaw = Array.isArray(root.subtitles) ? root.subtitles : [];
   const subtitles: Array<ClipRange & { text: string }> = [];
@@ -169,6 +182,68 @@ export function parseClipJson(text: string): Record<string, unknown> | null {
     }
   }
   return null;
+}
+
+export interface ClipPromptInput {
+  filename: string;
+  durationMs: number;
+  width: number;
+  height: number;
+  language: string;
+  languageName: string;
+  targetPlatform: string;
+  maxClips: number;
+  frameTimesMs: number[];
+}
+
+/** Instruksi analisis tanpa contoh angka rentang yang dapat ditiru sebagai default oleh model. */
+export function buildClipPrompt(input: ClipPromptInput): string {
+  const frameTimes = input.frameTimesMs
+    .map((t) => `${Math.round(t)} ms (${Math.round(t / 1000)} detik)`)
+    .join(", ");
+  return [
+    "Kamu adalah editor video AI FLOWGEN yang memilih momen nyata untuk dijadikan klip sosial. Balas HANYA satu objek JSON valid, tanpa markdown.",
+    `Video: ${JSON.stringify(input.filename)} | Durasi total: ${Math.round(input.durationMs / 1000)} detik (${input.durationMs} ms) | Resolusi: ${input.width}x${input.height} | Platform: ${input.targetPlatform} | Bahasa: ${input.languageName} (${input.language})`,
+    `Jumlah saran klip maksimum: ${input.maxClips}. Timestamp frame yang akan dilampirkan berurutan: ${frameTimes}.`,
+    "Setiap gambar yang dilampirkan akan didahului label timestamp frame persis dalam milidetik. Cocokkan momen pada gambar dengan waktu tersebut; semua waktu hasil wajib milidetik dari awal video.",
+    "",
+    "Tugas:",
+    "1. Ringkas isi video dalam 1–2 kalimat Bahasa Indonesia.",
+    "2. Temukan hook paling kuat di mana pun dalam video (awal, tengah, atau akhir). Berikan rentang aktual dan alasan singkat.",
+    "3. Pilih maksimal jumlah klip yang diminta. Tiap klip harus menangkap momen menarik yang benar-benar tampak pada frame, dengan awal dan akhir yang sesuai konteks. Utamakan rentang 15–45 detik; durasi setiap klip harus 5–60 detik dan tidak boleh melewati durasi sumber.",
+    "4. Pilih momen berbeda dari seluruh timeline, bukan beberapa salinan rentang yang sama. Jika video cukup panjang, pertimbangkan bagian awal, tengah, dan akhir; sebar saran hanya jika ada momen menarik di sana. Jangan mengembalikan semua klip dari detik nol.",
+    "5. Jangan memakai rentang contoh/default, jangan menganggap klip selalu dimulai dari awal, dan jangan membuat durasi tetap 30 detik. Start nol hanya boleh dipakai bila momen terbaik memang dimulai di awal video. Jangan menebak dialog karena input tidak berisi audio.",
+    "6. Buat caption visual/subtitle dalam bahasa yang diminta hanya dari teks yang terbaca di layar atau konteks visual yang jelas. Ini bukan transkrip audio. Jika tidak ada teks visual yang cukup, kembalikan subtitles sebagai array kosong.",
+    "",
+    "Kembalikan field JSON berikut dengan tipe yang tepat:",
+    "- summary: string",
+    "- hooks: array objek, tiap objek berisi start_ms dan end_ms (integer), title (string), why (string)",
+    "- clips: array objek, tiap objek berisi start_ms dan end_ms (integer), title (string), caption (string), hashtags (array string), score (integer 0–100)",
+    "- subtitles: array objek, tiap objek berisi start_ms dan end_ms (integer), text (string)",
+    `Semua rentang harus memenuhi 0 <= start_ms < end_ms <= ${input.durationMs}. Klip harus berada dalam rentang 5.000 sampai 60.000 ms, gunakan waktu aktual highlight, dan hindari rentang berulang/duplikat. Bila tidak ada momen yang cukup jelas, keluarkan array kosong daripada rentang default.`,
+  ].join("\n");
+}
+
+type ClipVisionPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+export function buildClipFrameParts(frames: Array<{ t_ms: number; data_url: string }>): ClipVisionPart[] {
+  return frames.flatMap((frame) => [
+    { type: "text" as const, text: `Frame sumber pada ${frame.t_ms} ms (${(frame.t_ms / 1000).toFixed(2)} detik):` },
+    { type: "image_url" as const, image_url: { url: frame.data_url } },
+  ]);
+}
+
+export function firstClipFrameOnly(parts: ClipVisionPart[]): ClipVisionPart[] {
+  const imageIndex = parts.findIndex((part) => part.type === "image_url");
+  if (imageIndex < 0) return parts;
+  const result: ClipVisionPart[] = [];
+  if (parts[0]?.type === "text") result.push(parts[0]);
+  const timestamp = imageIndex > 0 ? parts[imageIndex - 1] : null;
+  if (timestamp?.type === "text" && imageIndex - 1 !== 0) result.push(timestamp);
+  result.push(parts[imageIndex]);
+  return result;
 }
 
 // ---- Model vision dari Admin Center → Provider -------------------------------
@@ -263,11 +338,8 @@ async function runClipVision(messages: any[]) {
 
   const singleFrameMessages = messages.map((msg) => {
     if (!Array.isArray(msg.content)) return msg;
-    // deno-lint-ignore no-explicit-any
-    const textParts = msg.content.filter((p: any) => p?.type === "text");
-    // deno-lint-ignore no-explicit-any
-    const imgParts = msg.content.filter((p: any) => p?.type === "image_url").slice(0, 1);
-    return { ...msg, content: [...textParts, ...imgParts] };
+    const content = firstClipFrameOnly(msg.content as ClipVisionPart[]);
+    return { ...msg, content };
   });
   const sameContent = JSON.stringify(singleFrameMessages) === JSON.stringify(messages);
   const messageVariants = sameContent ? [messages] : [messages, singleFrameMessages];
@@ -357,38 +429,26 @@ Deno.serve(async (req: Request) => {
       .slice(0, MAX_FRAMES);
     if (validFrames.length === 0) return json({ error: "Tidak ada frame video yang dapat dianalisis." }, 400);
 
-    const frameList = validFrames.map((f) => `- frame pada ${Math.round(f.t_ms / 1000)} detik`).join("\n");
-    const promptText = [
-      "Kamu adalah editor video AI untuk FLOWGEN yang ahli membuat klip pendek viral untuk media sosial. Jawab HANYA dalam JSON valid tanpa markdown tambahan.",
-      `Video: ${JSON.stringify(filename)} | Durasi: ${Math.round(durationMs / 1000)} detik | Resolusi: ${width}x${height} | Platform tujuan: ${targetPlatform} | Bahasa subtitle: ${languageName} (${language})`,
-      "",
-      "Kamu menerima frame-frame video yang diambil merata dari awal sampai akhir. Setiap frame diberi tahu detiknya:",
-      frameList,
-      "",
-      "Tugasmu:",
-      "1. Ringkas isi video dalam 1-2 kalimat (Bahasa Indonesia).",
-      "2. Temukan HOOK: bagian paling menarik / momen paling kuat di awal atau tengah video yang bisa membuat penonton berhenti scroll. Beri rentang waktu (start_ms, end_ms) dan alasan singkatnya.",
-      "3. Buatkan saran KLIP pendek (maksimal 60 detik per klip) yang siap posting: rentang waktu, judul menarik, caption siap tempel, hashtag, dan skor ketertarikan (0-100).",
-      "4. Buatkan subtitle/caption visual berbahasa sesuai pilihan pengguna, dengan rentang waktu masuk akal dan berurutan. Kamu hanya menerima frame tanpa audio: jangan mengarang dialog atau mengklaim sebagai transkrip ucapan. Gunakan teks yang benar-benar terbaca di layar atau caption konteks visual yang akurat; bila tidak ada informasi yang cukup, kembalikan subtitles sebagai array kosong.",
-      "",
-      "Kembalikan JSON persis berformat:",
-      "{",
-      '  "summary": "ringkasan isi video",',
-      '  "hooks": [{"start_ms": 0, "end_ms": 5000, "title": "judul hook", "why": "alasan kenapa bagian ini menarik"}],',
-      '  "clips": [{"start_ms": 0, "end_ms": 30000, "title": "judul klip", "caption": "caption siap posting", "hashtags": ["fyp", "viral"], "score": 92}],',
-      '  "subtitles": [{"start_ms": 0, "end_ms": 2500, "text": "teks subtitle"}]',
-      "}",
-      "",
-      `Semua start_ms/end_ms adalah milidetik dari awal video (0 sampai ${durationMs}). Jangan melebihi durasi video.`,
-    ].join("\n");
+    const promptText = buildClipPrompt({
+      filename,
+      durationMs,
+      width,
+      height,
+      language,
+      languageName,
+      targetPlatform,
+      maxClips,
+      frameTimesMs: validFrames.map((f) => f.t_ms),
+    });
 
+    const frameParts = buildClipFrameParts(validFrames);
     const messages = [
-      { role: "system", content: "Anda adalah editor video AI. Selalu keluarkan JSON valid." },
+      { role: "system", content: "Anda editor video AI yang hanya menyarankan rentang waktu aktual dari frame sumber. Selalu keluarkan JSON valid dan jangan gunakan rentang default." },
       {
         role: "user",
         content: [
           { type: "text", text: promptText },
-          ...validFrames.map((f) => ({ type: "image_url", image_url: { url: f.data_url } })),
+          ...frameParts,
         ],
       },
     ];

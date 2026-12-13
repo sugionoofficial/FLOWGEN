@@ -1,4 +1,4 @@
-# Clip Otomatis AI (v0.5.69)
+# Clip Otomatis AI (v0.5.70 — perbaikan rentang & batch cut)
 
 Tool baru di tab **Tools → Clip Otomatis AI**: ambil video dari link
 TikTok / Facebook / YouTube (atau pilih dari galeri), lalu model AI
@@ -23,10 +23,24 @@ mengirim frame, bukan audio, jadi subtitle bukan transkrip ucapan.
 4. **Hasil** — kartu hook dengan thumbnail, kartu klip dengan skor
    AI + caption + hashtag (tombol SALIN CAPTION), dan panel subtitle
    SRT/VTT (tombol SALIN SUBTITLE / SIMPAN ke Downloads/FLOWGEN pada
-   Android 10+). Setiap hook/klip punya
-   tombol POTONG & SIMPAN yang memotong secara lossless
-   (MediaExtractor + MediaMuxer, kualitas asli) ke galeri
+   Android 10+). Setiap saran menampilkan timestamp sumbernya. Tombol
+   **POTONG & SIMPAN SEMUA** mengekspor semua saran sebagai video
+   terpisah; tiap kartu juga dapat dipotong sendiri. Ekspor memakai
+   MediaExtractor + MediaMuxer (tanpa kompres ulang) ke galeri
    `Movies/FLOWGEN`.
+
+## Perbaikan v0.5.70
+
+- Prompt AI tidak lagi berisi contoh rentang angka `0–30 detik` yang
+  bisa ditiru sebagai default. Timestamp frame dikirim berpasangan
+  langsung dengan gambarnya, termasuk pada fallback satu frame.
+- Model diminta memilih momen nyata dari awal, tengah, dan akhir video,
+  menghindari semua saran dimulai dari nol, serta tidak membuat klip
+  duplikat. Server membuang saran dengan rentang duplikat dan membatasi
+  durasi ekspor maksimal 60 detik.
+- Tambah **POTONG & SIMPAN SEMUA** untuk menjalankan ekspor semua saran
+  secara berurutan; setiap file menggunakan rentang `start_ms` dan
+  `end_ms` yang benar-benar dikembalikan AI.
 
 ## Backend
 
