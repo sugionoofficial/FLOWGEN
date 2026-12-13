@@ -98,7 +98,7 @@ private val VtMuted = Color(0xFF96969F)
 private val VtGreen = Color(0xFF39FF88)
 
 /** Info dasar video sumber. */
-private data class VideoInfo(
+internal data class VideoInfo(
     val uri: Uri,
     val name: String,
     val durationMs: Long,
@@ -119,7 +119,7 @@ private data class VideoInfo(
 }
 
 /** 00:12.345 */
-private fun fmtTime(ms: Long): String {
+internal fun fmtTime(ms: Long): String {
     val t = ms.coerceAtLeast(0)
     val m = t / 60_000
     val s = (t / 1000) % 60
@@ -127,7 +127,7 @@ private fun fmtTime(ms: Long): String {
     return "%02d:%02d.%03d".format(m, s, milli)
 }
 
-private fun readVideoInfo(context: Context, uri: Uri): VideoInfo {
+internal fun readVideoInfo(context: Context, uri: Uri): VideoInfo {
     var name = "video"
     var size = -1L
     runCatching {
@@ -168,7 +168,7 @@ private fun readVideoInfo(context: Context, uri: Uri): VideoInfo {
 }
 
 /** Frame tepat pada [timeMs] (OPTION_CLOSEST). [maxDim] > 0 → diperkecil untuk preview. */
-private fun grabFrame(context: Context, uri: Uri, timeMs: Long, maxDim: Int = 0): Bitmap? {
+internal fun grabFrame(context: Context, uri: Uri, timeMs: Long, maxDim: Int = 0): Bitmap? {
     val r = MediaMetadataRetriever()
     return try {
         r.setDataSource(context, uri)
@@ -191,7 +191,7 @@ private fun grabFrame(context: Context, uri: Uri, timeMs: Long, maxDim: Int = 0)
  * Titik awal mengikuti keyframe terdekat SEBELUM [startMs] (batasan potong lossless).
  * Mengembalikan file sementara + ekstensi.
  */
-private fun trimVideoLossless(
+internal fun trimVideoLossless(
     context: Context,
     uri: Uri,
     startMs: Long,
@@ -431,7 +431,7 @@ fun VideoToolScreen(
             }
             Text("Potong video & ambil gambar", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Pilih video dari galeri / file atau link TikTok / Facebook. Potong bagian yang diinginkan tanpa menurunkan kualitas, atau simpan gambar dari detik manapun.",
+                "Pilih video dari galeri / file atau link TikTok / Facebook / YouTube. Potong bagian yang diinginkan tanpa menurunkan kualitas, atau simpan gambar dari detik manapun.",
                 color = VtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
 
@@ -447,7 +447,7 @@ fun VideoToolScreen(
                 Spacer(Modifier.size(6.dp))
                 Text(if (current == null) "PILIH VIDEO" else "GANTI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            // Ambil video dari link TikTok / Facebook (diunduh di balik layar).
+            // Ambil video dari link TikTok / Facebook / YouTube (diunduh di balik layar).
             VideoUrlImportRow(enabled = !busy && !loadingInfo, accent = VtAccent, muted = VtMuted) { uri, _ ->
                 videoView?.let { v -> runCatching { v.pause() } }
                 playing = false

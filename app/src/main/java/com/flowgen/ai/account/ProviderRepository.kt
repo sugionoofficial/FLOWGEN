@@ -122,6 +122,11 @@ object ProviderRepository {
         callFunction("metadata-scan", body, timeoutMs = 150_000)
     }
 
+    /** Alat Clip → analisis AI di edge function `clip-analyze`. Mengembalikan JSON mentah. */
+    suspend fun clipAnalyze(body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        callFunction("clip-analyze", body, timeoutMs = 180_000)
+    }
+
     // ---- helpers ----
 
     private fun parseProvider(res: JSONObject): AiProviderInfo {
