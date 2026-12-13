@@ -10,6 +10,7 @@ const { JSDOM } = require('jsdom');
 const helper = readFileSync(new URL('../app/src/main/assets/google-flow/model-picker.js', import.meta.url), 'utf8') + '\n' +
   readFileSync(new URL('../app/src/main/assets/google-flow/video-settings.js', import.meta.url), 'utf8');
 const activity = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/GoogleFlowBrowserActivity.kt', import.meta.url), 'utf8');
+const generateScreen = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/GoogleFlowGenerateScreen.kt', import.meta.url), 'utf8');
 const wanted = 'Omni 1.2 flash';
 const defaults = { task: 'task-1', model: wanted, type: 'video', ratio: '9:16', output: 1, duration: '10', resolution: '720p', mode: '', prompt: 'A flower moving in the wind' };
 function script(method, overrides = {}) {
@@ -350,7 +351,7 @@ function lockedReference(options = {}) {
       ${initialOutput === 1 && !options.insufficient ? generateButton : warningButton}
     </div></div>
   </div></div>${localized ? localizedReferencePanel : referencePanel}`, options);
-  const { w, $ } = p; let outputs = 0, nativeToken = '', nativeCredits = -1, nativeDuration = -1;
+  const { w, $ } = p; let outputs = 0, verificationToken = '', verifiedCredits = -1, verifiedDuration = -1;
   // Representative ingredient-locked duration/quote; no original file or media.
   $('#ingredient-duration').textContent = localized ? `Durasi berdasarkan bahan · ${observedDuration} dtk` : `Length based on ingredient · ${observedDuration}s`;
   w.__flowgenReferencesVerified = true;
@@ -376,28 +377,30 @@ function lockedReference(options = {}) {
   const close = () => $('#reference-settings-pane')?.remove();
   $('#settings').addEventListener('click', close);
   const ctx = extra => p.ctx({ ...referenceTask, ratio: defaults.ratio, resolution: defaults.resolution, duration: defaults.duration, output: 1, ...extra });
-  const consent = () => {
+  const hostVerify = () => {
     const q = w.__fgFlowVideo.proposal();
     assert.ok(q); assert.equal(q.modelVerified, false);
+    const expectedCredits = q.resolution === '360p' ? 10 : q.resolution === '720p' ? 30 : -1;
+    const exact = q.task === defaults.task && q.requestedModel === wanted && q.ratio === '9:16' &&
+      q.output === 1 && q.requestedDuration === 10 && q.duration === 10 && q.durationSource === 'ingredient' &&
+      q.credits === expectedCredits;
+    if (!exact) return false;
     const ok = w.__fgFlowVideo.approve(q.token, q.task);
-    if (ok) { nativeToken = q.token; nativeCredits = q.credits; nativeDuration = q.duration; }
+    if (ok) { verificationToken = q.token; verifiedCredits = q.credits; verifiedDuration = q.duration; }
     return ok;
   };
-  return { ...p, ctx, consent, outputs: () => outputs, close, video: w.__fgFlowVideo,
-    generate: data => p.generate({ ...data, approvalToken: nativeToken, approvalCredits: nativeCredits, approvalDuration: nativeDuration }) };
+  return { ...p, ctx, hostVerify, outputs: () => outputs, close, video: w.__fgFlowVideo,
+    generate: data => p.generate({ ...data, approvalToken: verificationToken, approvalCredits: verifiedCredits, approvalDuration: verifiedDuration }) };
 }
-test('nine-second ingredient lock quotes 9s/27 separately from requested 10s before any native consent', () => {
-  const p = lockedReference({ locale: 'id', referenceDuration: 9, cost: 27 });
-  const codes = p.run(referenceTask);
-  assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED', codes.join('\n'));
-  assert.ok(codes.length < 12); assert.equal(p.outputs(), 0);
-  assert.ok(!codes.includes('INLINE_DURATION_ACCEPTED')); assert.ok(!codes.includes('DURATION_CONTROL_WAIT'));
-  const q = p.video.proposal(); assert.ok(q);
-  assert.equal(q.requestedDuration, 10); assert.equal(q.duration, 9); assert.equal(q.durationSource, 'ingredient');
-  assert.equal(q.credits, 27); assert.equal(q.modelVerified, false); assert.equal(q.output, 1);
-  assert.equal(p.w.__flowgenSettingsState.durationAccepted, undefined);
-  assert.equal(p.w.__flowgenTaskSettingsVerified, undefined);
-  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+test('a locked Motion duration must match 10s exactly; a lower or out-of-range quote is terminal', () => {
+  for (const [duration, cost, reason] of [[9, 27, 'DURATION_MISMATCH'], [8, 30, 'DURATION_MISMATCH'], [11, 30, 'DURATION_OUT_OF_RANGE']]) {
+    const p = lockedReference({ locale: 'id', referenceDuration: duration, cost });
+    const codes = p.run(referenceTask);
+    assert.equal(codes.at(-1), 'REFERENCE_SETTINGS_UNVERIFIED', codes.join('\n'));
+    assert.ok(codes.length < 12); assert.equal(p.video.proposal(), null);
+    assert.equal(p.video.diagnostic().reason, reason);
+    assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+  }
 });
 const shorterReference = options => lockedReference({ locale: 'id', referenceDuration: 9, cost: 27, ...options });
 function attachMotionFixture(p) {
@@ -411,151 +414,118 @@ function showReferenceDuration(p, duration) {
   p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', duration + ' dtk');
   p.$('#ingredient-duration').textContent = `Durasi berdasarkan bahan · ${duration} dtk`;
 }
-test('9s is sealed as the approved duration, while the immutable task still requests 10s', () => {
-  const p = shorterReference(); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
-  assert.equal(p.consent(), true); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
-  const v = p.w.__flowgenTaskSettingsVerified;
-  assert.equal(v.duration, '9'); assert.equal(v.requestedDuration, '10'); assert.equal(v.durationSource, 'ingredient');
-  assert.equal(v.modelConfirmed, false); assert.equal(v.modelSelection, 'flow-reference');
-  assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
-  assert.equal(p.generate(referenceTask), 'ALREADY_CLICKED|flow-reference'); assert.equal(p.sends(), 1);
-  assert.equal(p.ctx().duration, '10'); assert.equal(p.outputs(), 0);
+test('exact 10s settings and the exact visible quote pass silent host verification once', () => {
+  for (const locale of ['id', 'en']) {
+    const p = lockedReference({ locale, initialOutput: 1, referenceDuration: 10, cost: 30 });
+    const codes = p.run(referenceTask);
+    assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED', codes.join('\n'));
+    const q = p.video.proposal(); assert.ok(q);
+    assert.equal(q.requestedDuration, 10); assert.equal(q.duration, 10); assert.equal(q.durationSource, 'ingredient');
+    assert.equal(q.credits, 30); assert.equal(q.modelVerified, false); assert.equal(q.output, 1);
+    assert.equal(p.hostVerify(), true);
+    assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+    const verified = p.w.__flowgenTaskSettingsVerified;
+    assert.equal(verified.modelConfirmed, false); assert.equal(verified.modelKey, '');
+    assert.equal(verified.modelSelection, 'flow-reference'); assert.equal(verified.duration, '10');
+    assert.equal(verified.requestedDuration, '10'); assert.equal(verified.outputToken, 'x1');
+    assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
+    assert.equal(p.generate(referenceTask), 'ALREADY_CLICKED|flow-reference');
+    assert.equal(p.ctx().duration, '10'); assert.equal(p.sends(), 1);
+  }
 });
-test('English ingredient-duration lock follows the same 9s/27 consent path', () => {
-  const p = shorterReference({ locale: 'en', initialOutput: 1 });
-  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
-  assert.equal(p.video.proposal().requestedDuration, 10); assert.equal(p.video.proposal().duration, 9);
-  assert.equal(p.consent(), true); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+test('a visible 10s control may be selected, but a locked 9s summary is never adapted', () => {
+  const p = shorterReference();
+  const choice = p.w.document.createElement('button');
+  choice.id = 'requested-duration'; choice.setAttribute('role', 'radio'); choice.setAttribute('aria-checked', 'false');
+  choice.textContent = '10 dtk'; p.$('flow-prompt-box-settings').appendChild(choice);
+  choice.addEventListener('click', () => {
+    choice.setAttribute('aria-checked', 'true');
+    p.$('#settings').innerHTML = localizedSummary;
+    p.$('#ingredient-duration').textContent = 'Durasi berdasarkan bahan · 10 dtk';
+    p.$('#reference-cost span').textContent = '30';
+  });
+  const codes = p.run(referenceTask);
+  assert.equal(codes.at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED', codes.join('\n'));
+  assert.equal(p.video.proposal().duration, 10); assert.equal(p.video.proposal().credits, 30);
+  assert.equal(p.hostVerify(), true); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
   assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference'); assert.equal(p.sends(), 1);
 });
-test('cancel/reset leaves a shorter-duration proposal unapproved and sends nothing', () => {
-  const p = shorterReference(); p.run(referenceTask); const q = p.video.proposal(); assert.ok(q);
-  p.video.reset(); assert.equal(p.video.proposal(), null); assert.equal(p.video.approve(q.token, q.task), false);
-  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
-});
-test('a page-only 9s approval and correct token/cost cannot substitute for native duration consent', () => {
-  const p = shorterReference(); p.run(referenceTask); const q = p.video.proposal(); assert.ok(q);
-  assert.equal(p.video.approve(q.token, q.task), true); // intentionally no native callback
-  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
-  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/);
-  for (const approvalDuration of [undefined, -1, 0, 8, 10, 11]) {
-    const code = p.w.eval(script('clickFlowGenerate', { ...referenceTask, approvalToken: q.token, approvalCredits: q.credits, approvalDuration }));
-    assert.match(code, /^SETTINGS_VERIFY_WAIT/, String(approvalDuration));
-  }
-  assert.equal(p.sends(), 0);
-});
-test('changing pending duration at the same price invalidates the original proposal', () => {
-  const p = shorterReference(); p.run(referenceTask); const q = p.video.proposal(); assert.ok(q);
-  showReferenceDuration(p, 8); // quote deliberately remains 27, not a price-derived duration
-  assert.equal(p.video.approve(q.token, q.task), false); assert.equal(p.sends(), 0);
-});
-test('changing approved duration at the same price blocks both open and sealed receipts', () => {
-  for (const sealed of [false, true]) {
-    const p = shorterReference(); p.run(referenceTask); const q = p.video.proposal();
-    const durationNode = p.$('#ingredient-duration'); assert.equal(p.consent(), true);
-    if (sealed) assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
-    p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', '8 dtk');
-    durationNode.textContent = 'Durasi berdasarkan bahan · 8 dtk';
-    assert.equal(p.video.approved(p.ctx()), false);
-    assert.equal(p.video.verify(p.ctx(), q.token, q.credits, 9), false);
+test('an exact setting with a mismatched or unbounded quote cannot pass host verification', () => {
+  for (const cost of [0, 10, 27, 60, 120]) {
+    const p = lockedReference({ locale: 'id', referenceDuration: 10, cost });
+    assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
+    const q = p.video.proposal(); assert.ok(q); assert.equal(q.duration, 10); assert.equal(q.modelVerified, false);
+    assert.equal(p.hostVerify(), false, `quote ${cost}`);
     assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
   }
 });
-test('detached duration source is an invalidation source, never permission to silently re-quote', () => {
-  const p = shorterReference(); p.run(referenceTask);
-  const node = p.$('#ingredient-duration'); assert.equal(p.consent(), true); p.run(referenceTask);
-  node.textContent = 'Durasi berdasarkan bahan · 8 dtk'; // summary remains 9s
+test('a page-only receipt cannot stand in for the strict host verification callback', () => {
+  const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+  const q = p.video.proposal(); assert.ok(q);
+  assert.equal(p.video.approve(q.token, q.task), true);
+  assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
   assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
 });
-test('duration changes restart the stable-snapshot interval even when cost and references are identical', () => {
-  const p = shorterReference(), step = () => p.video.prepare(p.ctx(), p.models.inspect(p.ctx()));
-  assert.equal(step(), 'REFERENCE_SETTINGS_WAIT'); p.advance(400); showReferenceDuration(p, 8);
-  assert.equal(step(), 'REFERENCE_SETTINGS_WAIT'); p.advance(399);
-  assert.equal(step(), 'REFERENCE_SETTINGS_WAIT'); assert.equal(p.video.proposal(), null);
-  p.advance(1); assert.equal(step(), 'REFERENCE_MODEL_APPROVAL_REQUIRED'); assert.equal(p.video.proposal().duration, 8);
-  assert.equal(p.video.proposal().credits, 27); assert.equal(p.sends(), 0);
+test('a quote or ingredient duration change invalidates the pending one-use receipt', () => {
+  const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+  const q = p.video.proposal(); assert.ok(q); assert.equal(p.hostVerify(), true);
+  showReferenceDuration(p, 9); p.$('#reference-cost span').textContent = '30';
+  assert.equal(p.video.approved(p.ctx()), false);
+  assert.equal(p.video.verify(p.ctx(), q.token, q.credits, q.duration), false);
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
 });
-test('a missing intermediate lock cannot count as a continuously stable snapshot', () => {
-  const p = shorterReference(), step = () => p.video.prepare(p.ctx(), p.models.inspect(p.ctx()));
-  assert.equal(step(), 'REFERENCE_SETTINGS_WAIT'); p.advance(400);
-  p.$('#ingredient-duration').textContent = 'Durasi berdasarkan bahan · menunggu';
-  assert.equal(step(), 'REFERENCE_PARAMETERS_WAIT'); showReferenceDuration(p, 9);
-  assert.equal(step(), 'REFERENCE_SETTINGS_WAIT'); assert.equal(p.video.proposal(), null);
+test('a quote mutation after the visible panel closes invalidates the captured receipt', () => {
+  const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
+  const quote = p.$('#reference-cost span'); assert.ok(quote);
+  assert.equal(p.hostVerify(), true); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
+  assert.equal(p.$('#reference-cost'), null); // the visible panel has closed
+  quote.textContent = '27'; // mutate the detached evidence node after closure
+  assert.equal(p.video.approved(p.ctx()), false);
+  assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
 });
-test('only matching whole-second ingredient durations within the unchanged ten-second cap can be proposed', () => {
-  for (const duration of [1, 6, 8, 9, 10]) {
-    const p = shorterReference({ referenceDuration: duration, cost: 120 });
-    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())).values.duration, duration);
-  }
-  for (const duration of [0, -1, 11, 20, 99, 9.5, 'unknown']) {
-    const p = shorterReference({ referenceDuration: duration });
-    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null, String(duration));
-    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
-  }
-});
-test('different requested duration, model, mode, output or task context cannot borrow shorter-duration consent', () => {
-  for (const extra of [{ duration: '9' }, { duration: '20' }, { motion: false }, { type: 'gambar' },
-    { model: 'Veo 3.1 lite' }, { mode: 'frames' }, { output: 2 }, { videos: 0 }, { images: 2 }]) {
-    const p = shorterReference(), ctx = p.ctx(extra);
-    assert.equal(p.video.readLock(ctx, p.models.inspect(ctx)), null);
-  }
-  for (const extra of [{ task: 'different-task' }, { duration: '9' }, { output: 2 }, { mode: 'frames' }]) {
-    const p = shorterReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
-    assert.match(p.generate({ ...referenceTask, ...extra }), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
-  }
-});
-test('a bare or hidden duration, mismatched lock/summary or selectable duration cannot authorize adaptation', () => {
-  for (const change of [
-    p => { p.$('#ingredient-duration').textContent = 'Durasi · 9 dtk'; },
-    p => { p.$('#ingredient-duration').hidden = true; },
-    p => { p.$('#ingredient-duration').setAttribute('aria-hidden', 'true'); },
-    p => { p.$('#ingredient-duration').textContent = 'Durasi berdasarkan bahan · 10 dtk'; },
-    p => { p.$('#settings').innerHTML = localizedSummary; },
-    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<span>Durasi berdasarkan bahan · 8 dtk</span>'),
-    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<button role="radio" aria-checked="false">10 dtk</button>')
-  ]) {
-    const p = shorterReference(); change(p);
-    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
-    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
-  }
-});
-test('a shorter lock still requires exact ratio, resolution, x1, ready references and a visible unique quote', () => {
-  for (const change of [
-    p => { p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', '9 dtk').replace('720p', '360p'); },
-    p => { p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', '9 dtk').replace('crop_9_16', 'crop_16_9'); },
-    p => { p.$('#reference-x4').setAttribute('aria-checked', 'true'); },
-    p => { p.$('#localized-frames').setAttribute('aria-checked', 'true'); },
-    p => { p.w.__flowgenReferencesVerified = false; },
-    p => p.$('flow-video-ingredient-chip').remove(),
-    p => { p.$('flow-image-ingredient-chip button').setAttribute('aria-busy', 'true'); },
-    p => p.$('#reference-cost').remove(),
-    p => { p.$('#reference-cost').hidden = true; },
-    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<span>Pembuatan akan menggunakan 30 kredit</span>'),
-    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<button aria-label="Pilih model">Omni 1.20 Flash</button>')
-  ]) {
-    const p = shorterReference(); change(p);
-    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null); assert.equal(p.sends(), 0);
-  }
-  const p = shorterReference({ insufficient: true });
-  assert.equal(p.run(referenceTask).at(-1), 'INSUFFICIENT_CREDITS'); assert.equal(p.video.proposal(), null);
-});
-test('shorter-duration consent expires, requires the same references/quote and never permits a forced retry', () => {
+test('reference verification expires and cannot be reused after navigation or reference changes', () => {
   for (const change of [
     p => p.advance(30001),
     p => { const chip = p.$('flow-video-ingredient-chip'); chip.replaceWith(chip.cloneNode(true)); },
     p => p.dom.reconfigure({ url: 'https://flow.google.com/project/another-fixture' }),
     p => { p.w.__fgInspect = () => ({ ok: false, forceable: true }); }
   ]) {
-    const p = shorterReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+    const p = lockedReference({ locale: 'id' }); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
     change(p); assert.notEqual(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference'); assert.equal(p.sends(), 0);
   }
-  for (const sealed of [false, true]) {
-    const p = shorterReference(); p.run(referenceTask); const q = p.video.proposal(), quote = p.$('#reference-cost span');
-    if (sealed) { assert.equal(p.consent(), true); p.run(referenceTask); }
-    quote.textContent = '30';
-    if (sealed) assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/);
-    else assert.equal(p.video.approve(q.token, q.task), false);
-    assert.equal(p.sends(), 0);
+});
+test('only the exact whole-second ingredient duration can create a host-verifiable snapshot', () => {
+  for (const duration of [1, 6, 8, 9, 11, 20, 99, 9.5, 'unknown']) {
+    const p = shorterReference({ referenceDuration: duration });
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null, String(duration));
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
+  }
+  const p = lockedReference({ locale: 'id', referenceDuration: 10, cost: 30 });
+  assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())).values.duration, 10);
+});
+test('different requested duration, model, mode, output or task context cannot borrow a reference receipt', () => {
+  for (const extra of [{ duration: '9' }, { duration: '20' }, { motion: false }, { type: 'gambar' },
+    { model: 'Veo 3.1 lite' }, { mode: 'frames' }, { output: 2 }, { videos: 0 }, { images: 2 }]) {
+    const p = lockedReference({ locale: 'id' }), ctx = p.ctx(extra);
+    assert.equal(p.video.readLock(ctx, p.models.inspect(ctx)), null);
+  }
+  for (const extra of [{ task: 'different-task' }, { duration: '9' }, { output: 2 }, { mode: 'frames' }]) {
+    const p = lockedReference({ locale: 'id' }); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
+    assert.match(p.generate({ ...referenceTask, ...extra }), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
+  }
+});
+test('a bare, hidden or mismatched ingredient lock cannot silently rewrite the requested duration', () => {
+  for (const change of [
+    p => { p.$('#ingredient-duration').textContent = 'Durasi · 9 dtk'; },
+    p => { p.$('#ingredient-duration').hidden = true; },
+    p => { p.$('#ingredient-duration').setAttribute('aria-hidden', 'true'); },
+    p => { p.$('#ingredient-duration').textContent = 'Durasi berdasarkan bahan · 9 dtk'; },
+    p => { p.$('#settings').innerHTML = localizedSummary.replace('10 dtk', '9 dtk'); },
+    p => p.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<span>Durasi berdasarkan bahan · 8 dtk</span>')
+  ]) {
+    const p = lockedReference({ locale: 'id' }); change(p);
+    assert.equal(p.video.readLock(p.ctx(), p.models.inspect(p.ctx())), null);
+    assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
   }
 });
 test('Motion never silently uses an unchangeable 9s duration even with exact model identity', () => {
@@ -631,32 +601,34 @@ test('duration diagnostics are allowlisted numbers/reason, with APK version and 
   const ctx = p.ctx({ task: 'synthetic-private-task' });
   assert.equal(p.video.readLock(ctx, p.models.inspect(ctx)), null);
   assert.deepEqual(JSON.parse(JSON.stringify(p.video.diagnostic())),
-    { requestedDuration: 10, observedDuration: 9, ingredientDuration: 8, reason: 'DURATION_LOCK_MISMATCH' });
+    { requestedDuration: 10, observedDuration: 9, ingredientDuration: 8, reason: 'DURATION_MISMATCH' });
   const inspect = activity.split('private fun inspectFlowUploadDom()')[1].split('private fun')[0];
   assert.match(inspect, /appVersion: \$appVersionJson, appVersionCode: \$appVersionCode/);
   assert.match(inspect, /referenceSettings: window\.__fgFlowVideo && typeof window\.__fgFlowVideo\.diagnostic === 'function'/);
   const proposal = inspect.split('referenceModelProposal:')[1].split('settingsState:')[0];
   assert.match(proposal, /requestedDuration: p\.requestedDuration/); assert.doesNotMatch(proposal, /p\.token/);
 });
-test('native duration consent is explicit, RAM-only and separate from requested input and submitted audit evidence', () => {
-  const request = activity.split('private fun requestReferenceModelApproval()')[1].split('private fun configureFlowSettings')[0];
-  assert.match(request, /quote\.optInt\("requestedDuration", -1\) == taskDuration\.toIntOrNull\(\)/);
-  assert.match(request, /quote\.optString\("durationSource"\) == "ingredient"/);
-  assert.match(request, /credits, observedDuration\)/);
-  assert.match(request, /referenceConsentDuration = observedDuration/);
-  assert.match(request, /setNegativeButton\("Batal"/); assert.match(request, /setPositiveButton\("Gunakan setelan Flow"/);
-  assert.doesNotMatch(request, /taskDuration\s*=/);
+test('automatic reference verification is exact, RAM-only and separate from requested input and audit evidence', () => {
+  const verification = activity.split('private fun autoApproveReferenceSettings()')[1].split('private fun configureFlowSettings')[0];
+  assert.match(verification, /quote\.optInt\("requestedDuration", -1\) == requestedDuration/);
+  assert.match(verification, /quote\.optString\("durationSource"\) == "ingredient"/);
+  assert.match(verification, /FlowReferencePolicy\.canAutoUseReferenceSettings/);
+  assert.match(verification, /observedDuration != requestedDuration/);
+  assert.match(verification, /credits != expectedCredits/);
+  assert.match(verification, /referenceConsentDuration = observedDuration/);
+  assert.doesNotMatch(verification, /AlertDialog|setNegativeButton|setPositiveButton|setHeadlessHidden\(false\)/);
+  assert.doesNotMatch(verification, /taskDuration\s*=/);
   const persist = activity.split('private fun persistTaskState()')[1].split('private fun createGenerationHistory()')[0];
   assert.doesNotMatch(persist, /referenceConsentDuration|referenceConsentToken/);
   assert.match(persist, /referenceFlowDuration/); assert.match(persist, /put\("requested_duration", taskDuration\)/);
   assert.match(persist, /put\("provider_duration", referenceFlowDuration\)/);
   assert.equal((activity.match(/\.put\("duration", recordedTaskDuration\)/g) || []).length, 4);
   assert.doesNotMatch(activity, /\.put\("duration", taskDuration\)/);
-  const clear = activity.split('private fun clearReferenceConsent(')[1].split('private fun requestReferenceModelApproval')[0];
+  const clear = activity.split('private fun clearReferenceConsent(')[1].split('private fun autoApproveReferenceSettings')[0];
   assert.match(clear, /referenceConsentDuration = -1/);
   const result = activity.split('"REFERENCE_SETTINGS_VERIFIED" -> {')[1].split('"OUTPUT_AMBIGUOUS"')[0];
   assert.match(result, /referenceConsentTask != taskId \|\| referenceConsentToken\.isBlank\(\)/);
-  assert.match(result, /browserResumed && batchIndex < 0, referenceConsentCredits, referenceConsentDuration/);
+  assert.match(result, /FlowReferencePolicy\.canAutoUseReferenceSettings/);
   const generate = activity.split('private fun clickFlowGenerate(')[1].split('private fun verifyGenerationStarted')[0];
   assert.match(generate, /val dispatchReferenceDuration = if \(dispatchReferenceToken\.isNotBlank\(\)\) referenceConsentDuration else -1/);
   assert.match(generate, /val approvalDurationJson = dispatchReferenceDuration\.toString\(\)/);
@@ -690,7 +662,7 @@ for (const unit of ['dtk', 'detik']) {
     p.$('#ingredient-duration').textContent = `Durasi berdasarkan bahan · 10 ${unit}`;
     assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
     assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
-    assert.equal(p.consent(), true);
+    assert.equal(p.hostVerify(), true);
     assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_SETTINGS_VERIFIED');
     const verified = p.w.__flowgenTaskSettingsVerified;
     assert.equal(verified.modelConfirmed, false); assert.equal(verified.modelKey, '');
@@ -805,7 +777,7 @@ test('localized native consent remains task/quote/reference bound and expires be
     const p = lockedReference({ locale: 'id' }); p.run(referenceTask);
     const q = p.video.proposal(); assert.ok(q);
     assert.equal(p.video.approve(q.token, 'other-task'), false);
-    if (afterApproval) { assert.equal(p.consent(), true); p.run(referenceTask); }
+    if (afterApproval) { assert.equal(p.hostVerify(), true); p.run(referenceTask); }
     change(p);
     if (afterApproval) assert.notEqual(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
     else assert.equal(p.video.approve(q.token, q.task), false);
@@ -835,7 +807,7 @@ test('supplied reference-only shape: x4/120 is reduced to x1 before missing-mode
 });
 test('no silent model alias: only explicit approval permits reference settings, marked unverified model', () => {
   const p = lockedReference(); assert.equal(p.run(referenceTask).at(-1), 'REFERENCE_MODEL_APPROVAL_REQUIRED');
-  assert.equal(p.consent(), true);
+  assert.equal(p.hostVerify(), true);
   const codes = p.run(referenceTask);
   assert.equal(codes.at(-1), 'REFERENCE_SETTINGS_VERIFIED', codes.join('\n'));
   assert.equal(p.w.__flowgenTaskSettingsVerified.modelConfirmed, false);
@@ -856,7 +828,7 @@ test('an insufficient-credit warning remaining at x1 is a terminal credit error,
   assert.equal(p.video.proposal(), null); assert.equal(p.sends(), 0);
 });
 test('a warning appearing again immediately before Generate blocks an approved reference task', () => {
-  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
   p.$('.submit-controls').insertAdjacentHTML('beforeend', '<button aria-label="Insufficient credits warning">info</button>');
   assert.equal(p.generate(referenceTask), 'INSUFFICIENT_CREDITS'); assert.equal(p.sends(), 0);
 });
@@ -908,10 +880,10 @@ test('changed or replaced reference chips invalidate pending consent and sealed 
     p => { p.$('flow-video-ingredient-chip button').setAttribute('aria-busy', 'true'); }
   ]) {
     const p = lockedReference(); p.run(referenceTask);
-    if (afterApproval) { assert.equal(p.consent(), true); p.run(referenceTask); }
+    if (afterApproval) { assert.equal(p.hostVerify(), true); p.run(referenceTask); }
     change(p);
     if (afterApproval) assert.notEqual(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
-    else { assert.equal(p.consent(), false); assert.equal(p.consent(), false, 'a consumed MutationObserver record must remain invalid'); }
+    else { assert.equal(p.hostVerify(), false); assert.equal(p.hostVerify(), false, 'a consumed MutationObserver record must remain invalid'); }
     assert.equal(p.sends(), 0);
   }
 });
@@ -922,7 +894,7 @@ test('sealed reference consent cannot survive expiry, page/anchor/task/parameter
     p => { p.$('#settings').innerHTML = summary.replace('720p', '360p'); return {}; },
     () => ({ task: 'new-task' }), () => ({ ratio: '16:9' })
   ]) {
-    const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+    const p = lockedReference(); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
     assert.notEqual(p.generate({ ...referenceTask, ...change(p) }), 'GENERATE_CLICKED|flow-reference'); assert.equal(p.sends(), 0);
   }
 });
@@ -944,14 +916,14 @@ test('output matching is exact, checks leaf radios, and never lets x10 satisfy x
   p.$('#one').disabled = true;
   assert.equal(p.w.__fgFlowVideo.outputChoice(Array.from(p.$('#o').querySelectorAll('*')), 1).code, 'OUTPUT_DISABLED');
 });
-test('native integration keeps requested output immutable, displays native choice and records unobserved identity', () => {
+test('native integration keeps requested output immutable, shows no confirmation card, and records unobserved identity', () => {
   assert.match(activity, /isMotionReferenceTask && !motionSettingsPrepared/);
-  assert.match(activity, /\.setPositiveButton\("Gunakan setelan Flow"/);
-  assert.match(activity, /\.setNegativeButton\("Batal"/);
-  assert.match(activity, /FlowReferencePolicy\.canOffer/);
+  assert.match(activity, /FlowReferencePolicy\.canAutoUseReferenceSettings/);
+  assert.doesNotMatch(activity, /AlertDialog|setPositiveButton|setNegativeButton/);
   assert.match(activity, /\.put\("model", recordedTaskModel\)/);
   assert.doesNotMatch(script('configureFlowSettings'), /INLINE_OUTPUT_ACCEPTED/);
   assert.match(activity, /val allowRetryJson = \(!referenceFlowModelUsed\)\.toString\(\)/);
+  assert.match(activity, /FlowReferencePolicy\.historyModel\(taskModel, referenceFlowModelUsed\)/);
   assert.doesNotMatch(referencePanel, /https?:\/\/|Signature=|Expires=|<img|contenteditable/);
 });
 test('a page-only approval cannot stand in for native user consent', () => {
@@ -961,7 +933,7 @@ test('a page-only approval cannot stand in for native user consent', () => {
   assert.match(p.generate(referenceTask), /^SETTINGS_VERIFY_WAIT/); assert.equal(p.sends(), 0);
 });
 test('approved reference task never force-clicks a covered Generate button', () => {
-  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
   p.w.__fgInspect = () => ({ ok: false, forceable: true });
   assert.equal(p.generate(referenceTask), 'INSPECTING'); assert.equal(p.sends(), 0);
 });
@@ -1024,18 +996,18 @@ test('the native retry script also requires current exact identity, x1, Motion d
   }
 });
 test('reference-approved single submit cannot reach either legacy second-click path', () => {
-  const p = lockedReference(); p.run(referenceTask); assert.equal(p.consent(), true); p.run(referenceTask);
+  const p = lockedReference(); p.run(referenceTask); assert.equal(p.hostVerify(), true); p.run(referenceTask);
   assert.equal(p.generate(referenceTask), 'GENERATE_CLICKED|flow-reference');
   p.$('button[type="submit"]').setAttribute('data-flowgen-tap', 'tombol Generate');
   p.w.__fgGenState = () => ({ sinceSubmit: 10 });
   assert.equal(p.w.eval(script('verifyGenerationStarted', { ...referenceTask, referenceApproved: true })), 'NOT_YET|10');
   assert.equal(p.sends(), 1);
 });
-test('native consent exposes required UI for regular hidden browsers, invalidates on pause/navigation and is never persisted', () => {
-  const request = activity.split('private fun requestReferenceModelApproval()')[1].split('private fun configureFlowSettings')[0];
-  assert.match(request, /setHeadlessHidden\(false\)/);
-  assert.match(request, /browserResumed && batchIndex < 0/);
-  assert.match(request, /referenceConsentEpoch != requestEpoch/);
+test('automatic host verification is foreground-only, invalidates on pause/navigation, and is never persisted', () => {
+  const verification = activity.split('private fun autoApproveReferenceSettings()')[1].split('private fun configureFlowSettings')[0];
+  assert.match(verification, /browserResumed && batchIndex < 0/);
+  assert.match(verification, /referenceConsentEpoch != requestEpoch/);
+  assert.doesNotMatch(verification, /AlertDialog|setPositiveButton|setNegativeButton|setHeadlessHidden\(false\)/);
   const pause = activity.split('override fun onPause()')[1].split('override fun onDestroy()')[0];
   assert.match(pause, /referenceConsentInterrupted = true/); assert.match(pause, /clearReferenceConsent\(\)/);
   const navigation = activity.split('override fun onPageStarted(')[1].split('override fun onPageFinished(')[0];
@@ -1058,4 +1030,25 @@ test('output controls also refuse a forceable/covered target and duplicate x1 op
   const q = lockedReference();
   q.$('flow-prompt-box-settings').insertAdjacentHTML('beforeend', '<button role="radio">x1</button>');
   assert.equal(q.run(referenceTask).at(-1), 'OUTPUT_AMBIGUOUS'); assert.equal(q.outputs(), 0);
+});
+test('Motion hides model identity while preserving the required internal model and exact payload', () => {
+  const modelUi = generateScreen.split('if (!isMotion) {')[1].split('CompactSectionLabel("RASIO")')[0];
+  assert.match(modelUi, /CompactSectionLabel\("MODEL"\)/);
+  assert.match(modelUi, /ModelDropdown/);
+  assert.match(generateScreen, /isMotion -> "Motion Control • \$videoRes • \$videoDuration detik • rasio \$videoRatio • \$videoCreditTotal kredit"/);
+  assert.doesNotMatch(generateScreen, /Motion Control • \$videoModel|Motion Control • .*Omni/i);
+  assert.match(generateScreen, /val activeVideoModel = if \(isMotion\) FlowVideoParams\.normalizeModel\(videoModel, motion = true\)/);
+  assert.match(generateScreen, /val selectedModel = if \(type == FlowGenerateType\.IMAGE\) imageModel else activeVideoModel/);
+  assert.match(generateScreen, /\.put\("model", selectedModel\)/);
+  assert.match(generateScreen, /isMotion -> FlowVideoParams\.MOTION_OUTPUT/);
+  assert.match(generateScreen, /\.put\("duration", if \(type != FlowGenerateType\.IMAGE\) videoDuration\.toString\(\) else ""\)/);
+});
+test('account selection persists by slot and its identity remains visible when collapsed', () => {
+  assert.match(generateScreen, /val selectedAccounts = remember \{\s*mutableStateListOf<Int>\(\)/);
+  assert.doesNotMatch(generateScreen, /remember\(savedAccounts\)/);
+  assert.match(generateScreen, /val retained = selectedAccounts\.firstOrNull \{ it in availableAccountSlots \}/);
+  assert.match(generateScreen, /if \(retained == null && savedAccounts\.isNotEmpty\(\)\)/);
+  assert.match(generateScreen, /else if \(retained != null && selectedAccounts\.singleOrNull\(\) != retained\)/);
+  assert.match(generateScreen, /val selectedAccount = savedAccounts\.firstOrNull \{ it\.slot == selectedAccounts\.firstOrNull\(\) \}/);
+  assert.match(generateScreen, /\$selectedLabel  •  Credit: \$selectedCredit/);
 });

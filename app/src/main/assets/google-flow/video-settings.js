@@ -1,6 +1,6 @@
-/* Visible video settings only. A reference-locked UI is NOT evidence of a model
- * identity. Continuing without that identity needs one native user approval of
- * the exact visible parameters/credit quote; no inference from credit prices.
+/* Reference-locked UI exposes parameters and credits, not model identity.
+ * Continue without a popup only when the exact visible request and quote match;
+ * never infer a model from credit prices.
  */
 (function () {
   'use strict';
@@ -118,20 +118,23 @@
     const labels = selectedLabels(p), t = text(p, true);
     if (!labels.includes('video') || !labels.includes('ingredients') || labels.includes('image') || labels.includes('frames')) return reject('MODE_UNVERIFIED');
     if (!labels.some(l => /^x\s*1$/.test(l)) || labels.some(l => /^x\s*(?:[2-9]|10)$/.test(l))) return reject('OUTPUT_UNVERIFIED');
-    // This is a proposal for explicit consent, NOT a change to ctx.duration.
-    // A shorter ingredient-locked duration must agree with the visible summary
-    // and remain within the requested ten-second Motion cap. Price proves none
-    // of these facts. Generic/selectable duration mismatches never qualify.
+    // The visible duration must match the immutable request. A real, enabled
+    // requested-duration option may still be selected by the normal settings
+    // flow; a locked mismatch is never adapted or inferred from its quote.
     if (!duration) return reject('DURATION_UNREADABLE');
-    if (duration < 1 || duration > Number(ctx.duration)) return reject('DURATION_OUT_OF_RANGE');
-    if (duration !== Number(ctx.duration) && Array.from(p.querySelectorAll(actionable)).filter(visible).filter(enabled)
-      .some(e => /^\d{1,2}\s*(?:s|sec|secs|seconds?|detik|dtk)$/.test(text(e, true)))) return reject('DURATION_SELECTABLE');
+    if (duration !== Number(ctx.duration)) {
+      if (Array.from(p.querySelectorAll(actionable)).filter(visible).filter(enabled)
+        .some(e => new RegExp('^' + Number(ctx.duration) + '\\s*(?:s|sec|secs|seconds?|detik|dtk)$').test(text(e, true))))
+        return reject('DURATION_SELECTABLE');
+      if (duration < 1 || duration > Number(ctx.duration)) return reject('DURATION_OUT_OF_RANGE');
+      return reject('DURATION_MISMATCH');
+    }
     if (s.duration !== duration) return reject('DURATION_LOCK_MISMATCH');
     if (!matchesSummary(s, ctx, duration)) return reject('PARAMETERS_MISMATCH');
     const cost = unique(t, /(?:generating will use|pembuatan (?:akan )?menggunakan)\s+(\d+)\s+(?:credits?|kredit)\b/g);
     if (!cost || Number(cost) > 100000) return reject('QUOTE_UNREADABLE');
     if (creditBlocked(root)) return reject('INSUFFICIENT_CREDITS');
-    lastInspection.reason = 'READY_FOR_EXPLICIT_CONSENT';
+    lastInspection.reason = 'READY_FOR_HOST_CHECK';
     return { root, panel: p, anchor: ctx.settings, nodes, cost: Number(cost), values: s, scope: scope(ctx) };
   }
   let pending = null, approval = null, serial = 0, stable = null;
@@ -140,8 +143,11 @@
   function guard(record) {
     record.dirty = false;
     record.observer = new MutationObserver(() => { record.dirty = true; });
-    record.snapshot.nodes.forEach(node => record.observer.observe(node, { subtree: true, childList: true, characterData: true,
-      attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'title', 'aria-label', 'aria-busy', 'data-media-id', 'data-asset-id'] }));
+    const evidence = [record.snapshot.anchor, record.snapshot.panel, ...record.snapshot.nodes];
+    Array.from(new Set(evidence.filter(Boolean))).forEach(node => record.observer.observe(node, {
+      subtree: true, childList: true, characterData: true,
+      attributes: true, attributeFilter: ['src', 'srcset', 'poster', 'href', 'title', 'aria-label', 'aria-busy', 'data-media-id', 'data-asset-id']
+    }));
   }
   function dirty(record) { if (record.observer.takeRecords().length) record.dirty = true; return record.dirty; }
   function same(a, b) {
@@ -167,6 +173,9 @@
     const snap = readLock(ctx, state);
     if (!snap) {
       stable = null;
+      if (lastInspection && lastInspection.reason === 'DURATION_SELECTABLE') return '';
+      if (lastInspection && ['DURATION_MISMATCH', 'DURATION_OUT_OF_RANGE', 'DURATION_LOCK_MISMATCH'].includes(lastInspection.reason))
+        return 'REFERENCE_SETTINGS_UNVERIFIED';
       const p = panel();
       if (ctx.motion && ctx.type === 'video' && ctx.mode === 'ingredients' && state.unobservable && p
         && /length based on ingredient|durasi berdasarkan (?:bahan|referensi)/.test(text(p, true))) return 'REFERENCE_PARAMETERS_WAIT';
@@ -209,7 +218,9 @@
   document.addEventListener('click', event => {
     if (!approval || !approval.sealed || approval.used) return;
     const e = event.target.closest && event.target.closest(actionable);
-    if (e && (approval.snapshot.anchor.contains(e) || e.closest('flow-prompt-box-settings,.cdk-overlay-pane'))) reset();
+    // Closing the persistent settings trigger is part of verification; any
+    // interaction inside the option panel invalidates the captured quote.
+    if (e && e.closest('flow-prompt-box-settings,.cdk-overlay-pane')) reset();
   }, true);
   window.__fgFlowVideo = { summary, outputChoice, click, panel, creditBlocked, readLock, diagnostic, prepare, proposal, approve, approved, seal, verify, consume, reset };
 })();

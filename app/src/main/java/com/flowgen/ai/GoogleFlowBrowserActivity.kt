@@ -1,7 +1,6 @@
 package com.flowgen.ai
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.os.Build
 import android.os.Bundle
 import android.net.Uri
@@ -72,11 +71,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     private var taskMotion = false
     private var taskVideoReferenceCount = 0
     private var motionSettingsPrepared = false
-    private var referenceApprovalDialog: AlertDialog? = null
     private var referenceFlowModelUsed = false
     private var referenceFlowQuotedCredits = -1
     private var referenceFlowDuration = -1
-    // Execution consent is RAM-only; recorded history is not reusable permission.
+    // Reference verification is RAM-only; history never restores a live token.
     private var referenceConsentTask = ""
     private var referenceConsentToken = ""
     private var referenceConsentCredits = -1
@@ -906,8 +904,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         submittedExactModelVerified = generationSubmitted && taskPrefs.getBoolean("exact_model_${taskId}", false)
         referenceFlowModelUsed = generationSubmitted && taskPrefs.getBoolean("reference_model_${taskId}", false)
         referenceFlowQuotedCredits = if (referenceFlowModelUsed) taskPrefs.getInt("reference_credits_${taskId}", -1) else -1
-        // Older reference-approved records could only submit the requested 10s.
-        // This is history evidence only, never a restored consent token/duration.
+        // Older reference-verified records could only submit the requested 10s.
+        // History is audit evidence only; it never restores a live verification token.
         referenceFlowDuration = if (referenceFlowModelUsed) taskPrefs.getInt("reference_duration_${taskId}", taskDuration.toIntOrNull() ?: -1) else -1
         historyFinalized = taskPrefs.getBoolean("finalized_${taskId}", false)
         runCatching {
@@ -2287,10 +2285,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         if (generationSubmitted && referenceFlowModelUsed &&
             FlowReferencePolicy.referenceDurationAllowed(taskDuration.toIntOrNull() ?: 0, referenceFlowDuration)) {
             put("provider_duration", referenceFlowDuration)
-            put("duration_source", "ingredient_user_approved")
+            put("duration_source", "ingredient_locked")
         }
         put("model_selection", when {
-            referenceFlowModelUsed -> "flow_reference_user_approved"
+            referenceFlowModelUsed -> "flow_reference_settings_verified"
             generationSubmitted && submittedExactModelVerified -> "exact_verified"
             generationSubmitted -> "manual_unverified"
             else -> "requested_exact"
@@ -4408,21 +4406,18 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         referenceConsentToken = ""
         referenceConsentCredits = -1
         referenceConsentDuration = -1
-        referenceApprovalDialog?.dismiss()
-        referenceApprovalDialog = null
         if (resetPage && ::webView.isInitialized && !isDestroyed) {
             webView.evaluateJavascript("window.__fgFlowVideo && window.__fgFlowVideo.reset();", null)
         }
     }
 
-    /** The page supplies no model identity in the inspected reference-only layout.
-     * Never turn that absence into Omni confirmation: ask the user in native UI,
-     * then revalidate the short-lived JS quote/parameters/chips before any click.
-     */
-    private fun requestReferenceModelApproval() {
-        if (isFinishing || isDestroyed || generationSubmitted || referenceApprovalDialog != null || referenceApprovalInFlight || referenceConsentInterrupted) return
+    /** Verify Flow's short-lived visible-settings quote without showing a native confirmation card. */
+    private fun autoApproveReferenceSettings() {
+        if (isFinishing || isDestroyed || generationSubmitted || referenceApprovalInFlight || referenceConsentInterrupted) return
         if (!browserResumed || batchIndex >= 0) {
-            setTaskStatus("Konfirmasi Flow memerlukan layar aktif", "Flow tidak menampilkan model untuk referensi video. Persetujuan setelan/biaya hanya tersedia untuk satu tugas Motion di layar aktif, bukan batch otomatis. Generate tidak dikirim.", false)
+            referenceConsentInterrupted = true
+            clearReferenceConsent()
+            setTaskStatus("Setelan Motion tidak terverifikasi", "Verifikasi otomatis hanya berjalan untuk satu tugas Motion di layar aktif. Generate tidak dikirim.", false)
             return
         }
         referenceApprovalInFlight = true
@@ -4437,61 +4432,62 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }.getOrNull()
             val credits = quote?.optInt("credits", -1) ?: -1
             val observedDuration = quote?.optInt("duration", -1) ?: -1
+            val requestedDuration = taskDuration.toIntOrNull() ?: 0
             val token = quote?.optString("token").orEmpty()
             val valid = quote != null && token.length in 1..96 && quote.optString("task") == taskId &&
                 quote.optString("requestedModel") == taskModel && quote.optString("ratio") == taskRatio &&
-                quote.optString("resolution") == taskResolution && quote.optInt("requestedDuration", -1) == taskDuration.toIntOrNull() &&
+                quote.optString("resolution") == taskResolution && quote.optInt("requestedDuration", -1) == requestedDuration &&
                 quote.optString("durationSource") == "ingredient" &&
                 quote.optInt("output") == taskOutputCount && !quote.optBoolean("modelVerified", true) &&
-                FlowReferencePolicy.canOffer(taskMotion, taskType.equals("VIDEO", true), taskVideoMode, taskModel,
-                    taskOutputCount, taskDuration.toIntOrNull() ?: 0, taskVideoReferenceCount > 0, browserResumed && batchIndex < 0, credits, observedDuration)
+                FlowReferencePolicy.canAutoUseReferenceSettings(
+                    motion = taskMotion,
+                    video = taskType.equals("VIDEO", true),
+                    mode = taskVideoMode,
+                    requestedModel = taskModel,
+                    ratio = taskRatio,
+                    resolution = taskResolution,
+                    output = taskOutputCount,
+                    duration = requestedDuration,
+                    hasVideoReference = taskVideoReferenceCount > 0,
+                    foregroundSingleTask = browserResumed && batchIndex < 0,
+                    credits = credits,
+                    observedDuration = observedDuration
+                )
             if (!valid) {
-                setTaskStatus("Model referensi tidak dapat diverifikasi", "Flow tidak menampilkan nama model. Persetujuan hanya tersedia untuk Motion x1 di browser aktif dengan parameter dan biaya yang terbaca. Generate tidak dikirim.", false)
-                return@quoteResult
-            }
-            fun cancel() {
-                if (isFinishing || isDestroyed) return
                 referenceConsentInterrupted = true
                 clearReferenceConsent()
-                setTaskStatus("Generate dibatalkan", "Tidak ada persetujuan memakai setelan Flow tanpa identitas model. Generate tidak dikirim.", false)
+                val expectedCredits = if (requestedDuration == FlowVideoParams.MOTION_DURATION) {
+                    FlowVideoParams.totalCredit(taskModel, taskResolution, requestedDuration, taskOutputCount, motion = true)
+                } else -1
+                val reason = when {
+                    quote == null -> "Setelan atau biaya Google Flow tidak terbaca."
+                    observedDuration != requestedDuration -> "Durasi Flow $observedDuration detik tidak sama dengan durasi yang diminta ($requestedDuration detik)."
+                    credits != expectedCredits -> "Biaya Flow $credits kredit tidak sama dengan perkiraan $expectedCredits kredit."
+                    else -> "Rasio, resolusi, output, mode, atau referensi tidak cocok dengan permintaan."
+                }
+                setTaskStatus("Setelan Motion tidak cocok", "$reason Generate tidak dikirim.", false)
+                return@quoteResult
             }
-            setTaskStatus("Konfirmasi setelan Flow diperlukan", "Output x1, durasi Flow $observedDuration detik (diminta $taskDuration detik), $credits credit. Nama model tidak ditampilkan; menunggu persetujuan Anda sebelum Generate.")
-            // Regular generation hides its WebView too. Required consent must be
-            // visible even there; this does not enable unattended/bulk approval.
-            setHeadlessHidden(false)
-            referenceApprovalDialog = AlertDialog.Builder(this)
-                .setTitle(if (observedDuration != taskDuration.toIntOrNull()) "Durasi dan model Flow perlu konfirmasi" else "Nama model tidak ditampilkan")
-                .setMessage(FlowReferencePolicy.explanation(taskModel, taskRatio, taskResolution, observedDuration, credits, taskDuration.toIntOrNull() ?: 0))
-                .setNegativeButton("Batal") { _, _ -> cancel() }
-                .setPositiveButton("Gunakan setelan Flow") { _, _ ->
-                    if (isFinishing || isDestroyed || !browserResumed || generationSubmitted || taskId != requestTask || batchGeneration != requestBatch || referenceConsentEpoch != requestEpoch) return@setPositiveButton
-                    val js = "(function(){return !!window.__fgFlowVideo && window.__fgFlowVideo.approve(" +
-                        JSONObject.quote(token) + "," + JSONObject.quote(requestTask) + ");})()"
-                    referenceApprovalInFlight = true
-                    webView.evaluateJavascript(js) approvalResult@{ accepted ->
-                        if (isFinishing || isDestroyed || !browserResumed || generationSubmitted || taskId != requestTask || batchGeneration != requestBatch || referenceConsentEpoch != requestEpoch) return@approvalResult
-                        referenceApprovalInFlight = false
-                        if (accepted == "true") {
-                            referenceConsentTask = requestTask
-                            referenceConsentToken = token
-                            referenceConsentCredits = credits
-                            referenceConsentDuration = observedDuration
-                            setTaskStatus("Setelan Flow disetujui", "Persetujuan hanya untuk tugas ini: x1, $observedDuration detik, $credits credit sesuai tampilan Flow. Memvalidasi ulang sebelum Generate…")
-                            handler.postDelayed({ configureFlowSettings(1) }, 100L)
-                        } else {
-                            setTaskStatus("Setelan Flow berubah", "Parameter, referensi, biaya atau halaman berubah/kedaluwarsa saat konfirmasi. Generate tidak dikirim; jalankan ulang dari Generate.", false)
-                        }
-                    }
+
+            val js = "(function(){return !!window.__fgFlowVideo && window.__fgFlowVideo.approve(" +
+                JSONObject.quote(token) + "," + JSONObject.quote(requestTask) + ");})()"
+            referenceApprovalInFlight = true
+            webView.evaluateJavascript(js) approvalResult@{ accepted ->
+                if (isFinishing || isDestroyed || !browserResumed || generationSubmitted || taskId != requestTask || batchGeneration != requestBatch || referenceConsentEpoch != requestEpoch) return@approvalResult
+                referenceApprovalInFlight = false
+                if (accepted == "true") {
+                    referenceConsentTask = requestTask
+                    referenceConsentToken = token
+                    referenceConsentCredits = credits
+                    referenceConsentDuration = observedDuration
+                    setTaskStatus("Setelan Motion terverifikasi", "Rasio $taskRatio • $taskResolution • $observedDuration detik • x1 • $credits kredit. Melanjutkan Generate…")
+                    handler.postDelayed({ configureFlowSettings(1) }, 100L)
+                } else {
+                    referenceConsentInterrupted = true
+                    clearReferenceConsent()
+                    setTaskStatus("Setelan Flow berubah", "Parameter, referensi, atau biaya berubah saat verifikasi. Generate tidak dikirim.", false)
                 }
-                .setOnCancelListener { cancel() }
-                .create().also { dialog ->
-                    dialog.setOnDismissListener {
-                        if (referenceApprovalDialog === dialog) referenceApprovalDialog = null
-                        setHeadlessHidden(true)
-                    }
-                    dialog.setCanceledOnTouchOutside(false)
-                    dialog.show()
-                }
+            }
         }
     }
 
@@ -4731,8 +4727,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 // Indonesian "10 dtk" / "10 detik" is the same duration as "10s".
                 const visibleSettings = Video.summary(settings);
                 const curDur = visibleSettings.duration ? String(visibleSettings.duration) : '';
-                // A different ingredient duration is usable only under the
-                // exact, task-bound reference approval, never S.durationAccepted.
+                // Motion may use a reference-locked duration only after the
+                // Kotlin host validates that snapshot against the exact request.
                 const sumDurOk = !wantedDuration || curDur === wantedDuration || (!motion && !curDur) || referenceApproved;
                 const curRatioTok = ((sumIcons + ' ' + sumText).match(/crop_[0-9_]+/) || [''])[0];
                 const sumRatioOk = curRatioTok === norm(ratioTokenInline) || (' ' + sumPlain + ' ').includes(' ' + norm(wantedRatio) + ' ');
@@ -4943,7 +4939,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 // A reference-based lock is not a selectable 10s option. Read
                 // its actual duration/quote BEFORE generic duration retries.
-                // This only proposes native consent; it never changes the task.
+                // Read the ingredient-locked duration and price without changing the task.
                 if (!sumModelOk && !prepareMotion && motion && modelState.unobservable && window.__flowgenReferencesVerified) {
                   if (Video.creditBlocked(settings.closest('.base-prompt-box,flow-base-prompt-box,.prompt-box-body'))) return 'INSUFFICIENT_CREDITS';
                   const referenceStep = Video.prepare(modelContext, modelState);
@@ -5126,31 +5122,43 @@ abstract class GoogleFlowBrowserActivity : Activity() {
                 }
                 "MOTION_SETTINGS_PREPARED" -> {
                     motionSettingsPrepared = true
-                    setTaskStatus("Setelan awal Motion siap", "Output x1 dipasang sebelum referensi video. Mengunggah referensi; model dan credit akan diperiksa lagi setelahnya…")
+                    setTaskStatus("Setelan awal Motion siap", "Output x1 dipasang. Mengunggah referensi; rasio, resolusi, durasi, dan biaya akan diperiksa lagi…")
                     insertPolls = 0
                     uploadFlowReferences(0, resetSession = true)
                 }
-                "REFERENCE_MODEL_APPROVAL_REQUIRED" -> requestReferenceModelApproval()
+                "REFERENCE_MODEL_APPROVAL_REQUIRED" -> autoApproveReferenceSettings()
                 "REFERENCE_SETTINGS_WAIT", "REFERENCE_APPROVED" -> {
                     if (attempt < SETTINGS_MAX_POLLS) handler.postDelayed({ configureFlowSettings(attempt + 1) }, 250L)
                     else setTaskStatus("Setelan referensi belum stabil", "Setelan/biaya Flow berubah. Generate tidak dikirim.", false)
                 }
                 "MOTION_DURATION_UNVERIFIED" -> {
-                    setTaskStatus("Durasi Motion belum sesuai", "FLOWGEN meminta $taskDuration detik. Flow belum menunjukkan durasi tersebut; durasi lain tidak diterima otomatis. Hanya durasi yang dikunci berdasarkan bahan, cocok dengan ringkasan, dan disetujui di dialog setelan referensi yang dapat dipakai. Generate tidak dikirim.", false)
+                    setTaskStatus("Durasi Motion belum sesuai", "Flow belum menunjukkan durasi $taskDuration detik sesuai permintaan. Generate tidak dikirim.", false)
                 }
                 "REFERENCE_SETTINGS_UNVERIFIED" -> {
-                    setTaskStatus("Setelan Motion belum dapat diverifikasi", "Flow menyembunyikan model untuk referensi video ini, tetapi parameter, referensi atau biaya belum terbaca/cocok. Generate tidak dikirim. Periksa setelan Flow atau jalankan ulang dari Generate.", false)
+                    setTaskStatus("Setelan Motion belum dapat diverifikasi", "Rasio, resolusi, durasi, output, referensi, atau biaya Flow belum terbaca/cocok. Generate tidak dikirim.", false)
                 }
                 "REFERENCE_SETTINGS_VERIFIED" -> {
+                    val requestedDuration = taskDuration.toIntOrNull() ?: 0
                     if (referenceConsentTask != taskId || referenceConsentToken.isBlank() ||
-                        !FlowReferencePolicy.canOffer(taskMotion, taskType.equals("VIDEO", true), taskVideoMode, taskModel,
-                            taskOutputCount, taskDuration.toIntOrNull() ?: 0, taskVideoReferenceCount > 0,
-                            browserResumed && batchIndex < 0, referenceConsentCredits, referenceConsentDuration)) {
+                        !FlowReferencePolicy.canAutoUseReferenceSettings(
+                            motion = taskMotion,
+                            video = taskType.equals("VIDEO", true),
+                            mode = taskVideoMode,
+                            requestedModel = taskModel,
+                            ratio = taskRatio,
+                            resolution = taskResolution,
+                            output = taskOutputCount,
+                            duration = requestedDuration,
+                            hasVideoReference = taskVideoReferenceCount > 0,
+                            foregroundSingleTask = browserResumed && batchIndex < 0,
+                            credits = referenceConsentCredits,
+                            observedDuration = referenceConsentDuration
+                        )) {
                         clearReferenceConsent()
-                        setTaskStatus("Persetujuan setelan Flow belum valid", "Durasi, biaya dan model yang tidak ditampilkan harus disetujui pada dialog aplikasi untuk tugas ini. Generate tidak dikirim.", false)
+                        setTaskStatus("Setelan Flow berubah", "Parameter atau biaya tidak lagi sesuai permintaan. Generate tidak dikirim.", false)
                         return@evaluateJavascript
                     }
-                    setTaskStatus("Setelan Flow disetujui", "Output x1, $referenceConsentDuration detik (diminta $taskDuration detik), $referenceConsentCredits credit. Nama model tidak ditampilkan; melanjutkan sesuai persetujuan Anda.")
+                    setTaskStatus("Setelan Motion terverifikasi", "Rasio $taskRatio • $taskResolution • $referenceConsentDuration detik • x1 • $referenceConsentCredits kredit. Melanjutkan Generate…")
                     clickFlowGenerate(0)
                 }
                 "OUTPUT_AMBIGUOUS", "OUTPUT_DISABLED", "OUTPUT_SELECTION_UNVERIFIED" -> {
@@ -5228,8 +5236,8 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             browserResumed && batchIndex < 0 && referenceConsentTask == dispatchTask && isMotionReferenceTask
         }.orEmpty()
         // Callback audit must describe this dispatched attempt, even if onPause
-        // clears RAM consent after the page click but before its result arrives.
-        // These local values do not restore permission or authorize a later call.
+        // clears the live verification token after the click but before its result.
+        // These locals never restore verification for a later attempt.
         val dispatchReferenceCredits = if (dispatchReferenceToken.isNotBlank()) referenceConsentCredits else -1
         val dispatchReferenceDuration = if (dispatchReferenceToken.isNotBlank()) referenceConsentDuration else -1
         val approvalTokenJson = JSONObject.quote(dispatchReferenceToken)
@@ -5336,7 +5344,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               if (Video.summary(settingsShown || inlineControls).output !== $outputJson) return 'SETTINGS_VERIFY_WAIT|jumlah output harus ' + expectedOutput;
               if (Video.creditBlocked(composer)) return 'INSUFFICIENT_CREDITS';
               if (!referenceFlow && $motionJson && Video.summary(settingsShown || inlineControls).duration !== Number($durationJson))
-                return 'SETTINGS_VERIFY_WAIT|durasi Motion belum sesuai; perubahan memerlukan persetujuan setelan referensi';
+                return 'SETTINGS_VERIFY_WAIT|durasi Motion tidak sama dengan permintaan';
               if (referenceFlow ? !Video.verify(videoContext, $approvalTokenJson, $approvalCreditsJson, $approvalDurationJson) : (configured.modelKey!==Models.key(expectedModel) || !Models.verify(videoContext)))
                 return 'SETTINGS_VERIFY_WAIT|model/izin setelan referensi berubah; verifikasi ulang tanpa Generate';
               if (wantRatio && !summary.includes(wantRatio)) return 'SETTINGS_VERIFY_WAIT|rasio ' + wantRatio + ' tidak terlihat di: ' + summary.slice(0, 80);
@@ -5393,7 +5401,7 @@ abstract class GoogleFlowBrowserActivity : Activity() {
               try { sessionStorage.removeItem('flowgen:openedKeys'); } catch (e) {}
               window.__flowgenOpenIndex = 0;
               window.__flowgenArmFailureWatch();
-              if (referenceFlow && !Video.consume(videoContext, $approvalTokenJson, $approvalCreditsJson, $approvalDurationJson)) return 'SETTINGS_VERIFY_WAIT|persetujuan referensi kedaluwarsa';
+              if (referenceFlow && !Video.consume(videoContext, $approvalTokenJson, $approvalCreditsJson, $approvalDurationJson)) return 'SETTINGS_VERIFY_WAIT|verifikasi referensi kedaluwarsa';
               window.__flowgenSubmittedModelSelection = referenceFlow ? 'flow-reference' : 'exact';
               window.__flowgenAutoGenerateClicked = true;
               window.__fgMark(generate, 'tombol Generate');
@@ -6926,9 +6934,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                if (!generationSubmitted && (referenceApprovalDialog != null || referenceApprovalInFlight || referenceConsentToken.isNotEmpty())) {
+                if (!generationSubmitted && (referenceApprovalInFlight || referenceConsentToken.isNotEmpty())) {
                     referenceConsentInterrupted = true
-                    setTaskStatus("Konfirmasi Flow dihentikan", "Halaman berubah saat konfirmasi. Generate tidak dikirim; jalankan ulang dari Generate.", false)
+                    setTaskStatus("Verifikasi Flow dihentikan", "Halaman berubah selama pemeriksaan setelan. Generate tidak dikirim; jalankan ulang dari Generate.", false)
                 }
                 clearReferenceConsent(resetPage = false)
                 progress.visibility = View.VISIBLE
@@ -7116,10 +7124,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
 
     override fun onPause() {
         browserResumed = false
-        if (!generationSubmitted && (referenceApprovalDialog != null || referenceApprovalInFlight || referenceConsentToken.isNotEmpty())) {
+        if (!generationSubmitted && (referenceApprovalInFlight || referenceConsentToken.isNotEmpty())) {
             referenceConsentInterrupted = true
             clearReferenceConsent()
-            setTaskStatus("Konfirmasi Flow dihentikan", "Layar ditinggalkan saat konfirmasi. Persetujuan tidak disimpan; jalankan ulang dari Generate.", false)
+            setTaskStatus("Verifikasi Flow dihentikan", "Layar ditinggalkan saat pemeriksaan setelan. Generate tidak dikirim; jalankan ulang dari Generate.", false)
         }
         super.onPause()
     }

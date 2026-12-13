@@ -3,7 +3,7 @@
   "versionName": "0.5.71",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Clip AI: hook kini berdurasi 10–30 detik, timestamp frame dipasangkan ke gambar, dan potongan non-keyframe diekspor sesuai rentang waktu AI. Saran duplikat disaring dan semua klip dapat dipotong & disimpan sekaligus.",
+  "releaseNotes": "Google Flow Motion Control: akun terpilih tetap terlihat saat daftar ditutup. Setelan 10 detik, x1, rasio, resolusi, dan biaya diverifikasi otomatis sebelum Generate; nama model Motion tidak ditampilkan.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.71/flowgen-0.5.71.apk",
   "sha256": "5aa2e6dc253d1aa216023a979ea4dcdbf715df40e81f34cc2c1ca7e067c0bffc",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.71",

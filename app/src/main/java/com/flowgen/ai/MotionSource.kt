@@ -955,7 +955,6 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
 fun MotionTrimPanel(
     uri: Uri?,
     maxLengthMs: Long,
-    onPick: () -> Unit,
     cut: FlowMotion.Prepared? = null,
     cutting: Boolean = false,
     cutProgress: Float = 0f,
@@ -973,14 +972,10 @@ fun MotionTrimPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "Belum ada video. Pilih file atau tempel link lalu UNDUH —\npratinjau & pemotong muncul di sini.",
+                    "Pilih video gerakan untuk membuka pratinjau dan pemotong.",
                     color = Color(0xFF8A8A94), fontSize = 8.sp, textAlign = TextAlign.Center
                 )
             }
-            TextButton(
-                onClick = onPick, modifier = Modifier.align(Alignment.End).height(24.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-            ) { Text("PILIH VIDEO", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
         }
         return
     }
