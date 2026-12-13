@@ -1263,6 +1263,11 @@ private fun ToolsScreen(padding: PaddingValues) {
         UpscaleToolScreen(padding = padding, onBack = { openTool = null })
         return
     }
+    if (openTool == "clip") {
+        BackHandler { openTool = null }
+        ClipToolScreen(padding = padding, onBack = { openTool = null })
+        return
+    }
     Column(
         Modifier.fillMaxSize().background(Bg).padding(padding).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1312,14 +1317,14 @@ private fun ToolsScreen(padding: PaddingValues) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Potong Video & Ambil Gambar", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Upload atau link TikTok / Facebook. Potong video tanpa menurunkan kualitas, dan simpan gambar (JPG/PNG) dari detik manapun.",
+                        "Upload atau link TikTok / Facebook / YouTube. Potong video tanpa menurunkan kualitas, dan simpan gambar (JPG/PNG) dari detik manapun.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
                 Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
             }
         }
-        // Ambil Audio: audio dari video (upload / link TikTok / Facebook).
+        // Ambil Audio: audio dari video (upload / link TikTok / Facebook / YouTube).
         Surface(
             onClick = { openTool = "audio" },
             color = Panel,
@@ -1337,7 +1342,7 @@ private fun ToolsScreen(padding: PaddingValues) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Ambil Audio dari Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Upload video atau tempel link TikTok / Facebook, pilih bagian, simpan audio MP3, M4A (kualitas asli) atau WAV.",
+                        "Upload video atau tempel link TikTok / Facebook / YouTube, pilih bagian, simpan audio MP3, M4A (kualitas asli) atau WAV.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
@@ -1363,6 +1368,31 @@ private fun ToolsScreen(padding: PaddingValues) {
                     Text("Edit Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Gabungkan video & foto, filter efek, atur kecepatan, perbesar volume, putar mundur, teks, musik latar.",
+                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
+        // Clip: analisis hook, saran potongan, caption, dan subtitle dengan AI.
+        Surface(
+            onClick = { openTool = "clip" },
+            color = Panel,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Clip Otomatis AI", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "TikTok / Facebook / YouTube → cari hook, potong klip, buat caption dan subtitle visual SRT/VTT siap salin.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }

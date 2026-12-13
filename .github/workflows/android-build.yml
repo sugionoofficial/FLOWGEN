@@ -26,6 +26,8 @@ jobs:
         run: node tools/test-subscriptions.mjs
       - name: Test free Metadata authentication (no provider calls)
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
+      - name: Test free Clip access and timestamp normalization (offline)
+        run: node --experimental-strip-types --test supabase/functions/clip-analyze/access.test.ts
 
   maxadz-regression:
     name: MaxAdz duration regression tests

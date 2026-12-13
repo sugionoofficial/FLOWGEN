@@ -74,10 +74,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Sumber video MOTION dari URL (TikTok / Facebook / link .mp4 langsung).
+ * Sumber video MOTION dari URL (TikTok / Facebook / YouTube / link .mp4 langsung).
  *
  * TikTok  → ssstik.io   (tanpa watermark)
  * Facebook→ fdownloader.net (pilih 720p)
+ * YouTube → ssyoutube.com (otomasi unduh berbasis WebView)
  * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
  * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
  * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
@@ -86,6 +87,7 @@ object MotionUrlSource {
     enum class Service(val label: String, val pageUrl: String) {
         TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
         FACEBOOK("Facebook • fdownloader.net", "https://fdownloader.net/id1"),
+        YOUTUBE("YouTube • ssyoutube.com", "https://ssyoutube.com/"),
         DIRECT("Link video langsung", "")
     }
 
@@ -97,8 +99,9 @@ object MotionUrlSource {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
         val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
         return when {
-            host.contains("tiktok.com") -> Service.TIKTOK
-            host.contains("facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") || host == "fb.com" || host.endsWith(".fb.com") -> Service.FACEBOOK
+            host == "tiktok.com" || host.endsWith(".tiktok.com") -> Service.TIKTOK
+            host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") || host == "fb.com" || host.endsWith(".fb.com") -> Service.FACEBOOK
+            host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") || host == "youtu.be" -> Service.YOUTUBE
             host.isNotBlank() -> Service.DIRECT
             else -> null
         }
@@ -735,7 +738,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
 
     // Link video langsung: tanpa WebView.
     LaunchedEffect(target) {
-        if (service == null) { failed = "Link tidak valid. Tempel link TikTok, Facebook, atau link video .mp4."; return@LaunchedEffect }
+        if (service == null) { failed = "Link tidak valid. Tempel link TikTok, Facebook, YouTube, atau link video langsung."; return@LaunchedEffect }
         if (service == MotionUrlSource.Service.DIRECT) startDownload(target, "")
     }
 
@@ -879,6 +882,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                             when (service) {
                                 MotionUrlSource.Service.TIKTOK -> "TikTok"
                                 MotionUrlSource.Service.FACEBOOK -> "Facebook"
+                                MotionUrlSource.Service.YOUTUBE -> "YouTube"
                                 else -> "Link video"
                             },
                             color = Color(0xFF8A8A94), fontSize = 9.sp

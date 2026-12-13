@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Ambil video dari link TikTok / Facebook (atau link .mp4 langsung):
+ * Ambil video dari link TikTok / Facebook / YouTube (atau link .mp4 langsung):
  * kolom link + UNDUH → proses unduh di balik layar (loading), lalu [onDownloaded].
  * Dipakai di Tools (Potong Video & Ambil Gambar, Ambil Audio).
  */
@@ -57,7 +57,7 @@ fun VideoUrlImportRow(
                 singleLine = true,
                 enabled = enabled && downloading == null,
                 leadingIcon = { Icon(Icons.Default.Link, null, tint = muted, modifier = Modifier.size(15.dp)) },
-                placeholder = { Text("…atau tempel link TikTok / Facebook", fontSize = 9.sp, color = muted) },
+                placeholder = { Text("…atau tempel link TikTok / Facebook / YouTube", fontSize = 9.sp, color = muted) },
                 textStyle = TextStyle(fontSize = 10.sp, color = Color.White),
                 shape = RoundedCornerShape(8.dp),
                 colors = OutlinedTextFieldDefaults.colors(

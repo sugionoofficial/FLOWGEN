@@ -97,7 +97,7 @@ private fun atSize(bytes: Long): String = when {
 }
 
 /**
- * Tools → Ambil Audio: ambil audio dari video (upload atau link TikTok / Facebook),
+ * Tools → Ambil Audio: ambil audio dari video (upload atau link TikTok / Facebook / YouTube),
  * pilih rentang, simpan sebagai M4A (kualitas asli) atau WAV.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -197,7 +197,7 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
             }
             Text("Ambil audio dari video", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Upload video atau tempel link TikTok / Facebook, pilih bagiannya, lalu simpan audionya (MP3 / M4A / WAV).",
+                "Upload video atau tempel link TikTok / Facebook / YouTube, pilih bagiannya, lalu simpan audionya (MP3 / M4A / WAV).",
                 color = AtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
 
