@@ -1,11 +1,11 @@
 {
-  "versionCode": 182,
-  "versionName": "0.5.69",
+  "versionCode": 183,
+  "versionName": "0.5.70",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Perbaikan Clip AI: rentang klip kini diambil dari timestamp frame agar tidak selalu memilih 30 detik pertama; saran duplikat disaring dan semua klip dapat dipotong & disimpan sekaligus. Versi baru menyertakan build terbaru tool Clip.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.69/flowgen-0.5.69.apk",
-  "sha256": "bc42913a9387d8364c14cb81176e391ab268bdd7233030f181d0aae55d0a86ee",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.69",
-  "updatedAt": "2026-12-13T08:59:39Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.70/flowgen-0.5.70.apk",
+  "sha256": "22619aba0635fe4cf9f00e0a942110423e0b10ad2b0ecaf2492b3ffef500b2ec",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.70",
+  "updatedAt": "2026-12-13T09:52:56Z"
 }
