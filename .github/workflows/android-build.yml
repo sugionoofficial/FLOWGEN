@@ -215,7 +215,7 @@ jobs:
     # emulation. Linux nested virtualization and the ARM macOS image both
     # timed out before the test could start.
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -257,7 +257,16 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: gradle --no-daemon :app:connectedDebugAndroidTest
+          script: bash tools/run-clip-media-regression.sh
+
+      - name: Upload Clip emulator regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FLOWGEN-clip-emulator-regression
+          path: clip-media-regression-attempt-*/**
+          if-no-files-found: warn
+          retention-days: 7
 
   publish-release:
     name: Sign and publish release APK
