@@ -1,11 +1,11 @@
 {
-  "versionCode": 180,
-  "versionName": "0.5.67",
+  "versionCode": 181,
+  "versionName": "0.5.68",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Pembersihan besar: fitur TikTok AI Reply dihapus sepenuhnya dari aplikasi — kartu tool di tab Tools, layar browser/batch, deep-link OAuth, panel Admin Center, fungsi backend, skrip, test, dan job CI terkait ikut dibuang. Tab Tools kini hanya berisi alat video/metadata/audio/upscale. (Migrasi database dipertahankan karena sudah terpasang.)",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.67/flowgen-0.5.67.apk",
-  "sha256": "fb281623bfdeb922085c2de6321bd4cc747fc86d329bf44e9c2b668c15b24973",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.67",
-  "updatedAt": "2026-12-13T05:29:47Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.68/flowgen-0.5.68.apk",
+  "sha256": "305f814c3e38732a67ef08185c42e25ddbabb0b084e7d1216c6261b6298e9473",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.68",
+  "updatedAt": "2026-12-13T06:25:22Z"
 }
