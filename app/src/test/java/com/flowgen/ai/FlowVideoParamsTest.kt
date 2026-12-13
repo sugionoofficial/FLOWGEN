@@ -83,7 +83,9 @@ class FlowVideoParamsTest {
     @Test fun motionKeeps10SecondsOneOutputAndItsExistingCosts() {
         assertEquals(10, FlowVideoParams.creditPerOutput(omni, "360p", 10, motion = true))
         assertEquals(30, FlowVideoParams.creditPerOutput(omni, "720p", 10, motion = true))
-        assertEquals(30, FlowVideoParams.totalCredit(omni, "720p", 6, 4, motion = true))
+        assertEquals(listOf("360p", "720p"), FlowVideoParams.resolutionsFor(omni))
+        assertEquals(10, FlowVideoParams.totalCredit(omni, "360p", 10, 4, motion = true))
+        assertEquals(30, FlowVideoParams.totalCredit(omni, "720p", 10, 4, motion = true))
         assertEquals(listOf(10), FlowVideoParams.durationsFor(omni, motion = true))
         assertEquals(1..1, FlowVideoParams.outputsFor(true))
         assertEquals(10, FlowVideoParams.minCredit(veo, motion = true))
