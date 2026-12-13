@@ -11,6 +11,8 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -84,12 +86,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 private val VtBg = Color(0xFF09090B)
 private val VtPanel = Color(0xFF17171C)
@@ -183,6 +198,101 @@ internal fun grabFrame(context: Context, uri: Uri, timeMs: Long, maxDim: Int = 0
         null
     } finally {
         runCatching { r.release() }
+    }
+}
+
+/**
+ * Potong video pada rentang timeline yang diminta dengan Media3 Transformer.
+ * Jalur Clip sengaja encode ulang agar start non-keyframe tidak mundur ke keyframe sebelumnya.
+ * Audio sumber tetap disertakan; hasil selalu MP4.
+ */
+internal suspend fun trimVideoAccurate(
+    context: Context,
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    onProgress: (Float) -> Unit = {},
+    frameToleranceMs: Long = 500L
+): Pair<File, String> = withContext(Dispatchers.IO) {
+    require(startMs >= 0L && endMs > startMs) { "Rentang waktu klip tidak valid." }
+    val requestedDurationMs = endMs - startMs
+    val out = File(context.cacheDir, "flowgen_clip_${System.nanoTime()}.mp4")
+    out.delete()
+    val item = MediaItem.Builder().setUri(uri)
+        .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(startMs)
+                .setEndPositionMs(endMs)
+                .build()
+        ).build()
+    val edited = EditedMediaItem.Builder(item).build()
+
+    try {
+        withContext(Dispatchers.Main) {
+            coroutineScope {
+                var transformer: Transformer? = null
+                val poll = launch {
+                    val holder = ProgressHolder()
+                    while (true) {
+                        delay(300)
+                        val active = transformer ?: continue
+                        if (active.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            onProgress(holder.progress.coerceIn(0, 100) / 100f)
+                        }
+                    }
+                }
+                try {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        val t = Transformer.Builder(context.applicationContext)
+                            .setVideoMimeType(MimeTypes.VIDEO_H264)
+                            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                            .addListener(object : Transformer.Listener {
+                                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                    if (cont.isActive) cont.resume(Unit)
+                                }
+
+                                override fun onError(
+                                    composition: Composition,
+                                    exportResult: ExportResult,
+                                    exportException: ExportException
+                                ) {
+                                    if (cont.isActive) cont.resumeWithException(
+                                        IllegalStateException(
+                                            "Potong video gagal (${exportException.errorCodeName})",
+                                            exportException
+                                        )
+                                    )
+                                }
+                            })
+                            .build()
+                        transformer = t
+                        cont.invokeOnCancellation {
+                            Handler(Looper.getMainLooper()).post { runCatching { t.cancel() } }
+                        }
+                        t.start(edited, out.absolutePath)
+                    }
+                } finally {
+                    poll.cancel()
+                }
+            }
+        }
+        check(out.isFile && out.length() > 0L) { "File potongan kosong." }
+        val actualDurationMs = MediaMetadataRetriever().run {
+            try {
+                setDataSource(out.absolutePath)
+                extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally {
+                release()
+            }
+        }
+        check(actualDurationMs > 0L && abs(actualDurationMs - requestedDurationMs) <= frameToleranceMs.coerceAtLeast(250L)) {
+            "Durasi hasil ($actualDurationMs ms) tidak sesuai rentang yang dipilih ($requestedDurationMs ms)."
+        }
+        onProgress(1f)
+        out to "mp4"
+    } catch (e: Throwable) {
+        out.delete()
+        throw e
     }
 }
 

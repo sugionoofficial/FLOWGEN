@@ -30,6 +30,28 @@ class ClipEngineTest {
     }
 
     @Test
+    fun parserEnforcesHookDurationOfTenToThirtySeconds() {
+        val response = org.json.JSONObject().put(
+            "parsed",
+            org.json.JSONObject().put(
+                "hooks",
+                org.json.JSONArray()
+                    .put(org.json.JSONObject().put("start_ms", 1_000).put("end_ms", 9_000).put("title", "Terlalu singkat"))
+                    .put(org.json.JSONObject().put("start_ms", 20_000).put("end_ms", 32_000).put("title", "Valid"))
+                    .put(org.json.JSONObject().put("start_ms", 40_000).put("end_ms", 90_000).put("title", "Terlalu panjang"))
+            )
+        )
+
+        val hooks = parseClipAnalysis(response).hooks
+        assertEquals(2, hooks.size)
+        assertEquals(20_000L, hooks[0].startMs)
+        assertEquals(32_000L, hooks[0].endMs)
+        assertEquals(40_000L, hooks[1].startMs)
+        assertEquals(70_000L, hooks[1].endMs)
+        assertTrue(hooks.all { it.endMs - it.startMs in 10_000L..30_000L })
+    }
+
+    @Test
     fun parserReadsNormalizedHooksClipsAndSubtitles() {
         val response = org.json.JSONObject()
             .put("frames_analyzed", 4)
@@ -38,7 +60,7 @@ class ClipEngineTest {
                 "parsed",
                 org.json.JSONObject()
                     .put("summary", "Ringkasan")
-                    .put("hooks", org.json.JSONArray().put(org.json.JSONObject().put("start_ms", 1_000).put("end_ms", 5_000).put("title", "Hook")))
+                    .put("hooks", org.json.JSONArray().put(org.json.JSONObject().put("start_ms", 1_000).put("end_ms", 11_000).put("title", "Hook")))
                     .put("clips", org.json.JSONArray().put(org.json.JSONObject().put("start_ms", 2_000).put("end_ms", 12_000).put("title", "Klip").put("score", 91)))
                     .put("subtitles", org.json.JSONArray().put(org.json.JSONObject().put("start_ms", 0).put("end_ms", 1_000).put("text", "Teks")))
             )

@@ -162,8 +162,16 @@ private suspend fun exportClipToGallery(
     clipNumber: Int,
     onProgress: (Float) -> Unit
 ): String = withContext(Dispatchers.IO) {
+    require(startMs >= 0L && endMs > startMs && endMs <= source.durationMs) { "Rentang waktu klip di luar durasi video." }
     val safeBase = source.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(30).ifBlank { "video" }
-    val (file, ext) = trimVideoLossless(context, source.uri, startMs, endMs, onProgress)
+    val (file, ext) = trimVideoAccurate(
+        context,
+        source.uri,
+        startMs,
+        endMs,
+        onProgress,
+        maxOf(500L, source.frameMs * 2L)
+    )
     try {
         val name = "flowgen_clip_${safeBase}_${startMs / 1000}s-${endMs / 1000}s_${clipNumber}_${System.currentTimeMillis() % 100000}.$ext"
         saveToGalleryFile(context, file, name, if (ext == "webm") "video/webm" else "video/mp4", true)

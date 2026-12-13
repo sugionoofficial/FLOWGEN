@@ -1,4 +1,4 @@
-# Clip Otomatis AI (v0.5.70 — perbaikan rentang & batch cut)
+# Clip Otomatis AI (v0.5.71 — rentang hook & ekspor akurat)
 
 Tool baru di tab **Tools → Clip Otomatis AI**: ambil video dari link
 TikTok / Facebook / YouTube (atau pilih dari galeri), lalu model AI
@@ -25,22 +25,25 @@ mengirim frame, bukan audio, jadi subtitle bukan transkrip ucapan.
    SRT/VTT (tombol SALIN SUBTITLE / SIMPAN ke Downloads/FLOWGEN pada
    Android 10+). Setiap saran menampilkan timestamp sumbernya. Tombol
    **POTONG & SIMPAN SEMUA** mengekspor semua saran sebagai video
-   terpisah; tiap kartu juga dapat dipotong sendiri. Ekspor memakai
-   MediaExtractor + MediaMuxer (tanpa kompres ulang) ke galeri
-   `Movies/FLOWGEN`.
+   terpisah; tiap kartu juga dapat dipotong sendiri. Ekspor Clip memakai
+   Media3 Transformer agar potongan non-keyframe dimulai/berakhir pada
+   timestamp yang dipilih AI, lalu menyimpan MP4 ke galeri `Movies/FLOWGEN`.
 
-## Perbaikan v0.5.70
+## Perbaikan v0.5.71
 
-- Prompt AI tidak lagi berisi contoh rentang angka `0–30 detik` yang
-  bisa ditiru sebagai default. Timestamp frame dikirim berpasangan
-  langsung dengan gambarnya, termasuk pada fallback satu frame.
-- Model diminta memilih momen nyata dari awal, tengah, dan akhir video,
-  menghindari semua saran dimulai dari nol, serta tidak membuat klip
-  duplikat. Server membuang saran dengan rentang duplikat dan membatasi
-  durasi ekspor maksimal 60 detik.
-- Tambah **POTONG & SIMPAN SEMUA** untuk menjalankan ekspor semua saran
-  secara berurutan; setiap file menggunakan rentang `start_ms` dan
-  `end_ms` yang benar-benar dikembalikan AI.
+- Hook AI wajib berdurasi **10–30 detik**. Rentang yang lebih pendek
+  ditolak, rentang yang lebih panjang dipangkas ke 30 detik, dan prompt
+  meminta model mengembalikan hook dalam batas yang sama.
+- Prompt AI tidak lagi berisi contoh rentang `0–30 detik` yang bisa
+  ditiru sebagai default. Timestamp frame dikirim berpasangan dengan
+  gambarnya, termasuk pada fallback satu frame.
+- Model diminta mencari momen di seluruh timeline dan menghindari
+  saran klip duplikat; server tetap membatasi saran klip hingga 60 detik.
+- Ekspor Clip menggunakan Media3 Transformer dengan timestamp mulai dan
+  akhir dari AI. Ini menghindari perilaku MediaExtractor yang dapat
+  mundur ke keyframe sebelumnya pada rentang non-keyframe. Durasi hasil
+  diverifikasi sebelum file disimpan.
+- **POTONG & SIMPAN SEMUA** mengekspor saran klip secara berurutan.
 
 ## Backend
 
@@ -52,10 +55,13 @@ mengirim frame, bukan audio, jadi subtitle bukan transkrip ucapan.
   semua stempel waktu dijepit ke durasi video, rentang tidak valid
   dibuang, klip diurutkan berdasarkan skor, subtitle yang tumpang
   tindih dibuang.
-- `supabase/functions/clip-analyze/access.test.ts` — 6 test offline
-  (akses user gratis, penolakan sesi anonim/kedaluwarsa, penjepitan
-  stempel waktu, pembuangan rentang tidak valid, parser JSON, dan
-  `clampMs`). Dijalankan dengan `node --test access.test.ts`.
+- `supabase/functions/clip-analyze/access.test.ts` — 10 test offline,
+  termasuk validasi hook 10–30 detik, normalisasi rentang klip, prompt,
+  pasangan frame/timestamp, akses user, parser JSON, dan `clampMs`.
+  Dijalankan dengan `node --experimental-strip-types --test`.
+- `ClipMediaRangeInstrumentedTest` membuat video sumber bertanda waktu,
+  memotong rentang nonzero yang tidak dimulai pada keyframe, lalu memeriksa
+  durasi serta frame awal/akhir terhadap penanda timeline pada emulator Android.
 
 ## Dukungan YouTube
 
@@ -74,8 +80,11 @@ staff. Placeholder kolom link di semua tool ikut diperbarui.
 - Frame yang dikirim dibatasi 12 frame dan 750 KB per frame; video
   sangat panjang (> 10 menit) tetap dianalisis dari frame merata,
   jadi ketepatan stempel waktu hook bersifat perkiraan.
-- Potongan klip mengikuti keyframe terdekat sebelumnya (batasan
-  potong lossless), sama seperti Potong Video.
+- Ekspor di Clip sengaja encode ulang H.264/AAC untuk menjaga batas waktu
+  non-keyframe. Jika codec perangkat gagal, aplikasi menampilkan kegagalan
+  dan tidak menyimpan hasil yang rentangnya tidak lolos verifikasi durasi.
+  Tool Potong Video umum di tab yang sama masih menggunakan potong lossless
+  berbasis keyframe.
 - Tidak ada pengujian unduhan YouTube live di lingkungan ini;
   otomasi mengikuti pola layanan unduh yang sama dengan
   TikTok/Facebook dan perlu verifikasi di perangkat.
