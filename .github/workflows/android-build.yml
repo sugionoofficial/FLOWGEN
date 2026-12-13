@@ -211,9 +211,10 @@ jobs:
 
   clip-media-range-regression:
     name: Clip nonzero media-range regression
-    # Use a native ARM system image on the Apple Silicon macOS runner.
-    # The nested Linux emulator has repeatedly timed out before booting.
-    runs-on: macos-15
+    # Use the x64 macOS runner for native hardware-accelerated Android
+    # emulation. Linux nested virtualization and the ARM macOS image both
+    # timed out before the test could start.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -250,9 +251,9 @@ jobs:
       - name: Verify selected-range export on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
-          arch: arm64-v8a
-          target: default
+          api-level: 34
+          arch: x86_64
+          target: google_apis
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
