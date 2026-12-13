@@ -29,12 +29,26 @@ test('normalizeClipAnalysis clamps timestamps to the video duration',()=>{
  },60000,5);
  assert.equal(out.summary,'Video masak');
  assert.equal(out.hooks[0].start_ms,0);
- assert.equal(out.hooks[0].end_ms,60000);
+ assert.equal(out.hooks[0].end_ms,30000);
  assert.equal(out.clips[0].score,100);
  assert.deepEqual(out.clips[0].hashtags,['fyp','viral']);
  // Baris subtitle yang tumpang tindih dibuang.
  assert.equal(out.subtitles.length,1);
  assert.equal(out.subtitles[0].text,'halo');
+});
+test('hooks are kept only at 10-30 seconds and overlong ranges are capped',()=>{
+ const out=normalizeClipAnalysis({
+   hooks:[
+     {start_ms:10000,end_ms:19999,title:'di bawah sepuluh detik'},
+     {start_ms:20000,end_ms:30000,title:'tepat sepuluh detik'},
+     {start_ms:40000,end_ms:90000,title:'terlalu panjang'},
+     {start_ms:95000,end_ms:105000,title:'terpotong durasi video'},
+   ],
+ },100000,5);
+ assert.equal(out.hooks.length,2);
+ assert.deepEqual([out.hooks[0].start_ms,out.hooks[0].end_ms],[20000,30000]);
+ assert.deepEqual([out.hooks[1].start_ms,out.hooks[1].end_ms],[40000,70000]);
+ assert.ok(out.hooks.every((hook)=>hook.end_ms-hook.start_ms>=10000 && hook.end_ms-hook.start_ms<=30000));
 });
 test('normalizeClipAnalysis drops invalid ranges and sorts clips by score',()=>{
  const out=normalizeClipAnalysis({
@@ -70,6 +84,7 @@ test('clip prompt does not anchor AI to the first 30 seconds',()=>{
    frameTimesMs:[10000,45000,90000],
  });
  assert.match(prompt,/Jangan memakai rentang contoh\/default/);
+ assert.ok(prompt.includes('Setiap hook harus berdurasi 10–30 detik'));
  assert.match(prompt,/10000 ms/);
  assert.match(prompt,/90000 ms/);
  assert.doesNotMatch(prompt,/"start_ms"\s*:\s*0/);

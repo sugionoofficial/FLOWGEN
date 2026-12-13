@@ -7,6 +7,9 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
+private const val MIN_HOOK_DURATION_MS = 10_000L
+private const val MAX_HOOK_DURATION_MS = 30_000L
+
 /** Satu frame video yang dikirim ke model AI (data URL JPEG). */
 internal data class ClipFrame(val tMs: Long, val dataUrl: String)
 
@@ -103,7 +106,9 @@ internal fun parseClipAnalysis(res: JSONObject): ClipAnalysis {
             val o = arr.optJSONObject(i) ?: continue
             val (s, e) = rangeOf(o)
             if (s < 0 || e <= s) continue
-            add(ClipHook(s, e, o.optString("title").trim(), o.optString("why").trim()))
+            val durationMs = (e - s).coerceAtMost(MAX_HOOK_DURATION_MS)
+            if (durationMs < MIN_HOOK_DURATION_MS) continue
+            add(ClipHook(s, s + durationMs, o.optString("title").trim(), o.optString("why").trim()))
         }
     }
     val clips = buildList {

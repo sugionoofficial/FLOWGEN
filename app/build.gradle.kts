@@ -33,9 +33,10 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 183
-        versionName = "0.5.70"
-        // Hanya ABI ARM (HP) agar APK tidak membengkak oleh library ONNX Runtime.
+        versionCode = 184
+        versionName = "0.5.71"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // APK rilis hanya ABI ARM agar ukuran ONNX Runtime tetap kecil.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -56,6 +57,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Sertakan x86_64 agar regression test media dapat dijalankan di emulator CI.
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+            }
+        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -167,6 +175,9 @@ dependencies {
     implementation("com.sun.mail:android-activation:1.6.7")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:core:1.6.1")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")

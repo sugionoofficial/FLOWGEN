@@ -29,6 +29,8 @@ const CLOUDFLARE_VISION_TIMEOUT_MS = 45_000;
 const MAX_FRAMES = 12;
 const MAX_FRAME_BYTES = 750_000;
 const MAX_SUBTITLE_LINES = 200;
+const MIN_HOOK_MS = 10_000;
+const MAX_HOOK_MS = 30_000;
 
 const corsHeaders: Record<string, string> = {
   "X-Flowgen-Clip-Revision": "clip-v1",
@@ -97,10 +99,15 @@ export function normalizeClipAnalysis(parsed: unknown, durationMs: number, maxCl
   const hooksRaw = Array.isArray(root.hooks) ? root.hooks : [];
   const hooks = hooksRaw
     .map((h) => {
-      const range = normalizeRange(h, dur, 1_000);
+      const range = normalizeRange(h, dur, MIN_HOOK_MS);
       if (!range) return null;
+      const boundedRange = {
+        ...range,
+        end_ms: Math.min(range.end_ms, range.start_ms + MAX_HOOK_MS),
+      };
+      if (boundedRange.end_ms - boundedRange.start_ms < MIN_HOOK_MS) return null;
       const o = (h ?? {}) as Record<string, unknown>;
-      return { ...range, title: cleanText(o.title, 120), why: cleanText(o.why ?? o.reason, 300) };
+      return { ...boundedRange, title: cleanText(o.title, 120), why: cleanText(o.why ?? o.reason, 300) };
     })
     .filter((h): h is NonNullable<typeof h> => h !== null)
     .sort((a, b) => a.start_ms - b.start_ms)
@@ -209,7 +216,7 @@ export function buildClipPrompt(input: ClipPromptInput): string {
     "",
     "Tugas:",
     "1. Ringkas isi video dalam 1–2 kalimat Bahasa Indonesia.",
-    "2. Temukan hook paling kuat di mana pun dalam video (awal, tengah, atau akhir). Berikan rentang aktual dan alasan singkat.",
+    "2. Temukan hook paling kuat di mana pun dalam video (awal, tengah, atau akhir). Setiap hook harus berdurasi 10–30 detik; berikan rentang aktual dan alasan singkat.",
     "3. Pilih maksimal jumlah klip yang diminta. Tiap klip harus menangkap momen menarik yang benar-benar tampak pada frame, dengan awal dan akhir yang sesuai konteks. Utamakan rentang 15–45 detik; durasi setiap klip harus 5–60 detik dan tidak boleh melewati durasi sumber.",
     "4. Pilih momen berbeda dari seluruh timeline, bukan beberapa salinan rentang yang sama. Jika video cukup panjang, pertimbangkan bagian awal, tengah, dan akhir; sebar saran hanya jika ada momen menarik di sana. Jangan mengembalikan semua klip dari detik nol.",
     "5. Jangan memakai rentang contoh/default, jangan menganggap klip selalu dimulai dari awal, dan jangan membuat durasi tetap 30 detik. Start nol hanya boleh dipakai bila momen terbaik memang dimulai di awal video. Jangan menebak dialog karena input tidak berisi audio.",
@@ -217,10 +224,10 @@ export function buildClipPrompt(input: ClipPromptInput): string {
     "",
     "Kembalikan field JSON berikut dengan tipe yang tepat:",
     "- summary: string",
-    "- hooks: array objek, tiap objek berisi start_ms dan end_ms (integer), title (string), why (string)",
+    "- hooks: array objek, tiap objek berisi start_ms dan end_ms (integer; durasi wajib 10.000–30.000 ms), title (string), why (string)",
     "- clips: array objek, tiap objek berisi start_ms dan end_ms (integer), title (string), caption (string), hashtags (array string), score (integer 0–100)",
     "- subtitles: array objek, tiap objek berisi start_ms dan end_ms (integer), text (string)",
-    `Semua rentang harus memenuhi 0 <= start_ms < end_ms <= ${input.durationMs}. Klip harus berada dalam rentang 5.000 sampai 60.000 ms, gunakan waktu aktual highlight, dan hindari rentang berulang/duplikat. Bila tidak ada momen yang cukup jelas, keluarkan array kosong daripada rentang default.`,
+    `Semua rentang harus memenuhi 0 <= start_ms < end_ms <= ${input.durationMs}. Setiap hook harus 10.000–30.000 ms; setiap klip harus 5.000–60.000 ms. Gunakan waktu aktual highlight dan hindari rentang berulang/duplikat. Bila tidak ada momen yang cukup jelas dalam batas ini, keluarkan array kosong daripada rentang default.`,
   ].join("\n");
 }
 
