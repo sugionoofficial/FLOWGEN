@@ -352,6 +352,53 @@ jobs:
           fi
           echo "Published $TAG ($ASSET)"
 
+      # Manifest OTA in-app (update/update.json) harus selalu menunjuk ASET
+      # RILIS TERBARU: apkUrl/sha256/versionCode/versionName/releaseUrl ikut
+      # dirilis bersama APK. Tanpa langkah ini (proses manual), dialog update
+      # menawarkan versi baru tetapi mengunduh APK lama → aplikasi tidak
+      # pernah naik versi dan selalu minta update.
+      - name: Refresh in-app update manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -n1)"
+          CODE="$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts | head -n1)"
+          TAG="v${VERSION}"
+          # Sumber kebenaran hash = catatan rilis (diisi publish step dari
+          # byte yang benar-benar diunggah; aset lama mempertahankan hash asli).
+          SHA256="$(gh release view "$TAG" --json body --jq '.body' | grep -oP 'SHA-256: \K[a-f0-9]+')"
+          test -n "$SHA256"
+          python3 - "$VERSION" "$CODE" "$SHA256" <<'PY'
+          import json, sys, pathlib
+          version, code, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          p = pathlib.Path("update/update.json")
+          data = json.loads(p.read_text())
+          new = dict(data)
+          new["versionCode"] = code
+          new["versionName"] = version
+          new["apkUrl"] = f"https://github.com/sugionoofficial/FLOWGEN/releases/download/v{version}/flowgen-{version}.apk"
+          new["sha256"] = sha
+          new["releaseUrl"] = f"https://github.com/sugionoofficial/FLOWGEN/releases/tag/v{version}"
+          # releaseNotes dikelola manual (catatan rilis berbahasa manusia) —
+          # tidak disentuh di sini. updatedAt hanya berubah bila ada diff lain.
+          if new == data:
+              sys.exit(0)
+          new["updatedAt"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          p.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+          PY
+          if git diff --quiet update/update.json; then
+            echo "Manifest already up to date for $TAG."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add update/update.json
+          git commit -m "chore(update): manifest OTA → ${VERSION} (${CODE}) [skip ci]"
+          git push origin HEAD:main
+          echo "Manifest refreshed for $TAG (code=$CODE sha=$SHA256)."
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
