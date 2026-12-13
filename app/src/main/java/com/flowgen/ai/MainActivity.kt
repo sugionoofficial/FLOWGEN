@@ -158,9 +158,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.flowgen.ai.reply.TikTokOAuthReturn.accept(intent?.data)
         recoveryAccessToken = extractRecoveryToken(intent)
-        if (intent?.data?.host == "tiktok" && intent?.data?.scheme == "flowgen") intent.data = null
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -223,9 +221,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        com.flowgen.ai.reply.TikTokOAuthReturn.accept(intent.data)
         extractRecoveryToken(intent)?.let { recoveryAccessToken = it }
-        if (intent.data?.host == "tiktok" && intent.data?.scheme == "flowgen") intent.data = null
     }
 
     private fun extractRecoveryToken(intent: Intent?): String? {
@@ -938,8 +934,6 @@ private fun FlowGenApp(
         mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Dashboard else Tab.Profile)
     }
     var showAdminCenter by remember { mutableStateOf(false) }
-    val tiktokReturn by com.flowgen.ai.reply.TikTokOAuthReturn.event.collectAsState()
-    LaunchedEffect(tiktokReturn) { if (tiktokReturn != null) { selectedTab = Tab.Tools; showAdminCenter = false } }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var nowElapsed by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -1244,12 +1238,6 @@ private fun FlowGenDrawerItem(
 @Composable
 private fun ToolsScreen(padding: PaddingValues) {
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
-    val tiktokReturn by com.flowgen.ai.reply.TikTokOAuthReturn.event.collectAsState()
-    LaunchedEffect(tiktokReturn) { if (tiktokReturn != null) openTool = "tiktok_reply" }
-    if (openTool == "tiktok_reply") {
-        TikTokReplyScreen(padding = padding, onBack = { openTool = null })
-        return
-    }
     if (openTool == "metadata") {
         BackHandler { openTool = null }
         MetadataToolScreen(
@@ -1282,25 +1270,6 @@ private fun ToolsScreen(padding: PaddingValues) {
     ) {
         Text("Alat", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("Gratis untuk semua akun • tanpa langganan.", color = Muted, fontSize = 11.sp)
-        Surface(
-            onClick = { openTool = "tiktok_reply" }, color = Panel,
-            shape = RoundedCornerShape(14.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF39E4DB).copy(alpha = 0.3f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF39E4DB).copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Chat, null, tint = Color(0xFF39E4DB), modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("TikTok AI Reply", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text("BROWSER / INSPEKSI KOMENTAR", color = Color(0xFF39E4DB), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("Login di halaman TikTok, inspeksi komentar, lalu tinjau atau balas otomatis saat browser terbuka. Tanpa developer app.", color = Muted, fontSize = 10.sp, lineHeight = 13.sp)
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
-            }
-        }
         Surface(
             onClick = { openTool = "metadata" },
             color = Panel,
