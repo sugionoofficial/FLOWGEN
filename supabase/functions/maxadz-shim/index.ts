@@ -13,10 +13,9 @@
 //   • action `list` (riwayat History) di-cache60 detik per kunci, `options` &
 //     `template_categories`5 menit, `points`60 detik — membuka layar MaxAdz
 //     tidak lagi meledak jadi puluhan request scan akun tiap kali
-//   • respons membatasi (429 / pesan rate limit) dari fungsi tujuan →
-//     cooldown60 detik per action; selama cooldown action ber-cache menyajikan
-//     cache terakhir (list30 menit, options/kategori1 jam) dan action lain
-//     membalas {error} tanpa menyentuh MaxAdz sama sekali
+//   • cooldown hanya berlaku untuk aksi provider yang dikenal; aksi database/
+//     admin (accounts/set_active/delete) meneruskan error tanpa label MaxAdz
+//   • action ber-cache menyajikan cache terakhir selama cooldown
 //   • action gen (submit/status/records/estimate) selalu diteruskan apa
 //     adanya — polling status tidak boleh ditahan cache
 
@@ -44,6 +43,10 @@ const TOOLS_ACTIONS = [
   "templates",
   "template_detail",
 ];
+// Only known provider-backed actions participate in MaxAdz cooldowns. Unknown
+// admin actions and database-only actions fail open, preserving downstream errors.
+const ADMIN_PROVIDER_ACTIONS = new Set(["create", "send_code", "save_session", "balance"]);
+const RATE_LIMIT_ACTIONS = new Set([...TOOLS_ACTIONS, ...ADMIN_PROVIDER_ACTIONS]);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -135,11 +138,11 @@ Deno.serve(async (req: Request) => {
 
   const action = String(body?.action ?? "");
   const target = targetFor(action);
-  const isGen = target === "maxadz-gen";
+  const handlesProviderRateLimit = RATE_LIMIT_ACTIONS.has(action);
   const policy = CACHE_POLICY[action];
   const key = policy ? cacheKey(action, body) : "";
 
-  if (!isGen) {
+  if (handlesProviderRateLimit) {
     // Sedang cooldown karena MaxAdz membatasi → jangan panggil fungsi tujuan.
     if (Date.now() < (rateCooldownUntil.get(action) ?? 0)) {
       // Action ber-cache: sajikan data stale (bila ada) supaya layar tetap terisi.
@@ -167,8 +170,8 @@ Deno.serve(async (req: Request) => {
   });
   const text = await res.text();
 
-  if (!isGen && isRateLimited(res.status, text)) {
-    // MaxAdz membatasi → aktifkan cooldown dan sajikan cache bila ada.
+  if (handlesProviderRateLimit && isRateLimited(res.status, text)) {
+    // Hanya respons aksi yang memanggil MaxAdz boleh mengaktifkan cooldown.
     rateCooldownUntil.set(action, Date.now() + RATE_COOLDOWN_MS);
     if (policy) {
       const cached = cachedResponse(readCache(key, policy, true));

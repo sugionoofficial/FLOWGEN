@@ -27,6 +27,21 @@ class AdminListLoadStateTest {
         assertNull(s.error)
     }
 
+    @Test fun failedRefreshOfPreviouslyEmptyListShowsErrorNotEmptyState() = runBlocking {
+        val s = state()
+        s.refresh { emptyList() }
+        assertTrue(s.empty)
+
+        s.refresh { throw IllegalStateException("Gateway database membatasi permintaan.") }
+        assertTrue(s.loaded)
+        assertFalse(s.empty)
+        assertEquals("Gateway database membatasi permintaan.", s.error)
+
+        s.refresh { emptyList() }
+        assertTrue(s.empty)
+        assertNull(s.error)
+    }
+
     @Test fun networkOrSessionFailureIsNeverSilentlyConvertedIntoEmptyData() = runBlocking {
         val s = state()
         s.refresh { throw IllegalStateException("Sesi berakhir. Silakan login kembali.") }

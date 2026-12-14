@@ -3,7 +3,7 @@
   "versionName": "0.5.72",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Google Flow Motion Control: akun terpilih tetap terlihat saat daftar ditutup. Setelan 10 detik, x1, rasio, resolusi, dan biaya diverifikasi otomatis sebelum Generate; nama model Motion tidak ditampilkan.",
+  "releaseNotes": "Perbaikan pengelolaan akun MaxAdz: error pemuatan daftar tidak lagi ditampilkan sebagai rate limit MaxAdz atau keadaan kosong; tersedia tombol coba lagi.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.72/flowgen-0.5.72.apk",
   "sha256": "d5a99adf5485c31459ecbf9afbe89e99e3051e6c9cf844f65f6733a616f23471",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.72",
