@@ -1501,8 +1501,8 @@ export function mergeAiScanFindings(binaryScan = {}, aiParsed = {}, aiMeta = {})
     };
   });
 
-  // Also append any newly spotted metadata/model-tag indicators reported by the AI
-  // inspector that did not match an existing entry key/value directly.
+  // AI-only suggestions are not proof of an embedded tag. Keep them for
+  // inspection, but never promise the binary cleaner can remove them.
   for (const tag of aiTags) {
     const tagName = sanitizeText(tag?.tag || 'Tag AI', 120);
     const tagValue = sanitizeText(tag?.value || tag?.model_name || '', 300);
@@ -1516,14 +1516,13 @@ export function mergeAiScanFindings(binaryScan = {}, aiParsed = {}, aiMeta = {})
         || (tagValue && ev.includes(tagValue.toLowerCase()));
     });
     if (!alreadyExists && (tagValue || modelName)) {
-      const isVisualOnly = /visual|watermark|gambar|frame|video/i.test(`${category} ${tagName}`) && baseEntries.length === 0;
       mergedEntries.push({
         group: category,
         key: tagName,
         value: tagValue || modelName,
-        location: isVisualOnly ? 'Deteksi Visual AI (bukan tag biner file)' : 'Metadata Tag (Terdeteksi AI)',
+        location: 'Dugaan AI (tidak terverifikasi pada metadata biner file)',
         isAi: true,
-        willRemove: !isVisualOnly,
+        willRemove: false,
         ...(modelName ? { modelName } : {}),
         ...(reason ? { reason } : {}),
       });

@@ -519,7 +519,8 @@ private object GenerationHistoryRepository {
 fun GenerationHistoryScreen(
     padding: androidx.compose.foundation.layout.PaddingValues,
     /** Dipanggil setelah USE: buka halaman Generate. */
-    onReuse: () -> Unit = {}
+    onReuse: () -> Unit = {},
+    onCheckMetadata: (HistoryMedia) -> Unit = {}
 ) {
     var category by remember { mutableStateOf(if (MusicHistoryNav.consume()) "music" else "image") }
     var pageSize by remember { mutableIntStateOf(50) }
@@ -550,7 +551,8 @@ fun GenerationHistoryScreen(
             items = entry.media,
             startIndex = start,
             title = entry.prompt,
-            onDismiss = { preview = null }
+            onDismiss = { preview = null },
+            onCheckMetadata = { media -> preview = null; onCheckMetadata(media) }
         )
     }
 
@@ -692,7 +694,8 @@ fun GenerationHistoryScreen(
                     } else if (item.isBulk) {
                         BulkHistoryCard(
                             item, offsetLabel(page, pageSize, index),
-                            onCopy = { copyPrompt(item) }, onUse = { reuse(item) }
+                            onCopy = { copyPrompt(item) }, onUse = { reuse(item) },
+                            onCheckMetadata = onCheckMetadata
                         ) { start -> preview = item to start }
                     } else {
                         Card(
@@ -717,7 +720,7 @@ fun GenerationHistoryScreen(
                                     )
                                 }
                                 if (item.media.isNotEmpty()) {
-                                    HistoryMediaGrid(item.media, pending = 0) { start -> preview = item to start }
+                                    HistoryMediaGrid(item.media, pending = 0, onCheckMetadata = onCheckMetadata) { start -> preview = item to start }
                                     if (item.expired) {
                                         Text("File hasil sudah dihapus otomatis setelah 24 jam.", color = HistoryMuted, fontSize = 10.sp)
                                     }
@@ -847,14 +850,17 @@ private fun HistorySpinner(modifier: Modifier = Modifier) {
 
 /** Grid 4 kolom hasil + petak kilau untuk hasil yang masih diproses. */
 @Composable
-private fun HistoryMediaGrid(media: List<HistoryMedia>, pending: Int, onOpen: (Int) -> Unit) {
+private fun HistoryMediaGrid(media: List<HistoryMedia>, pending: Int, onCheckMetadata: (HistoryMedia) -> Unit, onOpen: (Int) -> Unit) {
     val cells: List<HistoryMedia?> = media + List(pending.coerceIn(0, 8)) { null }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         cells.chunked(4).forEachIndexed { rowIndex, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEachIndexed { col, cell ->
                     if (cell != null) {
-                        HistoryThumbnail(cell, Modifier.weight(1f)) { onOpen(rowIndex * 4 + col) }
+                        Column(Modifier.weight(1f)) {
+                            HistoryThumbnail(cell, Modifier.fillMaxWidth()) { onOpen(rowIndex * 4 + col) }
+                            HistoryCheckMetadataButton(cell, onCheckMetadata)
+                        }
                     } else {
                         HistoryPendingTile(Modifier.weight(1f), rowIndex * 4 + col)
                     }
@@ -901,6 +907,7 @@ private fun BulkHistoryCard(
     number: Int,
     onCopy: () -> Unit = {},
     onUse: () -> Unit = {},
+    onCheckMetadata: (HistoryMedia) -> Unit = {},
     onOpen: (Int) -> Unit
 ) {
     val status = item.displayStatus
@@ -967,7 +974,7 @@ private fun BulkHistoryCard(
                 HistoryActionButtons(onCopy = onCopy, onUse = onUse)
             }
             if (item.media.isNotEmpty() || pending > 0) {
-                HistoryMediaGrid(item.media, pending, onOpen)
+                HistoryMediaGrid(item.media, pending, onCheckMetadata, onOpen)
             } else if (processing) {
                 Text("Menunggu hasil pertama dari akun Google Flow…", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
             }

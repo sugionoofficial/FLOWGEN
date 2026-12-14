@@ -933,6 +933,7 @@ private fun FlowGenApp(
     var selectedTab by remember(profile?.userId) {
         mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Dashboard else Tab.Profile)
     }
+    var metadataFromHistory by remember(profile?.userId) { mutableStateOf<HistoryMedia?>(null) }
     var showAdminCenter by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -1154,11 +1155,22 @@ private fun FlowGenApp(
                         ChatAiScreen(padding)
                     }
                     Tab.History -> if (remoteConfig.history) {
-                        GenerationHistoryScreen(padding, onReuse = { selectedTab = Tab.Generate })
+                        GenerationHistoryScreen(
+                            padding,
+                            onReuse = { selectedTab = Tab.Generate },
+                            onCheckMetadata = { media ->
+                                metadataFromHistory = media
+                                selectedTab = Tab.Tools
+                            }
+                        )
                     } else {
                         PlaceholderScreen(padding, "History unavailable", "Fitur riwayat sedang dinonaktifkan.")
                     }
-                    Tab.Tools -> ToolsScreen(padding)
+                    Tab.Tools -> ToolsScreen(
+                        padding,
+                        metadataFromHistory = metadataFromHistory,
+                        onHistoryMetadataClosed = { metadataFromHistory = null; selectedTab = Tab.History }
+                    )
                     Tab.Skill -> SkillScreen(
                         padding = padding,
                         planCode = subscription?.planCode,
@@ -1236,7 +1248,16 @@ private fun FlowGenDrawerItem(
 }
 
 @Composable
-private fun ToolsScreen(padding: PaddingValues) {
+private fun ToolsScreen(
+    padding: PaddingValues,
+    metadataFromHistory: HistoryMedia? = null,
+    onHistoryMetadataClosed: () -> Unit = {}
+) {
+    if (metadataFromHistory != null) {
+        BackHandler(onBack = onHistoryMetadataClosed)
+        MetadataToolScreen(padding, onBack = onHistoryMetadataClosed, initialMedia = metadataFromHistory)
+        return
+    }
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
     if (openTool == "metadata") {
         BackHandler { openTool = null }

@@ -24,6 +24,8 @@ jobs:
         run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
       - name: Test payment RPCs, proof RLS, and free Flow storage
         run: node tools/test-subscriptions.mjs
+      - name: Test metadata removal eligibility and AI-only findings (offline)
+        run: node --test tools/test-metadata-findings.mjs
       - name: Test free Metadata authentication (no provider calls)
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
       - name: Test free Clip access and timestamp normalization (offline)

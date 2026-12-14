@@ -54,6 +54,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,6 +80,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.flowgen.ai.account.ProviderRepository
 import com.flowgen.ai.metadata.MetadataEngine
+import com.flowgen.ai.metadata.HistoryMetadataSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,9 +102,9 @@ private val MetaWarn = Color(0xFFFFB454)
 private val MetaRed = Color(0xFFFF3B47)
 
 /** Batas sama seperti BLEA (METADATA_MAX_FILE_BYTES). */
-private const val METADATA_MAX_FILE_BYTES = 250L * 1024 * 1024
+private const val METADATA_MAX_FILE_BYTES = HistoryMetadataSource.MAX_BYTES
 
-private enum class MetaPhase { Idle, Ready, Scanning, Scanned, Removing, Cleaned }
+private enum class MetaPhase { Idle, Loading, Ready, Scanning, Scanned, Removing, Cleaned }
 
 private data class PickedMedia(
     val uri: Uri,
@@ -175,7 +179,7 @@ private fun parseScan(o: JSONObject): MetaScan {
                     isAi = e.optBoolean("isAi"),
                     modelName = e.str("modelName"),
                     reason = e.str("reason"),
-                    willRemove = if (e.has("willRemove")) e.optBoolean("willRemove") else null
+                    willRemove = if (!e.isNull("willRemove")) e.optBoolean("willRemove") else null
                 )
             )
         }
@@ -302,7 +306,8 @@ private fun saveToGallery(context: Context, clean: MetaClean): Uri? {
 @Composable
 fun MetadataToolScreen(
     padding: PaddingValues,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialMedia: HistoryMedia? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -353,6 +358,7 @@ fun MetadataToolScreen(
         if (uri != null) selectFile(uri)
     }
     fun openPicker() {
+        if (phase == MetaPhase.Loading) return
         runCatching {
             picker.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm"))
         }.onFailure { error = "Tidak dapat membuka pemilih file." }
@@ -421,6 +427,38 @@ fun MetadataToolScreen(
                 phase = MetaPhase.Ready; progress = 0; progressLabel = ""
                 error = "Gagal memindai file: ${e.message ?: e}"
             }
+        }
+    }
+
+    LaunchedEffect(initialMedia) {
+        val media = initialMedia ?: return@LaunchedEffect
+        var imported: File? = null
+        phase = MetaPhase.Loading
+        progressLabel = "Mengunduh file asli dari History (maks 250 MB)…"
+        try {
+            val file = HistoryMetadataSource.download(context, media)
+            imported = file
+            engine.setInput(Uri.fromFile(file))
+            picked = PickedMedia(Uri.fromFile(file), media.fileName, file.length(), media.mimeType, media.isVideo)
+            thumb = withContext(Dispatchers.IO) {
+                loadThumbnail(context, Uri.fromFile(file), media.isVideo)?.asImageBitmap()
+            }
+            phase = MetaPhase.Ready
+            progressLabel = ""
+            notice = "Hasil History siap diperiksa. Tekan Scan Metadata untuk memulai."
+        } catch (e: CancellationException) {
+            imported?.delete()
+            throw e
+        } catch (e: Exception) {
+            phase = MetaPhase.Idle
+            progressLabel = ""
+            error = e.message ?: "Gagal memuat hasil History. Silakan pilih file dari perangkat."
+        }
+        try {
+            // Retain the original while the screen needs it for scan/removal.
+            awaitCancellation()
+        } finally {
+            imported?.delete()
         }
     }
 
@@ -526,7 +564,7 @@ fun MetadataToolScreen(
 
             // Langkah
             val activeStep = when (phase) {
-                MetaPhase.Idle -> 1
+                MetaPhase.Idle, MetaPhase.Loading -> 1
                 MetaPhase.Ready, MetaPhase.Scanning -> 2
                 MetaPhase.Scanned, MetaPhase.Removing -> 3
                 MetaPhase.Cleaned -> 4
@@ -629,7 +667,7 @@ fun MetadataToolScreen(
                     )
                 }
 
-                if (phase == MetaPhase.Scanning || phase == MetaPhase.Removing || (phase == MetaPhase.Cleaned && progressLabel.isNotBlank())) {
+                if (phase == MetaPhase.Loading || phase == MetaPhase.Scanning || phase == MetaPhase.Removing || (phase == MetaPhase.Cleaned && progressLabel.isNotBlank())) {
                     LinearProgressIndicator(
                         progress = { progress / 100f },
                         color = if (phase == MetaPhase.Cleaned) MetaGreen else MetaAccent,
@@ -639,8 +677,9 @@ fun MetadataToolScreen(
                     if (progressLabel.isNotBlank()) Text(progressLabel, color = if (phase == MetaPhase.Cleaned) MetaGreen else MetaMuted, fontSize = 9.sp)
                 }
 
-                val busy = phase == MetaPhase.Scanning || phase == MetaPhase.Removing
+                val busy = phase == MetaPhase.Loading || phase == MetaPhase.Scanning || phase == MetaPhase.Removing
                 val (label, icon, color) = when (phase) {
+                    MetaPhase.Loading -> Triple("Memuat Hasil History…", Icons.Default.Download, MetaAccent)
                     MetaPhase.Idle -> Triple("Pilih Gambar / Video", Icons.Default.Upload, MetaAccent)
                     MetaPhase.Ready -> Triple("Scan Metadata", Icons.Default.ManageSearch, MetaAccent)
                     MetaPhase.Scanning -> Triple("Memindai Metadata…", Icons.Default.ManageSearch, MetaAccent)
@@ -692,7 +731,8 @@ private fun MetaReportCard(scan: MetaScan?, clean: MetaClean?, phase: MetaPhase,
             if (scan != null) {
                 when {
                     phase == MetaPhase.Cleaned -> MetaPill("Bersih Terverifikasi", MetaDeepGreen)
-                    scan.aiDetected -> MetaPill("Metadata AI Terdeteksi", MetaRed)
+                    scan.visualOnlyWarning -> MetaPill("Indikasi AI · Bukan Tag File", MetaWarn)
+                    scan.aiDetected -> MetaPill("Indikasi AI Terdeteksi", MetaRed)
                     scan.totalEntries > 0 -> MetaPill("Metadata Standar (${scan.totalEntries})", MetaWarn)
                     else -> MetaPill("Tidak Ada Metadata AI", MetaDeepGreen)
                 }
@@ -757,8 +797,8 @@ private fun MetaReportCard(scan: MetaScan?, clean: MetaClean?, phase: MetaPhase,
                 Text("Terdeteksi Nama Model / Jejak Buatan AI", color = MetaRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (scan.visualOnlyWarning)
-                        "Analisis visual AI mengindikasikan konten ini berpotensi buatan AI, namun tidak ditemukan tag metadata biner di dalam file yang dapat dihapus. Jejak visual (watermark/gaya) tidak bisa dihapus dengan pembersihan metadata."
-                    else "Ditemukan ${scan.aiEntriesCount} indikator AI dari total ${scan.totalEntries} metadata. Semua tag di bawah ini akan dihapus saat Anda menekan Remove Metadata.",
+                        "AI melaporkan indikasi konten buatan AI, tetapi pembaca file tidak menemukan metadata biner yang dapat dihapus. Tombol Remove Metadata tidak ditampilkan karena tidak ada tag terverifikasi untuk dibersihkan. Dugaan nama tag dari AI bukan bukti tag tersebut ada di file; watermark/gaya visual juga tidak bisa dihapus lewat tool ini."
+                    else "Ditemukan indikasi AI. Hanya tag pada bagian metadata terverifikasi yang akan diproses saat Anda menekan Remove Metadata; dugaan AI yang belum terverifikasi tidak termasuk.",
                     color = Color.White, fontSize = 10.sp, lineHeight = 13.sp
                 )
                 if (scan.detectedTools.isNotEmpty()) {
@@ -780,13 +820,22 @@ private fun MetaReportCard(scan: MetaScan?, clean: MetaClean?, phase: MetaPhase,
             )
         }
 
-        if (scan.entries.isNotEmpty()) {
+        val removableEntries = scan.entries.filter { it.willRemove != false }
+        val unverifiedEntries = scan.entries.filter { it.willRemove == false }
+        if (removableEntries.isNotEmpty()) {
             Text(
-                if (phase == MetaPhase.Cleaned) "Metadata yang Telah Dihapus (${scan.entries.size})"
-                else "Tag & Metadata yang Akan Dihapus (${scan.entries.size})",
+                if (phase == MetaPhase.Cleaned) "Metadata yang Diproses (${removableEntries.size})"
+                else "Tag & Metadata Terverifikasi yang Akan Dihapus (${removableEntries.size})",
                 color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
             )
-            scan.entries.forEach { e -> MetaEntryRow(e, phase == MetaPhase.Cleaned) }
+            removableEntries.forEach { e -> MetaEntryRow(e, phase == MetaPhase.Cleaned) }
+        }
+        if (unverifiedEntries.isNotEmpty()) {
+            Text(
+                "Dugaan AI / Visual — Bukan Tag Terverifikasi (${unverifiedEntries.size})",
+                color = MetaWarn, fontSize = 11.sp, fontWeight = FontWeight.Bold
+            )
+            unverifiedEntries.forEach { e -> MetaEntryRow(e, false) }
         }
     }
 }
@@ -806,8 +855,8 @@ private fun MetaEntryRow(e: MetaEntry, cleaned: Boolean) {
             if (e.modelName.isNotBlank()) MetaPill(e.modelName, MetaWarn)
             if (e.isAi) MetaPill("AI Indicator", MetaRed)
             when {
-                cleaned -> MetaPill("Sudah Dihapus", MetaDeepGreen)
-                e.willRemove == false -> MetaPill("Analisis Visual", MetaMuted)
+                e.willRemove == false -> MetaPill("Tidak Terverifikasi", MetaMuted)
+                cleaned -> MetaPill("Diproses", MetaDeepGreen)
                 else -> MetaPill("Akan Dihapus", MetaAccent)
             }
         }
