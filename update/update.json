@@ -1,11 +1,11 @@
 {
-  "versionCode": 186,
-  "versionName": "0.5.73",
+  "versionCode": 187,
+  "versionName": "0.5.74",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Tombol Check Metadata pada setiap hasil gambar/video di History dan pratinjau, termasuk Bulk Flow. File asli langsung dimuat ke Tools Metadata. Perbaikan label dugaan AI agar tidak diklaim sebagai metadata yang dapat dihapus.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.73/flowgen-0.5.73.apk",
-  "sha256": "15d0906642569204cba1eed7aa4fc767e62d283d84f48d1ca4b499bbc1fcc3c9",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.73",
-  "updatedAt": "2026-12-14T12:59:51Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.74/flowgen-0.5.74.apk",
+  "sha256": "97b570138d191f996e09d4a93ce093d6722e86a8c02fdfe490fce013f8dba5db",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.74",
+  "updatedAt": "2026-12-14T19:27:40Z"
 }
