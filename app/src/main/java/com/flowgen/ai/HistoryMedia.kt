@@ -247,7 +247,7 @@ fun HistoryThumbnail(media: HistoryMedia, modifier: Modifier = Modifier, onClick
  * plus Download and Close.
  */
 @Composable
-fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: String, onDismiss: () -> Unit) {
+fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: String, onDismiss: () -> Unit, onCheckMetadata: ((HistoryMedia) -> Unit)? = null) {
     if (items.isEmpty()) return
     val context = LocalContext.current
     var index by remember(items, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
@@ -323,6 +323,10 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                         }
                     }
 
+                    if (onCheckMetadata != null) {
+                        HistoryCheckMetadataButton(media, onCheckMetadata)
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             (if (media.isVideo) "Video " else "Gambar ") + (index + 1) + " / " + items.size,
@@ -347,6 +351,19 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                 }
             }
         }
+    }
+}
+
+/** Shared by each History result and the currently selected preview. */
+@Composable
+internal fun HistoryCheckMetadataButton(media: HistoryMedia, onCheckMetadata: (HistoryMedia) -> Unit) {
+    OutlinedButton(
+        onClick = { onCheckMetadata(media) },
+        enabled = !media.url.isNullOrBlank(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Check Metadata", fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

@@ -10,7 +10,37 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  previous-clip-diagnostics:
+    name: Previous emulator failure context (diagnostic only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Expose previous emulator diagnostics through Checks API
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          PREVIOUS="$(gh run list --workflow android-build.yml --branch "$HEAD_BRANCH" --status failure --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -n "$PREVIOUS" ]; then
+            mkdir -p .cache/previous-clip-ci
+            if gh run download "$PREVIOUS" --name FLOWGEN-clip-emulator-regression --dir .cache/previous-clip-ci; then
+              python3 tools/report-clip-ci.py .cache/previous-clip-ci
+            fi
+          fi
+
+
   subscriptions-regression:
     name: Subscription checkout and access tests
     runs-on: ubuntu-latest
@@ -24,6 +54,8 @@ jobs:
         run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
       - name: Test payment RPCs, proof RLS, and free Flow storage
         run: node tools/test-subscriptions.mjs
+      - name: Test metadata removal eligibility and AI-only findings (offline)
+        run: node --test tools/test-metadata-findings.mjs
       - name: Test free Metadata authentication (no provider calls)
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
       - name: Test free Clip access and timestamp normalization (offline)
@@ -216,6 +248,9 @@ jobs:
     # timed out before the test could start.
     runs-on: macos-15-intel
     timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -258,6 +293,10 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tools/run-clip-media-regression.sh
+
+      - name: Summarize Clip emulator errors through Checks API
+        if: failure()
+        run: python3 tools/report-clip-ci.py .
 
       - name: Upload Clip emulator regression diagnostics
         if: always()

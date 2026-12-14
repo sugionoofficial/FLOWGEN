@@ -63,9 +63,13 @@ class ClipMediaRangeInstrumentedTest {
     }
 
     private fun createTimelineVideo(file: File) {
-        val width = 320
-        val height = 240
-        val frameRate = 5
+        // Keep the 40-second timeline, distant sync frame, selected range,
+        // and all duration/brightness assertions unchanged. A smaller fixture
+        // avoids starving Media3's 25s no-output watchdog during preroll on a
+        // software-rendered, shared CI emulator (ERROR_CODE_MUXING_TIMEOUT).
+        val width = 160
+        val height = 128
+        val frameRate = 2
         val durationSeconds = 40
         val frameCount = frameRate * durationSeconds
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC

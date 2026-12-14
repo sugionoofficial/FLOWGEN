@@ -3,7 +3,7 @@
   "versionName": "0.5.73",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan pengelolaan akun MaxAdz: error pemuatan daftar tidak lagi ditampilkan sebagai rate limit MaxAdz atau keadaan kosong; tersedia tombol coba lagi.",
+  "releaseNotes": "Tombol Check Metadata pada setiap hasil gambar/video di History dan pratinjau, termasuk Bulk Flow. File asli langsung dimuat ke Tools Metadata. Perbaikan label dugaan AI agar tidak diklaim sebagai metadata yang dapat dihapus.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.73/flowgen-0.5.73.apk",
   "sha256": "15d0906642569204cba1eed7aa4fc767e62d283d84f48d1ca4b499bbc1fcc3c9",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.73",
