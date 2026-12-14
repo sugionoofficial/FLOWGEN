@@ -24,6 +24,31 @@ data class MaxAdzAccount(
     val lastUsedAt: String
 )
 
+/** A missing accounts array is an API error, never a successful empty account list. */
+internal fun parseMaxAdzAccounts(response: JSONObject): List<MaxAdzAccount> {
+    val arr = response.optJSONArray("accounts") ?: run {
+        val detail = response.optString("error").takeIf { it.isNotBlank() && it != "null" }
+            ?: response.optString("message").takeIf { it.isNotBlank() && it != "null" }
+        throw IllegalStateException(detail ?: "Respons daftar akun MaxAdz tidak valid.")
+    }
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
+            add(
+                MaxAdzAccount(
+                    id = o.optInt("id"), label = s("label"), email = s("email"),
+                    points = if (o.isNull("points")) null else o.optLong("points"),
+                    status = s("status").ifBlank { "active" },
+                    isActive = o.optBoolean("is_active", true),
+                    lastError = s("last_error"), useCount = o.optLong("use_count"),
+                    lastUsedAt = s("last_used_at")
+                )
+            )
+        }
+    }
+}
+
 /** Model video dari GET /creation/options (id kosong = model urut pertama server). */
 data class MaxAdzModel(val id: String, val name: String)
 
@@ -780,23 +805,7 @@ object MaxAdzRepository {
 
     // ---- Admin Center → Provider → MaxAdz -------------------------------------
     suspend fun accounts(): List<MaxAdzAccount> = withContext(Dispatchers.IO) {
-        val arr = call(JSONObject().put("action", "accounts")).optJSONArray("accounts") ?: JSONArray()
-        buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
-                add(
-                    MaxAdzAccount(
-                        id = o.optInt("id"), label = s("label"), email = s("email"),
-                        points = if (o.isNull("points")) null else o.optLong("points"),
-                        status = s("status").ifBlank { "active" },
-                        isActive = o.optBoolean("is_active", true),
-                        lastError = s("last_error"), useCount = o.optLong("use_count"),
-                        lastUsedAt = s("last_used_at")
-                    )
-                )
-            }
-        }
+        parseMaxAdzAccounts(call(JSONObject().put("action", "accounts")))
     }
 
     /**
@@ -1137,7 +1146,12 @@ object MaxAdzRepository {
             if (code !in 200..299) {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                     ?: json?.optString("message")?.takeIf { it.isNotBlank() }
-                throw IllegalStateException(detail ?: "Layanan MaxAdz gagal ($code).")
+                val fallback = if (body.optString("action") == "accounts") {
+                    "Gagal memuat daftar akun MaxAdz dari server ($code)."
+                } else {
+                    "Layanan MaxAdz gagal ($code)."
+                }
+                throw IllegalStateException(detail ?: fallback)
             }
             return json ?: JSONObject()
         } finally {

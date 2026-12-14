@@ -108,6 +108,42 @@ test("pesan rate limit terdeteksi lewat isi teks walaupun status200", async () =
   assert.equal(fetchCount, 1, "deteksi teks harus mengaktifkan cooldown yang sama");
 });
 
+test("429 pada aksi admin database diteruskan apa adanya tanpa label atau cooldown MaxAdz", async () => {
+  const edgeError = { error: "Gateway database membatasi permintaan." };
+  upstream = () => new Response(JSON.stringify(edgeError), { status: 429 });
+  const first = await call({ action: "accounts" });
+  assert.equal(first.status, 429);
+  assert.deepEqual(await first.json(), edgeError);
+  assert.equal(fetchCount, 1);
+
+  upstream = () => payload({ accounts: [] });
+  const retry = await call({ action: "accounts" });
+  assert.equal(retry.status, 200, "aksi accounts harus bisa langsung mencoba lagi");
+  assert.deepEqual((await retry.json()).data, { accounts: [] });
+  assert.equal(fetchCount, 2, "429 database tidak boleh membuat cooldown provider");
+});
+
+test("teks rate-limit dari aksi admin database tidak diubah menjadi rate-limit MaxAdz", async () => {
+  const edgeError = { error: "Too many requests at database gateway." };
+  upstream = () => new Response(JSON.stringify(edgeError), { status: 200 });
+  const res = await call({ action: "accounts" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), edgeError);
+  assert.equal(fetchCount, 1);
+});
+
+test("aksi admin yang memanggil provider tetap mendapat penanganan rate-limit", async () => {
+  upstream = () => rateLimited();
+  const first = await call({ action: "create", email: "qa@example.test" });
+  assert.equal(first.status, 429);
+  assert.equal((await first.json()).error, RATE_MSG);
+  assert.equal(fetchCount, 1);
+  const retry = await call({ action: "create", email: "qa@example.test" });
+  assert.equal(retry.status, 429);
+  assert.equal((await retry.json()).error, RATE_MSG);
+  assert.equal(fetchCount, 1, "aksi create memang memanggil provider");
+});
+
 test("action gen melewati cooldown dan cache — polling tetap diteruskan", async () => {
   // `list` masih cooldown dari tes sebelumnya; gen harus tetap lewat.
   const res = await call({ action: "status", record_id: "rec-1" });

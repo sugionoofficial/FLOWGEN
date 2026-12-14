@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowgen.ai.AdminListLoadState
 import kotlinx.coroutines.launch
 
 private val MzOrange = Color(0xFFFF8A1F)
@@ -62,10 +63,12 @@ fun MaxAdzProviderBlock() {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    var accounts by remember { mutableStateOf<List<MaxAdzAccount>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
+    val accountLoad = remember { AdminListLoadState<MaxAdzAccount>("Gagal memuat akun MaxAdz. Coba lagi.") }
+    val accounts = accountLoad.rows.orEmpty()
+    var initialLoadStarted by remember { mutableStateOf(false) }
     var busyId by remember { mutableStateOf<Int?>(null) }
-    var error by remember { mutableStateOf("") }
+    var actionError by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -73,7 +76,6 @@ fun MaxAdzProviderBlock() {
     var password2 by remember { mutableStateOf("") }
     /** Kode undangan opsional (mode daftar). */
     var inviteCode by remember { mutableStateOf("") }
-    var checking by remember { mutableStateOf(false) }
     // Cara tambah akun: login (email+sandi), daftar (OTP), atau lupa sandi (reset OTP).
     var mode by remember { mutableStateOf("login") }        // login | register | reset
     var code by remember { mutableStateOf("") }
@@ -91,13 +93,10 @@ fun MaxAdzProviderBlock() {
         }
     }
 
+    // Memuat pool akun admin dari Supabase; bukan percobaan login MaxAdz.
     fun load() {
         scope.launch {
-            loading = true; error = ""
-            runCatching { MaxAdzRepository.accounts() }
-                .onSuccess { accounts = it }
-                .onFailure { error = it.message ?: "Gagal memuat akun MaxAdz." }
-            loading = false
+            accountLoad.refresh { MaxAdzRepository.accounts() }
         }
     }
 
@@ -113,7 +112,10 @@ fun MaxAdzProviderBlock() {
                 color = MzOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable {
                     expanded = !expanded
-                    if (expanded && accounts.isEmpty()) load()
+                    if (expanded && !initialLoadStarted) {
+                        initialLoadStarted = true
+                        load()
+                    }
                 }
             )
             Icon(
@@ -130,11 +132,24 @@ fun MaxAdzProviderBlock() {
 
         if (expanded) {
             Spacer(Modifier.height(12.dp))
-            if (loading) {
+            if (accountLoad.loading) {
                 Text("Memuat akun…", color = MzMuted, fontSize = 11.sp)
             }
-            if (error.isNotBlank()) {
-                Text(error, color = MzRed, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
+            accountLoad.error?.let { listError ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(listError, color = MzRed, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp)).background(MzFieldDark)
+                            .clickable(enabled = !accountLoad.loading) { load() }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text("COBA LAGI", color = MzOrange, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             accounts.forEach { acc ->
                 val idBusy = busyId == acc.id
@@ -222,13 +237,13 @@ fun MaxAdzProviderBlock() {
                     // Cek saldo.
                     Box(
                         Modifier.size(28.dp).clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !idBusy && !checking) {
+                            .clickable(enabled = !idBusy && !accountLoad.loading) {
                                 busyId = acc.id
                                 scope.launch {
                                     runCatching { MaxAdzRepository.checkBalance(acc.id) }
                                         .onSuccess {
                                             Toast.makeText(context, "Saldo MaxAdz diperbarui.", Toast.LENGTH_SHORT).show()
-                                            runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                            load()
                                         }
                                         .onFailure { Toast.makeText(context, it.message ?: "Cek saldo gagal.", Toast.LENGTH_LONG).show() }
                                     busyId = null
@@ -257,7 +272,7 @@ fun MaxAdzProviderBlock() {
                                 scope.launch {
                                     runCatching { MaxAdzRepository.setActive(acc.id, !acc.isActive) }
                                         .onFailure { Toast.makeText(context, it.message ?: "Gagal mengubah status.", Toast.LENGTH_LONG).show() }
-                                    runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                    load()
                                     busyId = null
                                 }
                             }
@@ -280,7 +295,7 @@ fun MaxAdzProviderBlock() {
                                 scope.launch {
                                     runCatching { MaxAdzRepository.delete(acc.id) }
                                         .onFailure { Toast.makeText(context, it.message ?: "Gagal menghapus akun.", Toast.LENGTH_LONG).show() }
-                                    runCatching { MaxAdzRepository.accounts() }.onSuccess { accounts = it }
+                                    load()
                                     busyId = null
                                 }
                             },
@@ -291,11 +306,14 @@ fun MaxAdzProviderBlock() {
                 }
                 Spacer(Modifier.height(6.dp))
             }
-            if (accounts.isEmpty() && !loading) {
+            if (accountLoad.empty) {
                 Text(
                     "Belum ada akun MaxAdz. Tambahkan satu di bawah — semua generate video akan memakai akun ini.",
                     color = MzMuted, fontSize = 11.sp
                 )
+            }
+            if (actionError.isNotBlank()) {
+                Text(actionError, color = MzRed, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
 
             Spacer(Modifier.height(12.dp))
@@ -350,28 +368,33 @@ fun MaxAdzProviderBlock() {
                     )
                     Box(
                         Modifier.clip(RoundedCornerShape(9.dp))
-                            .background(if (email.isNotBlank() && password.isNotBlank()) MzOrange else MzOrange.copy(alpha = 0.4f))
-                            .clickable(enabled = email.isNotBlank() && password.isNotBlank()) {
+                            .background(if (email.isNotBlank() && password.isNotBlank() && !submitting) MzOrange else MzOrange.copy(alpha = 0.4f))
+                            .clickable(enabled = email.isNotBlank() && password.isNotBlank() && !submitting) {
                                 scope.launch {
-                                    error = ""
-                                    runCatching {
-                                        MaxAdzRepository.create(
-                                            label = email.trim().substringBefore('@'),
-                                            email = email.trim(),
-                                            password = password
-                                        )
-                                    }.onSuccess {
-                                        email = ""; password = ""
-                                        Toast.makeText(context, "Akun MaxAdz ditambahkan & diuji.", Toast.LENGTH_SHORT).show()
-                                        load()
-                                    }.onFailure { error = it.message ?: "Gagal menambahkan akun." }
+                                    actionError = ""
+                                    submitting = true
+                                    try {
+                                        runCatching {
+                                            MaxAdzRepository.create(
+                                                label = email.trim().substringBefore('@'),
+                                                email = email.trim(),
+                                                password = password
+                                            )
+                                        }.onSuccess {
+                                            email = ""; password = ""
+                                            Toast.makeText(context, "Akun MaxAdz ditambahkan & diuji.", Toast.LENGTH_SHORT).show()
+                                            load()
+                                        }.onFailure { actionError = it.message ?: "Gagal menambahkan akun." }
+                                    } finally {
+                                        submitting = false
+                                    }
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 11.dp)
                     ) {
-                        Text("MASUK", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text(if (submitting) "MEMPROSES…" else "MASUK", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
-                    IconButton(onClick = { checking = true; load(); checking = false }) {
+                    IconButton(onClick = { load() }, enabled = !accountLoad.loading) {
                         Icon(Icons.Default.Refresh, "Muat ulang", tint = MzMuted, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -403,15 +426,15 @@ fun MaxAdzProviderBlock() {
                     Box(
                         Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (cooldown > 0 || sendingCode) MzOrange.copy(alpha = 0.45f) else MzOrange)
-                            .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode) {
+                            .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode && !submitting) {
                                 scope.launch {
-                                    error = ""; sendingCode = true
+                                    actionError = ""; sendingCode = true
                                     runCatching { MaxAdzRepository.sendCode(email.trim(), "register") }
                                         .onSuccess {
                                             cooldown = 60
                                             Toast.makeText(context, "Kode verifikasi dikirim ke email MaxAdz.", Toast.LENGTH_SHORT).show()
                                         }
-                                        .onFailure { error = it.message ?: "Gagal mengirim kode." }
+                                        .onFailure { actionError = it.message ?: "Gagal mengirim kode." }
                                     sendingCode = false
                                 }
                             }
@@ -441,33 +464,38 @@ fun MaxAdzProviderBlock() {
                 )
                 Spacer(Modifier.height(6.dp))
                 val registerEnabled = email.isNotBlank() && code.isNotBlank() &&
-                    password.length >= 6 && password == password2
+                    password.length >= 6 && password == password2 && !submitting
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
                         .background(if (registerEnabled) MzOrange else MzOrange.copy(alpha = 0.4f))
                         .clickable(enabled = registerEnabled) {
                             scope.launch {
-                                error = ""
-                                runCatching {
-                                    MaxAdzRepository.create(
-                                        label = email.trim().substringBefore('@'),
-                                        email = email.trim(),
-                                        password = password,
-                                        verificationCode = code.trim(),
-                                        purpose = "register",
-                                        inviteCode = inviteCode.trim()
-                                    )
-                                }.onSuccess {
-                                    email = ""; password = ""; password2 = ""; code = ""; inviteCode = ""
-                                    Toast.makeText(context, "Akun MaxAdz terdaftar via OTP ✓", Toast.LENGTH_SHORT).show()
-                                    load()
-                                }.onFailure { error = it.message ?: "Gagal mendaftar akun MaxAdz." }
+                                actionError = ""
+                                submitting = true
+                                try {
+                                    runCatching {
+                                        MaxAdzRepository.create(
+                                            label = email.trim().substringBefore('@'),
+                                            email = email.trim(),
+                                            password = password,
+                                            verificationCode = code.trim(),
+                                            purpose = "register",
+                                            inviteCode = inviteCode.trim()
+                                        )
+                                    }.onSuccess {
+                                        email = ""; password = ""; password2 = ""; code = ""; inviteCode = ""
+                                        Toast.makeText(context, "Akun MaxAdz terdaftar via OTP ✓", Toast.LENGTH_SHORT).show()
+                                        load()
+                                    }.onFailure { actionError = it.message ?: "Gagal mendaftar akun MaxAdz." }
+                                } finally {
+                                    submitting = false
+                                }
                             }
                         }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("DAFTAR & SIMPAN", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text(if (submitting) "MEMPROSES…" else "DAFTAR & SIMPAN", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 }
             }
             else -> {
@@ -487,15 +515,15 @@ fun MaxAdzProviderBlock() {
                     Box(
                         Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (cooldown > 0 || sendingCode) MzOrange.copy(alpha = 0.45f) else MzOrange)
-                            .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode) {
+                            .clickable(enabled = email.isNotBlank() && cooldown == 0 && !sendingCode && !submitting) {
                                 scope.launch {
-                                    error = ""; sendingCode = true
+                                    actionError = ""; sendingCode = true
                                     runCatching { MaxAdzRepository.sendCode(email.trim(), "reset") }
                                         .onSuccess {
                                             cooldown = 60
                                             Toast.makeText(context, "Kode verifikasi dikirim ke email MaxAdz.", Toast.LENGTH_SHORT).show()
                                         }
-                                        .onFailure { error = it.message ?: "Gagal mengirim kode." }
+                                        .onFailure { actionError = it.message ?: "Gagal mengirim kode." }
                                     sendingCode = false
                                 }
                             }
@@ -521,32 +549,37 @@ fun MaxAdzProviderBlock() {
                 Spacer(Modifier.height(6.dp))
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
-                        .background(if (email.isNotBlank() && code.isNotBlank()) MzOrange else MzOrange.copy(alpha = 0.4f))
-                        .clickable(enabled = email.isNotBlank() && code.isNotBlank()) {
+                        .background(if (email.isNotBlank() && code.isNotBlank() && !submitting) MzOrange else MzOrange.copy(alpha = 0.4f))
+                        .clickable(enabled = email.isNotBlank() && code.isNotBlank() && !submitting) {
                             scope.launch {
-                                error = ""
-                                val pwd = password.ifBlank {
-                                    java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                                actionError = ""
+                                submitting = true
+                                try {
+                                    val pwd = password.ifBlank {
+                                        java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                                    }
+                                    runCatching {
+                                        MaxAdzRepository.create(
+                                            label = email.trim().substringBefore('@'),
+                                            email = email.trim(),
+                                            password = pwd,
+                                            verificationCode = code.trim(),
+                                            purpose = "reset"
+                                        )
+                                    }.onSuccess {
+                                        email = ""; password = ""; code = ""
+                                        Toast.makeText(context, "Sandi direset & akun tersimpan ✓", Toast.LENGTH_SHORT).show()
+                                        load()
+                                    }.onFailure { actionError = it.message ?: "Gagal reset sandi." }
+                                } finally {
+                                    submitting = false
                                 }
-                                runCatching {
-                                    MaxAdzRepository.create(
-                                        label = email.trim().substringBefore('@'),
-                                        email = email.trim(),
-                                        password = pwd,
-                                        verificationCode = code.trim(),
-                                        purpose = "reset"
-                                    )
-                                }.onSuccess {
-                                    email = ""; password = ""; code = ""
-                                    Toast.makeText(context, "Sandi direset & akun tersimpan ✓", Toast.LENGTH_SHORT).show()
-                                    load()
-                                }.onFailure { error = it.message ?: "Gagal reset sandi." }
                             }
                         }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("SIMPAN SANDI BARU", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text(if (submitting) "MEMPROSES…" else "SIMPAN SANDI BARU", color = MzInkDark, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 }
                 Text(
                     "Kode dikirim ke inbox email MaxAdz (cek juga folder spam).",
