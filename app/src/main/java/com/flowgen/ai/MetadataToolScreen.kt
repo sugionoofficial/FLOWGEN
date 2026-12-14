@@ -615,7 +615,7 @@ fun MetadataToolScreen(
                         if (picked != null) "Media Terpilih" else "Upload Gambar / Video",
                         color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
                     )
-                    if (picked != null && phase != MetaPhase.Scanning && phase != MetaPhase.Removing) {
+                    if (picked != null && phase != MetaPhase.Loading && phase != MetaPhase.Scanning && phase != MetaPhase.Removing) {
                         Surface(onClick = { resetAll() }, color = MetaPanelAlt, shape = RoundedCornerShape(8.dp)) {
                             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(12.dp))

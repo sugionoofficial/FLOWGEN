@@ -30,6 +30,12 @@ class HistoryMetadataSourceTest {
         }
     }
 
+    @Test fun acceptsFilesExactlyAtTheSizeLimit() {
+        val output = ByteArrayOutputStream()
+        HistoryMetadataSource.copyBounded(ByteArrayInputStream(byteArrayOf(1, 2, 3)), output, 3)
+        assertArrayEquals(byteArrayOf(1, 2, 3), output.toByteArray())
+    }
+
     @Test fun stopsWhenScreenIsCancelled() {
         val output = ByteArrayOutputStream()
         assertThrows(CancellationException::class.java) {
