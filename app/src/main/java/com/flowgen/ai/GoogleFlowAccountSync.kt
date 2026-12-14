@@ -249,15 +249,17 @@ abstract class GoogleFlowAccountSyncService : Service() {
           };
     """.trimIndent()
 
-    private val stateJs get() = """
+    private val accountEmailJs by lazy {
+        assets.open("google-flow/account-email.js").bufferedReader().use { it.readText() } + "\n"
+    }
+
+    private val stateJs get() = accountEmailJs + """
         (function() {
           const host = location.hostname;
           if (/accounts\.google\.com$/.test(host)) return JSON.stringify({s: 'SIGNIN', url: location.href.slice(0, 120)});
           if (host !== 'flow.google.com') return JSON.stringify({s: 'WAIT', why: host, url: location.href.slice(0, 120)});
           $avatarFinderJs
           const norm = s => (s || '').replace(/\s+/g, ' ').trim();
-          const emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-          const okEmail = m => m && !/example\.com|support\.google|noreply|no-reply/i.test(m);
           const avatar = fgFindAvatar();
           const panels = Array.from(document.querySelectorAll(
             '[aria-label="Account settings"], .flow-account-panel, [class*="account-panel"], ' +
@@ -278,21 +280,7 @@ abstract class GoogleFlowAccountSyncService : Service() {
               if (t.length < 60 && /\d[\d,.]*\s*(ai\s*)?(credit|credits|kredit)\b/i.test(t)) { credit = t; break; }
             }
           }
-          let email = '';
-          const ue = document.querySelector('.user-email, [class*="user-email"], .user-details');
-          if (ue) { const m = norm(ue.textContent).match(emailRe); if (m && okEmail(m[0])) email = m[0]; }
-          if (!email) {
-            for (const p of panels) {
-              const m = norm(p.textContent).match(emailRe);
-              if (m && okEmail(m[0])) { email = m[0]; break; }
-            }
-          }
-          if (!email && avatar) {
-            const img = avatar.querySelector ? (avatar.querySelector('img') || avatar) : avatar;
-            const m = norm((avatar.getAttribute('aria-label') || '') + ' ' + (avatar.getAttribute('title') || '')
-              + ' ' + ((img.getAttribute && img.getAttribute('alt')) || '')).match(emailRe);
-            if (m && okEmail(m[0])) email = m[0];
-          }
+          const email = window.FlowgenAccountEmail.read(document);
           return JSON.stringify({s: 'OK', ready: document.readyState, avatar: !!avatar, panel: panelOpen,
             credit: credit, email: email, path: location.pathname});
         })();
