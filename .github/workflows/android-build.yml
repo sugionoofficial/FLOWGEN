@@ -10,7 +10,37 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  previous-clip-diagnostics:
+    name: Previous emulator failure context (diagnostic only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Expose previous emulator diagnostics through Checks API
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          PREVIOUS="$(gh run list --workflow android-build.yml --branch "$HEAD_BRANCH" --status failure --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -n "$PREVIOUS" ]; then
+            mkdir -p .cache/previous-clip-ci
+            if gh run download "$PREVIOUS" --name FLOWGEN-clip-emulator-regression --dir .cache/previous-clip-ci; then
+              python3 tools/report-clip-ci.py .cache/previous-clip-ci
+            fi
+          fi
+
+
   subscriptions-regression:
     name: Subscription checkout and access tests
     runs-on: ubuntu-latest
@@ -252,21 +282,6 @@ jobs:
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-
-      - name: Expose previous emulator diagnostics through Checks API
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_BRANCH: ${{ github.head_ref }}
-        shell: bash
-        run: |
-          PREVIOUS="$(gh run list --workflow android-build.yml --branch "$HEAD_BRANCH" --status failure --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [ -n "$PREVIOUS" ]; then
-            mkdir -p .cache/previous-clip-ci
-            if gh run download "$PREVIOUS" --name FLOWGEN-clip-emulator-regression --dir .cache/previous-clip-ci; then
-              python3 tools/report-clip-ci.py .cache/previous-clip-ci
-            fi
-          fi
 
       - name: Verify selected-range export on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
