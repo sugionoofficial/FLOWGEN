@@ -33,8 +33,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 187
-        versionName = "0.5.74"
+        versionCode = 188
+        versionName = "0.5.75"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // APK rilis hanya ABI ARM agar ukuran ONNX Runtime tetap kecil.
         ndk {

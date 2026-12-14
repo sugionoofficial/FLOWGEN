@@ -91,6 +91,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
         get() = FlowReferencePolicy.historyDuration(taskDuration, generationSubmitted && referenceFlowModelUsed, referenceFlowDuration)
     private val isMotionReferenceTask: Boolean
         get() = taskMotion && taskType.equals("VIDEO", true) && taskVideoReferenceCount > 0 && taskVideoMode == "ingredients"
+    private val accountEmailJs by lazy {
+        assets.open("google-flow/account-email.js").bufferedReader().use { it.readText() } + "\n"
+    }
+
     private val modelPickerJs by lazy {
         assets.open("google-flow/model-picker.js").bufferedReader().use { it.readText() } + "\n" +
             assets.open("google-flow/video-settings.js").bufferedReader().use { it.readText() } + "\n"
@@ -2133,30 +2137,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
     /** Baca email dari menu akun yang sudah terbuka (user-email / user-name area). */
     private fun scrapeMenuEmail() {
         if (isFinishing || isDestroyed) return
-        val script = """
+        val script = accountEmailJs + """
             (function() {
               if (location.hostname !== 'flow.google.com') return '';
-              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
-              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-              const cc = document.querySelector('.user-email, [class*="user-email"], .user-details');
-              if (cc) { const m = norm(cc.textContent).match(re); if (m) return m[0]; }
-              // Fallback: email dari atribut/teks elemen terlihat di panel.
-              const attrs = ['aria-label', 'title', 'data-email', 'data-email-address'];
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                const r = el.getBoundingClientRect();
-                if (r.width === 0 || r.height === 0) continue;
-                for (const a of attrs) {
-                  const m = norm(el.getAttribute(a)).match(re);
-                  if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
-                }
-              }
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                const r = el.getBoundingClientRect();
-                if (r.width === 0 || r.height === 0 || el.children.length > 0) continue;
-                const m = norm(el.textContent).match(re);
-                if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
-              }
-              return '';
+              return window.FlowgenAccountEmail.read(document);
             })();
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
@@ -2226,33 +2210,10 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      * memuat pola email Google — sumbernya Google Flow itu sendiri.
      */
     private fun readAndStoreFlowEmail() {
-        val script = """
+        val script = accountEmailJs + """
             (function() {
               if (location.hostname !== 'flow.google.com') return '';
-              const norm = s => (s || '').replace(/\s+/g, ' ').trim();
-              const visible = el => {
-                if (!el) return false;
-                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
-                return r.width > 0 && r.height > 0 && st.display !== 'none'
-                  && st.visibility !== 'hidden' && Number(st.opacity || 1) > 0;
-              };
-              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-              // 1) Atribut yang umum menampung email account chip / avatar.
-              const attrs = ['aria-label', 'title', 'data-email', 'data-email-address'];
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                if (!visible(el)) continue;
-                for (const a of attrs) {
-                  const m = norm(el.getAttribute(a)).match(re);
-                  if (m) return m[0];
-                }
-              }
-              // 2) Teks elemen leaf yang memuat email (abaikan email statis/placeholder).
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                if (!visible(el) || el.children.length > 0) continue;
-                const m = norm(el.textContent).match(re);
-                if (m && !/example\.com|support\.google|google\.com\/.*$/i.test(m[0])) return m[0];
-              }
-              return '';
+              return window.FlowgenAccountEmail.read(document);
             })();
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
@@ -7020,19 +6981,9 @@ abstract class GoogleFlowBrowserActivity : Activity() {
      * ke FLOWGEN. Halaman depan flow.google.com tidak tertampil.
      */
     private fun finishAfterSignIn() {
-        val script = """
+        val script = accountEmailJs + """
             (function() {
-              const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-              const attrs = ['aria-label','title','data-email','data-email-address'];
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                for (const a of attrs) { const m = (el.getAttribute(a) || '').match(re); if (m) return m[0]; }
-              }
-              for (const el of Array.from(document.querySelectorAll('body *'))) {
-                if (el.children.length > 0) continue;
-                const m = (el.textContent || '').match(re);
-                if (m && !/example\.com|support\.google/i.test(m[0])) return m[0];
-              }
-              return '';
+              return window.FlowgenAccountEmail.read(document);
             })();
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
