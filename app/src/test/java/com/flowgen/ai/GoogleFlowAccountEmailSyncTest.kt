@@ -14,7 +14,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class GoogleFlowAccountEmailSyncTest {
-    private val context get() = RuntimeEnvironment.getApplication<Application>()
+    private val context get() = RuntimeEnvironment.getApplication()
     private val accountsFile get() = File(context.filesDir, GoogleFlowAccountStore.FILE_NAME)
 
     @Before fun seedAccounts() {
