@@ -75,7 +75,7 @@
         if (/^(?:javascript|data|file|intent):/i.test(raw)) continue;
         const url = raw && !/^#/.test(raw) ? validUrl(raw) : '';
         if (raw && !/^#/.test(raw) && !url) continue;
-        const credible = el.hasAttribute('download') || /\bmp4\b|\bwebm\b|download|unduh/.test(label) || /googlevideo|\.mp4(?:\?|$)|\/download|\/dl\b/i.test(url);
+        const credible = (q > 0 && action(el)) || el.hasAttribute('download') || /\bmp4\b|\bwebm\b|download|unduh/.test(label) || /googlevideo|\.mp4(?:\?|$)|\/download|\/dl\b/i.test(url);
         if (!credible || (!q && !results.length) || (url && excluded.includes(url))) continue;
         if (url && (/^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)$/i.test(new URL(url).hostname) || url === location.href || /(?:chrome|play)\.google\.com|\.apk(?:\?|$)|youtube-downloader-app\/?$/i.test(url))) continue;
         if (!url && (!action(el) || state.clicked.has(el))) continue;
