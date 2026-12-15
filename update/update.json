@@ -3,7 +3,7 @@
   "versionName": "0.5.77",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Clip AI: putar pratinjau setiap klip/hook sebelum menyimpan, centang klip pilihan, subtitle ucapan terisi otomatis melalui transkripsi audio Cloudflare, serta template Clean, Bold Kuning, dan Pop Hijau untuk pratinjau dan subtitle yang ditempel pada video. Ekspor SRT/VTT tetap tersedia. Jika transkripsi gagal, status dan tombol coba lagi ditampilkan tanpa membuat subtitle palsu.",
+  "releaseNotes": "Perbaikan unduhan History: tombol Unduh langsung pada setiap hasil gambar/video dan pratinjau, status progres/selesai/gagal dengan coba lagi, header unduhan CDN, pembaruan tautan sementara Supabase sebelum download, serta nama file unik agar unduhan ulang tidak bentrok. Tombol Check Metadata tetap tersedia; pratinjau dapat digulir pada layar kecil.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.77/flowgen-0.5.77.apk",
   "sha256": "dd93dee2e4ed4773543ae91f7fe0c4cb03020f80788605afb6a13a5bcd8d947c",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.77",

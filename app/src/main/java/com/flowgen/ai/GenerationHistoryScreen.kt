@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -851,6 +852,8 @@ private fun HistorySpinner(modifier: Modifier = Modifier) {
 /** Grid 4 kolom hasil + petak kilau untuk hasil yang masih diproses. */
 @Composable
 private fun HistoryMediaGrid(media: List<HistoryMedia>, pending: Int, onCheckMetadata: (HistoryMedia) -> Unit, onOpen: (Int) -> Unit) {
+    val startDownload = rememberHistoryDownloadAction()
+    val downloads by HistoryDownloads.states.collectAsState()
     val cells: List<HistoryMedia?> = media + List(pending.coerceIn(0, 8)) { null }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         cells.chunked(4).forEachIndexed { rowIndex, row ->
@@ -859,7 +862,7 @@ private fun HistoryMediaGrid(media: List<HistoryMedia>, pending: Int, onCheckMet
                     if (cell != null) {
                         Column(Modifier.weight(1f)) {
                             HistoryThumbnail(cell, Modifier.fillMaxWidth()) { onOpen(rowIndex * 4 + col) }
-                            HistoryCheckMetadataButton(cell, onCheckMetadata)
+                            HistoryResultActions(cell, downloads[cell.key] ?: HistoryDownloadStatus(), startDownload, onCheckMetadata)
                         }
                     } else {
                         HistoryPendingTile(Modifier.weight(1f), rowIndex * 4 + col)
