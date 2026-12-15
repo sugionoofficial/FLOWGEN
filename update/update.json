@@ -1,11 +1,11 @@
 {
-  "versionCode": 190,
-  "versionName": "0.5.77",
+  "versionCode": 191,
+  "versionName": "0.5.78",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Perbaikan unduhan History: tombol Unduh langsung pada setiap hasil gambar/video dan pratinjau, status progres/selesai/gagal dengan coba lagi, header unduhan CDN, pembaruan tautan sementara Supabase sebelum download, serta nama file unik agar unduhan ulang tidak bentrok. Tombol Check Metadata tetap tersedia; pratinjau dapat digulir pada layar kecil.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.77/flowgen-0.5.77.apk",
-  "sha256": "dd93dee2e4ed4773543ae91f7fe0c4cb03020f80788605afb6a13a5bcd8d947c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.77",
-  "updatedAt": "2026-12-15T11:19:34Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.78/flowgen-0.5.78.apk",
+  "sha256": "b43cb9fb2b9cda632224f545b75e4f9ab3c98e552e5f9c4b62de3b7f84975f2c",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.78",
+  "updatedAt": "2026-12-15T14:30:36Z"
 }
