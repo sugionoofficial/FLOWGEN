@@ -78,7 +78,7 @@ import java.net.URL
  *
  * TikTok  → ssstik.io   (tanpa watermark)
  * Facebook→ fdownloader.net (pilih 720p)
- * YouTube → ssyoutube.com (otomasi unduh berbasis WebView)
+ * YouTube → savefrom.co.id/youtube-downloader-app (resolusi video+audio tertinggi)
  * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
  * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
  * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
@@ -87,7 +87,7 @@ object MotionUrlSource {
     enum class Service(val label: String, val pageUrl: String) {
         TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
         FACEBOOK("Facebook • fdownloader.net", "https://fdownloader.net/id1"),
-        YOUTUBE("YouTube • ssyoutube.com", "https://ssyoutube.com/"),
+        YOUTUBE("YouTube • SaveFrom (resolusi tertinggi)", "https://savefrom.co.id/youtube-downloader-app"),
         DIRECT("Link video langsung", "")
     }
 
@@ -508,6 +508,11 @@ object MotionUrlSource {
         """.trimIndent()
     }
 
+    /** Adapter YouTube terpisah: jangan mewarisi preferensi Facebook 720p. */
+    fun youtubeAutomationJs(helper: String, target: String, exclude: Collection<String> = emptyList()): String =
+        helper + "\nwindow.FlowgenSavefrom.run(" + org.json.JSONObject.quote(target) + "," +
+            org.json.JSONArray(exclude.toList()).toString() + ");"
+
     fun blobJs(href: String): String {
         val q = org.json.JSONObject.quote(href)
         return """
@@ -544,6 +549,11 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     val context = LocalContext.current
     val target = remember(url) { MotionUrlSource.extractUrl(url) }
     val service = remember(target) { MotionUrlSource.detect(target) }
+    val youtubeHelper = remember(service) {
+        if (service == MotionUrlSource.Service.YOUTUBE)
+            context.assets.open("downloaders/savefrom-youtube.js").bufferedReader().use { it.readText() }
+        else ""
+    }
     var status by remember { mutableStateOf("Menyiapkan…") }
     var progress by remember { mutableFloatStateOf(-2f) }
     var finished by remember { mutableStateOf(false) }
@@ -772,7 +782,10 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             if (System.currentTimeMillis() - loadedAt < 1200) continue
             // Tidak ada kualitas baru 60 dtk setelah ditolak → konversi cadangan / gagal.
             if (rejectedAt > 0L && System.currentTimeMillis() - rejectedAt > 60_000L) { giveUp(); break }
-            web.evaluateJavascript(MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK, rejectedAt > 0L)) { raw ->
+            val automation = if (service == MotionUrlSource.Service.YOUTUBE)
+                MotionUrlSource.youtubeAutomationJs(youtubeHelper, target, tried)
+            else MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK, rejectedAt > 0L)
+            web.evaluateJavascript(automation) { raw ->
                 val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
                 val code = r.substringBefore('|')
                 val arg = r.substringAfter('|', "")
@@ -785,6 +798,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                             web.evaluateJavascript(MotionUrlSource.blobJs(arg), null)
                         }
                     }
+                    "ERROR" -> { failed = arg.ifBlank { "Layanan unduhan tidak tersedia. Coba lagi atau pilih file dari galeri." } }
                     "SUBMITTED" -> { status = "Link dikirim ke " + service.label + " — menunggu link unduhan…" }
                     "CLICKED" -> { status = "Menekan tombol unduh: $arg" }
                     // Semua pilihan kualitas di layanan sudah dicoba dan AV1/VP9.
