@@ -37,7 +37,9 @@ class ClipMediaRangeInstrumentedTest {
                 previousSyncMs <= startMs - 750L
             )
 
-            val (cut, extension) = trimVideoAccurate(context, Uri.fromFile(source), startMs, endMs)
+            val effects = clipSubtitleEffects(listOf(ClipSubtitle(startMs + 3000, startMs + 6000, "HALO")),
+                startMs, endMs, 160, 128, ClipSubtitleStyle.BOLD)
+            val (cut, extension) = trimVideoAccurate(context, Uri.fromFile(source), startMs, endMs, videoEffects = effects)
             output = cut
             assertEquals("mp4", extension)
 
@@ -46,6 +48,9 @@ class ClipMediaRangeInstrumentedTest {
                 "Expected a ${endMs - startMs}ms cut, got ${durationMs}ms",
                 abs(durationMs - (endMs - startMs)) <= 500L
             )
+            assertTrue("Timed yellow subtitle must be visible four seconds into the rebased clip", yellowPixels(cut, 4000L) > 5)
+            assertEquals("Subtitle must not appear before its cue", 0, yellowPixels(cut, 1000L))
+            assertEquals("Subtitle must disappear after its cue", 0, yellowPixels(cut, 8000L))
             val firstFrameBrightness = centerBrightness(cut, 0L)
             assertTrue(
                 "The first output frame should match the fixture's middle-brightness segment, got $firstFrameBrightness",
@@ -60,6 +65,67 @@ class ClipMediaRangeInstrumentedTest {
             output?.delete()
             source.delete()
         }
+    }
+
+    @Test
+    fun previewPlaysOnlyTheSelectedRangeAndStopsAtItsEnd() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val source = File(context.cacheDir, "clip_preview_source.mp4")
+        var player: androidx.media3.exoplayer.ExoPlayer? = null
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val ended = java.util.concurrent.CountDownLatch(1)
+        var failure: String? = null
+        try {
+            createTimelineVideo(source)
+            instrumentation.runOnMainSync {
+                player = androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+                    addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            if (state == androidx.media3.common.Player.STATE_READY) ready.countDown()
+                            if (state == androidx.media3.common.Player.STATE_ENDED) ended.countDown()
+                        }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            failure = error.errorCodeName; ready.countDown(); ended.countDown()
+                        }
+                    })
+                    setMediaItem(clipPreviewMediaItem(Uri.fromFile(source), ClipPreviewRange(22000, 24000, "test")))
+                    prepare()
+                }
+            }
+            assertTrue("Preview should prepare", ready.await(45, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(null, failure)
+            instrumentation.runOnMainSync {
+                assertTrue("Seek bar must expose only two seconds", abs(player!!.duration - 2000) <= 100)
+                assertEquals(0L, player!!.currentPosition)
+                player!!.play()
+            }
+            assertTrue("Preview must stop at the selected end", ended.await(30, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(null, failure)
+            instrumentation.runOnMainSync {
+                assertTrue(player!!.currentPosition <= 2100)
+                assertTrue(!player!!.isPlaying)
+            }
+        } finally {
+            instrumentation.runOnMainSync { player?.release() }
+            source.delete()
+        }
+    }
+
+    private fun yellowPixels(file: File, timeMs: Long): Int {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val frame = checkNotNull(retriever.getFrameAtTime(timeMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST))
+            try {
+                var count = 0
+                for (y in 0 until frame.height) for (x in 0 until frame.width) {
+                    val c = frame.getPixel(x, y)
+                    if (Color.red(c) > 160 && Color.green(c) > 140 && Color.blue(c) < 130) count++
+                }
+                count
+            } finally { frame.recycle() }
+        } finally { retriever.release() }
     }
 
     private fun createTimelineVideo(file: File) {

@@ -212,7 +212,8 @@ internal suspend fun trimVideoAccurate(
     startMs: Long,
     endMs: Long,
     onProgress: (Float) -> Unit = {},
-    frameToleranceMs: Long = 500L
+    frameToleranceMs: Long = 500L,
+    videoEffects: List<androidx.media3.common.Effect> = emptyList()
 ): Pair<File, String> = withContext(Dispatchers.IO) {
     require(startMs >= 0L && endMs > startMs) { "Rentang waktu klip tidak valid." }
     val requestedDurationMs = endMs - startMs
@@ -225,7 +226,8 @@ internal suspend fun trimVideoAccurate(
                 .setEndPositionMs(endMs)
                 .build()
         ).build()
-    val edited = EditedMediaItem.Builder(item).build()
+    val edited = EditedMediaItem.Builder(item)
+        .setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects)).build()
 
     try {
         withContext(Dispatchers.Main) {

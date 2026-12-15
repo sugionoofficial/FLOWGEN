@@ -11,6 +11,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class ClipEngineTest {
     @Test
+    fun spokenSubtitlesAreClampedAndRebasedOnceForSelectedClip() {
+        val cues = listOf(ClipSubtitle(0, 1000, "before"), ClipSubtitle(9500, 11500, "cross start"),
+            ClipSubtitle(12000, 13000, "inside"), ClipSubtitle(19000, 21000, "cross end"), ClipSubtitle(20000, 22000, "after"))
+        assertEquals(listOf(ClipSubtitle(0, 1500, "cross start"), ClipSubtitle(2000, 3000, "inside"), ClipSubtitle(9000, 10000, "cross end")),
+            clipSubtitleCues(cues, 10000, 20000))
+        assertTrue(clipSubtitleCues(cues, 30000, 40000).isEmpty())
+        assertTrue(clipSubtitleEffects(emptyList(), 0, 1000, 1080, 1920, ClipSubtitleStyle.CLEAN).isEmpty())
+    }
+
+    @Test
+    fun subtitleTemplatesAreDistinctAndWrapLongSpeech() {
+        assertEquals(3, ClipSubtitleStyle.entries.map { it.foreground to it.bold }.distinct().size)
+        assertEquals("satu dua tiga empat lima enam\ntujuh delapan", subtitleDisplayText("satu dua tiga empat lima enam tujuh delapan"))
+    }
+
+    @Test
     fun subtitleFormatsAreReadyToCopyAsSrtOrVtt() {
         val subtitles = listOf(
             ClipSubtitle(1_250, 2_500, "Halo dunia"),
