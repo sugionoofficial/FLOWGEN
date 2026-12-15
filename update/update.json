@@ -1,11 +1,11 @@
 {
-  "versionCode": 188,
-  "versionName": "0.5.75",
+  "versionCode": 189,
+  "versionName": "0.5.76",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Input URL YouTube pada Motion, Potong Video, Ambil Audio, dan Clip memakai SaveFrom.co.id. Otomatis memilih resolusi tertinggi yang tersedia untuk video lengkap (video+audio), dengan pilihan kualitas berikutnya jika unduhan tidak didukung. Pembatasan wilayah atau permintaan verifikasi layanan ditampilkan sebagai pesan, bukan dilewati.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.75/flowgen-0.5.75.apk",
-  "sha256": "2c37e3127c0ed4b46ae0ee3a29ad8ffb6e50756a388130b5c36a55d62425f59d",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.75",
-  "updatedAt": "2026-12-15T06:36:39Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.76/flowgen-0.5.76.apk",
+  "sha256": "5900220d7bdb6abbdaf76eba8fa4aba1427deca5f09b559ee2bb554a579d3e29",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.76",
+  "updatedAt": "2026-12-15T09:50:48Z"
 }
