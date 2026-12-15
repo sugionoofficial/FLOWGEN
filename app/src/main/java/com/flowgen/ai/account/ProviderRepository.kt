@@ -127,6 +127,10 @@ object ProviderRepository {
         callFunction("clip-analyze", body, timeoutMs = 180_000)
     }
 
+    suspend fun clipTranscribe(body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        callFunction("clip-transcribe", body, timeoutMs = 120_000)
+    }
+
     // ---- helpers ----
 
     private fun parseProvider(res: JSONObject): AiProviderInfo {

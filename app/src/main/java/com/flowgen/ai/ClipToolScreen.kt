@@ -160,6 +160,8 @@ private suspend fun exportClipToGallery(
     startMs: Long,
     endMs: Long,
     clipNumber: Int,
+    subtitles: List<ClipSubtitle>,
+    subtitleStyle: ClipSubtitleStyle,
     onProgress: (Float) -> Unit
 ): String = withContext(Dispatchers.IO) {
     require(startMs >= 0L && endMs > startMs && endMs <= source.durationMs) { "Rentang waktu klip di luar durasi video." }
@@ -170,7 +172,8 @@ private suspend fun exportClipToGallery(
         startMs,
         endMs,
         onProgress,
-        maxOf(500L, source.frameMs * 2L)
+        maxOf(500L, source.frameMs * 2L),
+        clipSubtitleEffects(subtitles, startMs, endMs, source.width, source.height, subtitleStyle)
     )
     try {
         val name = "flowgen_clip_${safeBase}_${startMs / 1000}s-${endMs / 1000}s_${clipNumber}_${System.currentTimeMillis() % 100000}.$ext"
@@ -206,7 +209,36 @@ fun ClipToolScreen(
     var subtitleFormat by remember { mutableStateOf("srt") }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
 
+    var selectedClips by remember { mutableStateOf<Set<ClipSuggestion>>(emptySet()) }
+    var preview by remember { mutableStateOf<ClipPreviewRange?>(null) }
+    var subtitleStyle by remember { mutableStateOf(ClipSubtitleStyle.BOLD) }
+    var burnSubtitles by remember { mutableStateOf(true) }
+    var subtitleStatus by remember { mutableStateOf("") }
+
+    androidx.compose.runtime.DisposableEffect(videoView) {
+        val view = videoView
+        onDispose { view?.stopPlayback() }
+    }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle, videoView) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { videoView?.pause(); playing = false }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    fun openPreview(startMs: Long, endMs: Long, title: String) {
+        videoView?.pause()
+        playing = false
+        preview = ClipPreviewRange(startMs, endMs, title)
+    }
+
     fun loadVideo(uri: Uri) {
+        videoView?.stopPlayback()
+        selectedClips = emptySet()
+        subtitleStatus = ""
+        preview = null
         loadingInfo = true
         loadError = null
         info = null
@@ -243,9 +275,32 @@ fun ClipToolScreen(
         Toast.makeText(context, "$label tersalin — siap ditempel.", Toast.LENGTH_SHORT).show()
     }
 
+    suspend fun fillSubtitles(src: VideoInfo) {
+        try {
+            val cues = transcribeClipAudio(context, src.uri) { progressLabel = it }
+            analysis = analysis?.copy(subtitles = cues)
+            subtitleStatus = if (cues.isEmpty()) "Tidak ada ucapan terdeteksi. Subtitle tidak dibuat-buat." else "${cues.size} baris subtitle otomatis dari ucapan video."
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { subtitleStatus = "Subtitle belum terisi: ${e.message}. Tekan COBA SUBTITLE LAGI." }
+    }
+
+    fun retrySubtitles() {
+        val src = info ?: return
+        if (analyzing || cutting) return
+        analyzing = true
+        scope.launch {
+            try { fillSubtitles(src) } finally { analyzing = false; progressLabel = "" }
+        }
+    }
+
     fun analyze() {
         val src = info ?: return
         if (analyzing || cutting) return
+        videoView?.pause()
+        playing = false
+        analysis = null
+        selectedClips = emptySet()
+        subtitleStatus = ""
         analyzing = true
         error = null
         resultText = null
@@ -278,7 +333,9 @@ fun ClipToolScreen(
                     progressLabel = ""
                     return@launch
                 }
-                analysis = parseClipAnalysis(res)
+                // Visual captions are NOT spoken subtitles. Fill exclusively from audio.
+                analysis = parseClipAnalysis(res).copy(subtitles = emptyList())
+                fillSubtitles(src)
                 progressLabel = ""
             } catch (e: Exception) {
                 error = "Gagal menganalisis video: ${e.message ?: e}"
@@ -290,13 +347,17 @@ fun ClipToolScreen(
 
     fun cutClip(startMs: Long, endMs: Long) {
         val src = info ?: return
-        if (cutting) return
+        if (cutting || analyzing) return
+        videoView?.pause()
+        playing = false
+        val cues = if (burnSubtitles) analysis?.subtitles.orEmpty() else emptyList()
+        val style = subtitleStyle
         cutting = true
         cutProgress = 0f
         resultText = null
         scope.launch {
             val res = runCatching {
-                exportClipToGallery(context, src, startMs, endMs, 1) { p ->
+                exportClipToGallery(context, src, startMs, endMs, 1, cues, style) { p ->
                     scope.launch { cutProgress = p }
                 }
             }
@@ -308,8 +369,12 @@ fun ClipToolScreen(
 
     fun cutAllClips() {
         val src = info ?: return
-        val suggestions = analysis?.clips.orEmpty()
-        if (cutting || suggestions.isEmpty()) return
+        val suggestions = analysis?.clips.orEmpty().filter { it in selectedClips }
+        if (cutting || analyzing || suggestions.isEmpty()) return
+        videoView?.pause()
+        playing = false
+        val cues = if (burnSubtitles) analysis?.subtitles.orEmpty() else emptyList()
+        val style = subtitleStyle
         cutting = true
         cutProgress = 0f
         resultText = null
@@ -318,7 +383,7 @@ fun ClipToolScreen(
             val failures = mutableListOf<String>()
             suggestions.forEachIndexed { index, clip ->
                 val res = runCatching {
-                    exportClipToGallery(context, src, clip.startMs, clip.endMs, index + 1) { p ->
+                    exportClipToGallery(context, src, clip.startMs, clip.endMs, index + 1, cues, style) { p ->
                         scope.launch { cutProgress = ((index + p) / suggestions.size).coerceIn(0f, 1f) }
                     }
                 }
@@ -358,6 +423,10 @@ fun ClipToolScreen(
 
     val current = info
     val result = analysis
+
+    preview?.let { range ->
+        current?.let { src -> ClipPreviewDialog(src.uri, range, result?.subtitles.orEmpty(), subtitleStyle, burnSubtitles) { preview = null } }
+    }
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         Column(
@@ -557,6 +626,22 @@ fun ClipToolScreen(
                     }
                 }
 
+                Text("GAYA SUBTITLE OTOMATIS", color = CtGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClipSubtitleStyle.entries.forEach { style ->
+                        FilterChip(selected = subtitleStyle == style, enabled = !cutting,
+                            onClick = { subtitleStyle = style }, label = { Text(style.label, fontSize = 10.sp, color = Color(style.foreground)) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = burnSubtitles, enabled = !cutting,
+                        onCheckedChange = { burnSubtitles = it })
+                    Text("Tempel subtitle ke video saat disimpan", color = Color.White, fontSize = 11.sp)
+                }
+                Text(subtitleStatus.ifBlank { "Subtitle ucapan sedang dibuat otomatis…" }, color = CtMuted, fontSize = 10.sp)
+                Text("Gaya berlaku pada pratinjau & video. SRT/VTT hanya teks + waktu, tanpa gaya.", color = CtMuted, fontSize = 9.sp)
+                TextButton(onClick = { retrySubtitles() }, enabled = !analyzing && !cutting) { Text("COBA SUBTITLE LAGI", fontSize = 10.sp) }
+
                 // Hook
                 if (result.hooks.isNotEmpty()) {
                     Text("HOOK TERBAIK", color = CtMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
@@ -564,7 +649,8 @@ fun ClipToolScreen(
                         HookCard(
                             hook = hook,
                             uri = current?.uri,
-                            cutting = cutting,
+                            cutting = cutting || analyzing,
+                            onPreview = { openPreview(hook.startMs, hook.endMs, hook.title) },
                             onCut = { cutClip(hook.startMs, hook.endMs) }
                         )
                     }
@@ -579,20 +665,27 @@ fun ClipToolScreen(
                     }
                     Button(
                         onClick = { cutAllClips() },
-                        enabled = !cutting && !analyzing,
+                        enabled = !cutting && !analyzing && selectedClips.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth().height(38.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = CtAccent),
                         shape = RoundedCornerShape(9.dp)
                     ) {
                         Icon(Icons.Default.ContentCut, null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("POTONG & SIMPAN SEMUA ${result.clips.size} KLIP", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("SIMPAN ${selectedClips.size} KLIP TERPILIH", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
+                    Text("Putar dulu, lalu centang klip yang ingin diunduh.", color = CtMuted, fontSize = 10.sp)
+                    TextButton(enabled = !cutting && !analyzing, onClick = {
+                        selectedClips = if (selectedClips.size == result.clips.size) emptySet() else result.clips.toSet()
+                    }) { Text(if (selectedClips.size == result.clips.size) "BATAL PILIH SEMUA" else "PILIH SEMUA", fontSize = 10.sp) }
                     result.clips.forEach { clip ->
                         ClipCard(
                             clip = clip,
                             uri = current?.uri,
-                            cutting = cutting,
+                            cutting = cutting || analyzing,
+                            selected = clip in selectedClips,
+                            onSelect = { selectedClips = if (clip in selectedClips) selectedClips - clip else selectedClips + clip },
+                            onPreview = { openPreview(clip.startMs, clip.endMs, clip.title) },
                             copied = copiedLabel == "Caption",
                             onCopyCaption = { copyText("Caption", buildCaption(clip)) },
                             onCut = { cutClip(clip.startMs, clip.endMs) }
@@ -604,7 +697,7 @@ fun ClipToolScreen(
                 Text("SUBTITLE SIAP TEMPEL", color = CtMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
                 if (result.subtitles.isEmpty()) {
                     Text(
-                        "AI belum menemukan teks layar yang cukup untuk membuat subtitle visual pada video ini.",
+                        "Belum ada subtitle ucapan. Lihat status transkripsi di atas; pratinjau dan simpan tanpa subtitle tetap tersedia.",
                         color = CtMuted, fontSize = 9.sp, lineHeight = 12.sp
                     )
                 } else {
@@ -721,7 +814,7 @@ private fun InfoChip(text: String) {
 }
 
 @Composable
-private fun HookCard(hook: ClipHook, uri: Uri?, cutting: Boolean, onCut: () -> Unit) {
+private fun HookCard(hook: ClipHook, uri: Uri?, cutting: Boolean, onPreview: () -> Unit, onCut: () -> Unit) {
     val context = LocalContext.current
     var thumb by remember(uri, hook.startMs) { mutableStateOf<ImageBitmap?>(null) }
     androidx.compose.runtime.LaunchedEffect(uri, hook.startMs) {
@@ -756,6 +849,7 @@ private fun HookCard(hook: ClipHook, uri: Uri?, cutting: Boolean, onCut: () -> U
                     Text(hook.why, color = CtMuted, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            IconButton(onClick = onPreview) { Icon(Icons.Default.PlayArrow, "Putar hook", tint = CtGreen) }
             Spacer(Modifier.size(8.dp))
             Button(
                 onClick = onCut,
@@ -778,6 +872,9 @@ private fun ClipCard(
     clip: ClipSuggestion,
     uri: Uri?,
     cutting: Boolean,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onPreview: () -> Unit,
     copied: Boolean,
     onCopyCaption: () -> Unit,
     onCut: () -> Unit
@@ -836,6 +933,15 @@ private fun ClipCard(
                         color = CtAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = selected, onCheckedChange = { onSelect() }, enabled = !cutting)
+                Text("Pilih unduh", color = Color.White, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onPreview) {
+                    Icon(Icons.Default.PlayArrow, null, tint = CtGreen)
+                    Text("PUTAR KLIP", color = CtGreen, fontSize = 11.sp)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
