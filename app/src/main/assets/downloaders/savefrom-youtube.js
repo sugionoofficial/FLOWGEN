@@ -49,7 +49,7 @@
     if (/^\/blocked(?:\/|$)/.test(location.pathname) || /blocked\.gb\.|not available in your country|tidak tersedia di (?:negara|wilayah)|access denied/.test(page)) {
       return 'ERROR|SaveFrom membatasi akses dari jaringan/wilayah ini. Coba jaringan lain atau unggah file dari galeri.';
     }
-    if (Array.from(document.querySelectorAll('iframe[src*="captcha"], .g-recaptcha, .h-captcha, [data-sitekey]')).some(visible)) {
+    if (Array.from(document.querySelectorAll('iframe[src*="bframe"], iframe[title="reCAPTCHA"], iframe[title*="challenge"], .g-recaptcha:not([data-size="invisible"]), .h-captcha:not([data-size="invisible"]), .captcha[data-sitekey]')).some(visible)) {
       return 'ERROR|SaveFrom meminta verifikasi manual. Unduh melalui browser Anda lalu pilih file dari galeri.';
     }
     const state = window.__fgSavefrom = window.__fgSavefrom || {};
@@ -104,6 +104,14 @@
         }
       }
       if (state.selectionAt && Date.now() - state.selectionAt < 1500) return 'WAIT|memuat kualitas terpilih';
+      const selected = native.selectedOptions[0];
+      if (selected) {
+        // A generic Download/Render button uses the select's value, not the
+        // first quality mentioned by its containing row's textContent.
+        for (const candidate of candidates) {
+          if (!height(text(candidate.el)) && action(candidate.el)) candidate.q = height(selected.textContent);
+        }
+      }
     }
     if (!state.openedChooser) {
       const chooser = scopes.flatMap(s => Array.from(s.querySelectorAll('[aria-haspopup], [aria-expanded="false"], .quality-selector, .quality-dropdown, .drop-btn')))

@@ -142,3 +142,19 @@ test('audio tab in a shared results container does not hide valid video links', 
   const p = page(`<div class="link-box"><a href="https://cdn.example.test/sound.mp3">MP3 320 kbps</a>${link(1080)}${link(2160)}</div>`);
   assert.equal(p.settled(), 'LINK|https://cdn.example.test/2160.mp4');
 });
+
+test('generic render button uses selected highest option rather than first row text', () => {
+  const p = page(`<div id="result"><div class="row"><select><option value="360">360p</option><option value="2160">2160p</option></select><button>Render</button></div>${link(720)}</div>`);
+  let quality = '';
+  p.w.document.querySelector('button').onclick = () => { quality = p.w.document.querySelector('select').value; };
+  assert.match(p.run(), /pilih kualitas tertinggi 2160p/);
+  assert.match(p.settled(), /CLICKED\|proses video 2160p/);
+  assert.equal(quality, '2160');
+});
+
+test('invisible captcha configuration is not mistaken for an interactive challenge', () => {
+  const p = page('<form><input type="url"><button type="submit" class="g-recaptcha" data-size="invisible" data-sitekey="fixture">Unduh</button></form>');
+  p.w.document.querySelector('form').onsubmit = e => e.preventDefault();
+  assert.match(p.run(), /^WAIT/);
+  assert.equal(p.run(), 'SUBMITTED');
+});
