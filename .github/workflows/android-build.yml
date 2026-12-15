@@ -110,6 +110,8 @@ jobs:
         run: node --test tools/test-google-flow-models.mjs
       - name: Test email-only account identity (offline DOM fixtures)
         run: node --test tools/test-google-flow-account-email.mjs
+      - name: Test SaveFrom YouTube highest-resolution selection (offline fixtures)
+        run: node --test tools/test-savefrom-youtube.mjs
 
   assemble-debug:
     name: Compile debug APK

@@ -3,7 +3,7 @@
   "versionName": "0.5.75",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Perbaikan Akun Google Flow: pembaca identitas mengambil alamat email saja, tanpa menggabungkan nama akun. Sinkronisasi memperbaiki email akun yang sebelumnya tergabung dengan nama, tanpa mengubah slot atau credit.",
+  "releaseNotes": "Input URL YouTube pada Motion, Potong Video, Ambil Audio, dan Clip memakai SaveFrom.co.id. Otomatis memilih resolusi tertinggi yang tersedia untuk video lengkap (video+audio), dengan pilihan kualitas berikutnya jika unduhan tidak didukung. Pembatasan wilayah atau permintaan verifikasi layanan ditampilkan sebagai pesan, bukan dilewati.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.75/flowgen-0.5.75.apk",
   "sha256": "2c37e3127c0ed4b46ae0ee3a29ad8ffb6e50756a388130b5c36a55d62425f59d",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.75",
