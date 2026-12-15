@@ -1,21 +1,13 @@
 package com.flowgen.ai
 
-import android.Manifest
-import android.app.DownloadManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import android.util.LruCache
 import android.widget.MediaController
-import android.widget.Toast
 import android.widget.VideoView
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +42,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -252,19 +246,8 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
     val context = LocalContext.current
     var index by remember(items, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
     val media = items[index]
-    var pendingDownload by remember { mutableStateOf<HistoryMedia?>(null) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pendingDownload?.let { downloadHistoryMedia(context, it, publicDir = granted) }
-        pendingDownload = null
-    }
-    val startDownload: (HistoryMedia) -> Unit = { item ->
-        val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        if (needsPermission) {
-            pendingDownload = item
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else downloadHistoryMedia(context, item, publicDir = true)
-    }
+    val startDownload = rememberHistoryDownloadAction()
+    val downloads by HistoryDownloads.states.collectAsState()
     val screenHeight = LocalConfiguration.current.screenHeightDp
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -286,7 +269,7 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                     .fillMaxWidth()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.heightIn(max = (screenHeight - 48).coerceAtLeast(200).dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("PRATINJAU HASIL", color = MediaAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
@@ -300,10 +283,12 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                         }
                     }
 
+                    HistoryResultActions(media, downloads[media.key] ?: HistoryDownloadStatus(), startDownload, onCheckMetadata)
+
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 220.dp, max = (screenHeight * 0.62f).dp)
+                            .heightIn(min = 120.dp, max = (screenHeight * 0.62f).dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black),
                         contentAlignment = Alignment.Center
@@ -323,10 +308,6 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                         }
                     }
 
-                    if (onCheckMetadata != null) {
-                        HistoryCheckMetadataButton(media, onCheckMetadata)
-                    }
-
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             (if (media.isVideo) "Video " else "Gambar ") + (index + 1) + " / " + items.size,
@@ -337,16 +318,7 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                             onClick = onDismiss,
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) { Text("Tutup", fontSize = 12.sp, color = Color.White) }
-                        Button(
-                            onClick = { startDownload(media) },
-                            enabled = media.url != null,
-                            colors = ButtonDefaults.buttonColors(containerColor = MediaAccent, contentColor = Color.White),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Unduh", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+
                     }
                 }
             }
@@ -556,40 +528,7 @@ private fun PreviewVideo(media: HistoryMedia) {
     )
 }
 
-/**
- * Save a result with Android's DownloadManager (progress + completion
- * notification). Images go to Pictures/FLOWGEN, videos to Movies/FLOWGEN.
- * On Android 8–9 without storage permission it falls back to the app folder.
- */
+/** Shared by the history grid, preview and provider history. */
 fun downloadHistoryMedia(context: Context, media: HistoryMedia, publicDir: Boolean = true) {
-    val url = media.url
-    if (url == null) {
-        Toast.makeText(context, "File sudah kedaluwarsa dan tidak bisa diunduh.", Toast.LENGTH_LONG).show()
-        return
-    }
-    val dir = if (media.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-    val name = media.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "flowgen_result" }
-    val result = runCatching {
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(name)
-            .setDescription("FLOWGEN — hasil generate")
-            .setMimeType(media.mimeType)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        val where = try {
-            if (!publicDir) error("no public dir")
-            request.setDestinationInExternalPublicDir(dir, "FLOWGEN/$name")
-            "$dir/FLOWGEN"
-        } catch (error: Exception) {
-            request.setDestinationInExternalFilesDir(context, dir, "FLOWGEN/$name")
-            "folder aplikasi FLOWGEN ($dir)"
-        }
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        manager.enqueue(request)
-        where
-    }
-    result.onSuccess { where ->
-        Toast.makeText(context, "Mengunduh $name ke $where…", Toast.LENGTH_LONG).show()
-    }.onFailure { error ->
-        Toast.makeText(context, "Unduhan gagal: " + (error.message ?: "kesalahan tidak diketahui"), Toast.LENGTH_LONG).show()
-    }
+    HistoryDownloads.start(context, media, publicDir)
 }
