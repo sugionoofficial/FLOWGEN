@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only the debug APK permits loopback HTTP for the offline playback regression. -->
+    <application android:networkSecurityConfig="@xml/history_playback_test_network" />
+</manifest>
