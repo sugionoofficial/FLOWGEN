@@ -64,7 +64,6 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.abs
 import kotlin.math.sqrt
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +71,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -111,6 +112,8 @@ fun isVideoName(name: String): Boolean =
 
 /** Small in-memory thumbnail / preview loader (no extra dependency). */
 object HistoryMediaLoader {
+    // Do not let a page of remote thumbnails occupy every hardware video decoder.
+    private val videoThumbnailPermit = Semaphore(1)
     private val cache = object : LruCache<String, Bitmap>(
         (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt().coerceAtLeast(8 * 1024)
     ) {
@@ -127,7 +130,7 @@ object HistoryMediaLoader {
             val thumb = media.thumbUrl
             when {
                 thumb != null -> decodeImage(download(thumb), maxPx)
-                media.isVideo -> videoFrame(url, maxPx)
+                media.isVideo -> videoThumbnailPermit.withPermit { videoFrame(url, maxPx) }
                 else -> decodeImage(download(url), maxPx)
             }
         }.getOrNull()
@@ -237,7 +240,6 @@ fun HistoryThumbnail(media: HistoryMedia, modifier: Modifier = Modifier, onClick
 @Composable
 fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: String, onDismiss: () -> Unit, onCheckMetadata: ((HistoryMedia) -> Unit)? = null) {
     if (items.isEmpty()) return
-    val context = LocalContext.current
     var index by remember(items, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
     val media = items[index]
     val startDownload = rememberHistoryDownloadAction()
