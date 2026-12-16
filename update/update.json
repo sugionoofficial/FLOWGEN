@@ -1,11 +1,11 @@
 {
-  "versionCode": 192,
-  "versionName": "0.5.79",
+  "versionCode": 193,
+  "versionName": "0.5.80",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "MaxAdz: periksa saldo asli sebelum generate; kredit di bawah 50 otomatis dilewati dan akun dihapus dari pool Supabase. Akun dengan tugas berjalan langsung dinonaktifkan lalu dihapus setelah status tugas selesai. Saldo gagal dibaca tidak dianggap nol. Generate yang sudah diterima atau timeout tidak dikirim ulang ke akun lain. Daftar admin diperbarui otomatis dan riwayat tersimpan tetap tersedia setelah akun dihapus.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.79/flowgen-0.5.79.apk",
-  "sha256": "178195b7c749380771aefda3886550eef1010f35727230114d9383c94a33369f",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.79",
-  "updatedAt": "2026-12-16T05:53:01Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.80/flowgen-0.5.80.apk",
+  "sha256": "d738b3bb1364d9754efabbec827d34f09a211dd6818a32060c73998234a61f5d",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.80",
+  "updatedAt": "2026-12-16T10:32:55Z"
 }
