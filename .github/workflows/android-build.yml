@@ -72,6 +72,8 @@ jobs:
           node-version: '22'
       - name: Test parameter policies and mocked generation handlers
         run: node --experimental-strip-types --test supabase/functions/_shared/maxadz-params.test.ts supabase/functions/maxadz-gen/index.test.ts supabase/functions/maxadz-shim/index.test.ts
+      - name: Test MaxAdz embedded login security (offline)
+        run: node --test tools/test-maxadz-site-login.mjs
       - name: Build and test the exact one-file deployment artifact
         run: |
           bash tools/build-maxadz-gen.sh
