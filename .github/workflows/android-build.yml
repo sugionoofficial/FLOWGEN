@@ -228,6 +228,17 @@ jobs:
               print('Subscription admin regression:', report.attrib)
           PYTHON
 
+      - name: Verify History playback, download and metadata regressions
+        run: |
+          python3 - <<'PYTHON'
+          import xml.etree.ElementTree as ET
+          for name, minimum in [('HistoryPlaybackTest', 4), ('HistoryDownloadTest', 7), ('HistoryMetadataButtonTest', 3)]:
+              report = ET.parse(f'app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.{name}.xml').getroot()
+              assert int(report.attrib.get('tests', '0')) >= minimum, name + ': missing tests'
+              assert all(int(report.attrib.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), name + ': failed or skipped tests'
+              print(f"::notice title={name}::{report.attrib['tests']} History regression tests passed, no skips")
+          PYTHON
+
       - name: Upload Android unit test reports
         if: always()
         uses: actions/upload-artifact@v4

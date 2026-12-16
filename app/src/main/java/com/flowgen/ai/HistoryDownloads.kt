@@ -50,7 +50,7 @@ internal fun historyStoragePath(url: String, base: String): String? {
     }
 }
 
-internal suspend fun refreshHistoryDownloadUrl(media: HistoryMedia): String = withContext(Dispatchers.IO) {
+internal suspend fun refreshHistoryMediaUrl(media: HistoryMedia): String = withContext(Dispatchers.IO) {
     val raw = media.url?.trim()?.takeIf { it.isNotEmpty() } ?: error("File sudah kedaluwarsa dan tidak bisa diunduh.")
     require(Uri.parse(raw).scheme == "https") { "Tautan unduhan tidak didukung. Muat ulang riwayat." }
     val base = BuildConfig.SUPABASE_URL.trimEnd('/')
@@ -116,7 +116,7 @@ internal object HistoryDownloads {
         status(HistoryDownloadStatus(true, "Menyiapkan…"))
         scope.launch {
             try {
-                val url = refreshHistoryDownloadUrl(media)
+                val url = refreshHistoryMediaUrl(media)
                 val name = historyDownloadName(media.fileName)
                 val dir = if (media.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
                 val manager = app.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: error("Layanan unduhan Android tidak tersedia.")

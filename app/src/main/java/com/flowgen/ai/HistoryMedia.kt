@@ -6,8 +6,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,10 +30,7 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,15 +64,15 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.abs
 import kotlin.math.sqrt
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -117,6 +112,8 @@ fun isVideoName(name: String): Boolean =
 
 /** Small in-memory thumbnail / preview loader (no extra dependency). */
 object HistoryMediaLoader {
+    // Do not let a page of remote thumbnails occupy every hardware video decoder.
+    private val videoThumbnailPermit = Semaphore(1)
     private val cache = object : LruCache<String, Bitmap>(
         (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt().coerceAtLeast(8 * 1024)
     ) {
@@ -133,7 +130,7 @@ object HistoryMediaLoader {
             val thumb = media.thumbUrl
             when {
                 thumb != null -> decodeImage(download(thumb), maxPx)
-                media.isVideo -> videoFrame(url, maxPx)
+                media.isVideo -> videoThumbnailPermit.withPermit { videoFrame(url, maxPx) }
                 else -> decodeImage(download(url), maxPx)
             }
         }.getOrNull()
@@ -173,7 +170,7 @@ object HistoryMediaLoader {
     private fun videoFrame(url: String, maxPx: Int): Bitmap? {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(url, HashMap())
+            retriever.setDataSource(url, mapOf("User-Agent" to HISTORY_DOWNLOAD_UA, "Referer" to "https://maxadz.com/"))
             val frame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.frameAtTime ?: return null
             val largest = maxOf(frame.width, frame.height)
@@ -243,7 +240,6 @@ fun HistoryThumbnail(media: HistoryMedia, modifier: Modifier = Modifier, onClick
 @Composable
 fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: String, onDismiss: () -> Unit, onCheckMetadata: ((HistoryMedia) -> Unit)? = null) {
     if (items.isEmpty()) return
-    val context = LocalContext.current
     var index by remember(items, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, items.lastIndex)) }
     val media = items[index]
     val startDownload = rememberHistoryDownloadAction()
@@ -288,13 +284,13 @@ fun HistoryPreviewDialog(items: List<HistoryMedia>, startIndex: Int, title: Stri
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = (screenHeight * 0.62f).dp)
+                            .heightIn(min = 120.dp, max = if (media.isVideo) androidx.compose.ui.unit.Dp.Infinity else (screenHeight * 0.62f).dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         if (media.isVideo) {
-                            PreviewVideo(media)
+                            HistoryVideoPreview(media)
                         } else {
                             PreviewImage(
                                 media,
@@ -497,35 +493,6 @@ private fun PreviewImage(media: HistoryMedia, onSwipeLeft: () -> Unit = {}, onSw
             CircularProgressIndicator(color = MediaAccent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
         }
     }
-}
-
-@Composable
-private fun PreviewVideo(media: HistoryMedia) {
-    val url = media.url
-    if (url == null) {
-        Text("File sudah kedaluwarsa (dihapus setelah 24 jam).", color = MediaMuted, fontSize = 12.sp, modifier = Modifier.padding(20.dp))
-        return
-    }
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                tag = url
-                val controller = MediaController(ctx)
-                controller.setAnchorView(this)
-                setMediaController(controller)
-                setOnPreparedListener { player -> player.isLooping = true; start() }
-                setVideoURI(Uri.parse(url))
-            }
-        },
-        update = { view ->
-            if (view.tag != url) {
-                view.tag = url
-                view.setVideoURI(Uri.parse(url))
-            }
-        },
-        onRelease = { view -> runCatching { view.stopPlayback() } },
-        modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f)
-    )
 }
 
 /** Shared by the history grid, preview and provider history. */

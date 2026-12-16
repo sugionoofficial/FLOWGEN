@@ -128,7 +128,7 @@ class ClipMediaRangeInstrumentedTest {
         } finally { retriever.release() }
     }
 
-    private fun createTimelineVideo(file: File) {
+    internal fun createTimelineVideo(file: File) {
         // Keep the 40-second timeline, distant sync frame, selected range,
         // and all duration/brightness assertions unchanged. A smaller fixture
         // avoids starving Media3's 25s no-output watchdog during preroll on a
