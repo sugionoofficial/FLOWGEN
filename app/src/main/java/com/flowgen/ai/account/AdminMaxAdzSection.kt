@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,16 @@ fun MaxAdzProviderBlock() {
         }
     }
 
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(expanded, lifecycle) {
+        if (expanded) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                kotlinx.coroutines.delay(15_000)
+                if (!submitting && busyId == null) accountLoad.refresh { MaxAdzRepository.accounts() }
+            }
+        }
+    }
+
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A130C))
             .padding(16.dp)
@@ -126,7 +137,7 @@ fun MaxAdzProviderBlock() {
             )
         }
         Text(
-            "Akun MaxAdz dipakai semua pelanggan untuk generate video iklan. Saldo poin ditampilkan per akun.",
+            "Akun MaxAdz dipakai semua pelanggan untuk generate video iklan. Kredit <50 terverifikasi: pindah akun dan hapus otomatis; tugas berjalan diselesaikan dahulu.",
             color = MzMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
 

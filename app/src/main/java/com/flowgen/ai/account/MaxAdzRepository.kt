@@ -946,7 +946,7 @@ object MaxAdzRepository {
         putVideoDuration(body, mode, duration)
         if (!templateId.isNullOrBlank()) body.put("template_id", templateId)
         if (refImages.isNotEmpty()) body.put("ref_images", JSONArray(refImages))
-        val data = call(body, timeoutMs = 120_000)
+        val data = call(body, timeoutMs = 180_000)
         val recordId = data.optString("record_id")
         require(recordId.isNotBlank()) { "Server tidak mengembalikan ID hasil generate." }
         MaxAdzSubmit(recordId, data.optInt("account_id", 0))
@@ -963,14 +963,21 @@ object MaxAdzRepository {
     suspend fun list(pageNum: Int = 1, pageSize: Int = 20, type: Int? = 2): List<MaxAdzRecord> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("action", "list").put("page_num", pageNum).put("page_size", pageSize)
         if (type != null) body.put("type", type)
-        val arr = call(body).optJSONArray("records") ?: JSONArray()
+        // Saved, user-scoped results survive removal of an exhausted provider account.
+        val saved = runCatching { call(JSONObject().put("action", "records")).optJSONArray("records") }.getOrNull()
+        val remote = runCatching { call(body).optJSONArray("records") ?: JSONArray() }
+        if (remote.isFailure && (saved == null || saved.length() == 0)) throw remote.exceptionOrNull()!!
+        val arr = JSONArray()
+        listOf(remote.getOrNull(), saved).forEach { source ->
+            if (source != null) for (i in 0 until source.length()) source.optJSONObject(i)?.let { arr.put(it) }
+        }
         // Akun MaxAdz ganda (email sama, dua baris aktif) mengembalikan record yang
         // sama dua kali → riwayat tampil dobel. Satu record = satu baris.
         val seen = HashSet<String>()
         buildList {
             for (i in 0 until arr.length()) {
                 val rec = arr.optJSONObject(i)?.let { parseRecord(it) } ?: continue
-                if (rec.id.isBlank()) continue
+                if (rec.id.isBlank() || (type != null && rec.type != type)) continue
                 if (seen.add(rec.id)) add(rec)
             }
         }
@@ -1030,13 +1037,13 @@ object MaxAdzRepository {
         }
     }
 
-    private fun parseRecord(o: JSONObject?): MaxAdzRecord {
+    internal fun parseRecord(o: JSONObject?): MaxAdzRecord {
         requireNotNull(o) { "Respons status kosong." }
         fun s(k: String) = o.optString(k).takeUnless { it == "null" }.orEmpty()
         return MaxAdzRecord(
-            id = s("id"),
+            id = s("record_id").ifBlank { s("id") },
             accountId = o.optInt("account_id", 0),
-            type = o.optInt("type", 2),
+            type = if (o.has("mode")) o.optInt("mode", 2) else o.optInt("type", 2),
             status = o.optInt("status", 0),
             prompt = s("prompt"),
             resultUrl = s("result_url").takeIf { it.startsWith("http") }.orEmpty(),
