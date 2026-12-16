@@ -1,11 +1,11 @@
 {
-  "versionCode": 191,
-  "versionName": "0.5.78",
+  "versionCode": 192,
+  "versionName": "0.5.79",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Perbaikan play video di History: pemutar Media3 dengan TextureView untuk pratinjau dialog, header CDN yang sesuai, pembaruan tautan sementara sebelum play, indikator loading, kontrol putar/jeda/geser/putar ulang, pesan gagal dan coba lagi. Pemutaran berhenti saat pratinjau ditutup, berpindah hasil, atau aplikasi masuk latar belakang. Unduh dan Check Metadata tetap tersedia.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.78/flowgen-0.5.78.apk",
-  "sha256": "b43cb9fb2b9cda632224f545b75e4f9ab3c98e552e5f9c4b62de3b7f84975f2c",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.78",
-  "updatedAt": "2026-12-15T14:30:36Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.79/flowgen-0.5.79.apk",
+  "sha256": "178195b7c749380771aefda3886550eef1010f35727230114d9383c94a33369f",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.79",
+  "updatedAt": "2026-12-16T05:53:01Z"
 }
