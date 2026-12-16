@@ -3,7 +3,7 @@
   "versionName": "0.5.80",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "MaxAdz: periksa saldo asli sebelum generate; kredit di bawah 50 otomatis dilewati dan akun dihapus dari pool Supabase. Akun dengan tugas berjalan langsung dinonaktifkan lalu dihapus setelah status tugas selesai. Saldo gagal dibaca tidak dianggap nol. Generate yang sudah diterima atau timeout tidak dikirim ulang ke akun lain. Daftar admin diperbarui otomatis dan riwayat tersimpan tetap tersedia setelah akun dihapus.",
+  "releaseNotes": "MaxAdz: login situs resmi kini menolak sertifikat HTTPS tidak valid dan navigasi di luar maxadz.com. Deteksi sesi lebih andal, termasuk token dari storage, dan petunjuk akun membantu menghindari penyimpanan sesi akun yang salah. Tetap mencakup pemeriksaan saldo asli, failover kredit di bawah 50, dan perlindungan agar tugas yang sudah diterima atau timeout tidak dikirim ulang.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.80/flowgen-0.5.80.apk",
   "sha256": "d738b3bb1364d9754efabbec827d34f09a211dd6818a32060c73998234a61f5d",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.80",

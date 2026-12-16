@@ -361,6 +361,10 @@ fun MaxAdzProviderBlock() {
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 colors = darkFieldColors()
             )
+            Text(
+                "Login situs: gunakan email yang sama. Jika situs sudah masuk akun lain, keluar dulu. Hanya sesi yang disimpan; sandi tidak dikirim ke Supabase lewat cara ini.",
+                color = MzMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp)
+            )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MzChip("Login", mode == "login") { mode = "login"; code = "" }
