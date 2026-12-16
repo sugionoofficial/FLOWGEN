@@ -62,7 +62,7 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/clip-analyze/access.test.ts supabase/functions/clip-transcribe/index.test.ts
 
   maxadz-regression:
-    name: MaxAdz duration regression tests
+    name: MaxAdz generation and credit regression tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -92,6 +92,7 @@ jobs:
         run: |
           node tools/test-maxadz-import.mjs
           node tools/test-maxadz-import.mjs --hosted-schema
+          node tools/test-maxadz-credit.mjs
       - name: Test credential privacy and one-attempt provider verification (mocked)
         run: node --experimental-strip-types --test supabase/functions/maxadz-import-worker/index.test.ts
 

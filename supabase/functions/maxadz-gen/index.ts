@@ -17,7 +17,7 @@ const INSUFFICIENT_RE =
   /积分不足|credit\s*insufficient|insufficient\s+(credits?|points?|poin)|(credits?|points?|poin)\s+insufficient|kredit tidak cukup|poin tidak (?:cukup|mencukupi)|not enough (credits?|points?|poin)/i;
 
 const corsHeaders: Record<string, string> = {
-  "X-Flowgen-MaxAdz-Revision": "duration-v2",
+  "X-Flowgen-MaxAdz-Revision": "credit-failover-v3",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -252,14 +252,14 @@ const pickFrom = (data: Record<string, unknown>) => (...keys: string[]): unknown
   return null;
 };
 
-async function persistSubmitted(record: Record<string, unknown>): Promise<void> {
+async function persistSubmitted(record: Record<string, unknown>): Promise<boolean> {
   // Keep the deployed best-effort persistence contract: a successful provider
   // submission must not be reported as failed just because storage is down.
-  await restJson("maxadz_records?on_conflict=record_id", {
+  return await restJson("maxadz_records?on_conflict=record_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ ...record, updated_at: nowIso() }),
-  }).catch(() => {});
+  }).then(() => true).catch(() => false);
 }
 
 async function persistStatus(recordId: string, status: number, data: Record<string, unknown>): Promise<void> {
@@ -297,9 +297,59 @@ async function userEstimate(body: Record<string, unknown>): Promise<unknown> {
   return { estimate: data ?? {} };
 }
 
+const rpc = <T>(name: string, body: unknown) => restJson<T>(`rpc/${name}`, { method: "POST", body: JSON.stringify(body) });
+type Claim = { account: MxAccount; lease: string };
+async function verifyCredit(claim: Claim): Promise<number> {
+  const data = await withToken(claim.account, (token) => mxCall("/points/balance", { token, timeoutMs: 6000 })) as Record<string, unknown> | null;
+  const raw = data?.balance;
+  const points = typeof raw === "number" ? raw : typeof raw === "string" && /^[0-9]+$/.test(raw.trim()) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(points) || points < 0) throw new HttpError("Saldo MaxAdz tidak dapat diverifikasi. Akun tidak dihapus.", 503);
+  await rpc("maxadz_generation_credit", { p_id: claim.account.id, p_lease: claim.lease, p_points: points });
+  return points;
+}
+
 async function userSubmit(caller: Caller, body: Record<string, unknown>): Promise<unknown> {
+  requireStr(body.prompt, "Prompt", 4000);
+  const excluded: number[] = [];
+  const deadline = Date.now() + 20_000;
+  let verified = false;
+  while (excluded.length < 12 && Date.now() < deadline) {
+    const claim = await rpc<Claim | null>("maxadz_claim_generation", { p_excluded: excluded });
+    if (!claim) break;
+    excluded.push(claim.account.id);
+    let uncertain = false;
+    try {
+      let points: number;
+      try { points = await verifyCredit(claim); }
+      catch { continue; } // Unknown/failed balance is never treated as zero.
+      verified = true;
+      if (points < 50) continue; // Release atomically deletes, or drains existing tasks first.
+      try {
+        const { history_saved, ...submitted } = await submitWithAccount(caller, body, claim.account);
+        uncertain = !history_saved;
+        // Successful submit is NEVER retried, even if post-submit balance fails.
+        if (history_saved) await verifyCredit(claim).catch(() => {});
+        return submitted;
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 402) {
+          // Definitive rejection: safely rotate; delete ONLY if a fresh balance is <50.
+          await verifyCredit(claim).catch(() => {});
+          continue;
+        }
+        uncertain = e instanceof HttpError && e.status >= 500;
+        throw e; // Timeout/5xx/missing record ID must not create a duplicate on another account.
+      }
+    } finally {
+      await rpc("maxadz_release_generation", { p_id: claim.account.id, p_lease: claim.lease, p_uncertain: uncertain }).catch(() => {});
+    }
+  }
+  throw new HttpError(verified
+    ? "Tidak ada akun MaxAdz siap dengan kredit minimal 50 atau cukup untuk permintaan ini. Tambahkan akun lain."
+    : "Akun MaxAdz sedang dipakai atau saldonya belum dapat diverifikasi. Coba lagi.", verified ? 402 : 503);
+}
+
+async function submitWithAccount(caller: Caller, body: Record<string, unknown>, acc: MxAccount) {
   const prompt = requireStr(body.prompt, "Prompt", 4000);
-  const acc = await pickAccount();
   const { payload, fitted } = await paramsFor(acc, body);
   const video = payload.mode !== 1;
   const refs = Array.isArray(body.ref_images)
@@ -317,15 +367,15 @@ async function userSubmit(caller: Caller, body: Record<string, unknown>): Promis
       mxCall("/creation/submit", { method: "POST", body: payload, token, timeoutMs: 90_000 })) as Record<string, unknown>;
     const recordId = String(data?.recordId ?? data?.record_id ?? "");
     if (!recordId) throw new HttpError("MaxAdz tidak mengembalikan ID hasil generate.", 502);
-    await persistSubmitted({
-      user_id: caller.id, record_id: recordId, account_id: acc.id, mode: payload.mode, status: 0,
+    const history_saved = await persistSubmitted({
+      prompt, user_id: caller.id, record_id: recordId, account_id: acc.id, mode: payload.mode, status: 0,
       model_id: payload.modelId || null,
       ratio: fitted.ratio ?? null, resolution: video ? fitted.resolution ?? null : null,
       quality: video ? null : fitted.quality ?? null, duration: video ? fitted.duration ?? null : null,
       template_id: body.template_id ? String(body.template_id) : null,
       ref_count: refs.length, ref_urls: refs, error_msg: null,
     });
-    return { record_id: recordId, task_id: String(data?.taskId ?? data?.task_id ?? ""), account_id: acc.id };
+    return { record_id: recordId, task_id: String(data?.taskId ?? data?.task_id ?? ""), account_id: acc.id, history_saved };
   } catch (e) {
     if (e instanceof HttpError && e.status !== 401 && e.message !== "__AUTH__") {
       await patch("maxadz_accounts", `id=eq.${acc.id}`, {
@@ -336,14 +386,19 @@ async function userSubmit(caller: Caller, body: Record<string, unknown>): Promis
   }
 }
 
-async function userStatus(body: Record<string, unknown>): Promise<unknown> {
+async function userStatus(caller: Caller, body: Record<string, unknown>): Promise<unknown> {
   const recordId = requireStr(body.record_id, "record_id", 64);
   const wantedId = Number(body.account_id);
   let acc: MxAccount;
   if (Number.isFinite(wantedId) && wantedId > 0) {
     const rows = await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${wantedId}&limit=1`);
     acc = rows?.[0];
-    if (!acc) throw new HttpError("Akun MaxAdz pemilik record ini tidak ditemukan.", 404);
+    if (!acc) {
+      const records = await restJson<Array<Record<string, unknown>>>(`maxadz_records?select=*&record_id=eq.${encodeURIComponent(recordId)}&user_id=eq.${encodeURIComponent(caller.id)}&status=in.(1,2)&limit=1`);
+      const saved = records?.[0];
+      if (saved) return { record: { ...saved, id: saved.record_id, type: saved.mode } };
+      throw new HttpError("Akun MaxAdz pemilik record ini tidak ditemukan.", 404);
+    }
   } else {
     acc = await pickAccount();
   }
@@ -385,7 +440,7 @@ export async function handle(req: Request): Promise<Response> {
     switch (action) {
       case "submit": return json(await userSubmit(caller, body));
       case "estimate": return json(await userEstimate(body));
-      case "status": return json(await userStatus(body));
+      case "status": return json(await userStatus(caller, body));
       default: return json(await userRecords(caller));
     }
   } catch (e) {

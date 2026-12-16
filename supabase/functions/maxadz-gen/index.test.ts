@@ -13,12 +13,16 @@ let optionsFail: boolean, subscribed: boolean;
 let providerCalls: Array<{ path: string; body: any }>;
 let stored: any[];
 let fetchCount: number;
+let balances: unknown[], claimIds: number[], submits: number[], rpcCalls: any[];
+let submitError: string, saveFails: boolean, releaseFails: boolean, accountMissing: boolean, savedRecords: any[];
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const provider = (data: unknown) => response({ code: 0, data });
 
 beforeEach(() => {
   options = { videoModels: [{ modelId: "9004", modelName: "MaxFlash Ultra", maxRefImages: 5,
     schemes: [{ durationRange: { min: 3, max: 15 }, constraints: { ratio: ["16:9", "9:16"], resolution: ["720p"] } }] }] };
+  balances = [1000]; claimIds = [1]; submits = []; rpcCalls = []; submitError = "";
+  saveFails = false; releaseFails = false; accountMissing = false; savedRecords = [];
   optionsFail = false; subscribed = true; providerCalls = []; stored = []; fetchCount = 0;
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     fetchCount++;
@@ -28,20 +32,36 @@ beforeEach(() => {
       if (url.pathname === "/auth/v1/user") return response({ id: "local-user-test" });
       if (url.pathname === "/rest/v1/user_roles") return response([]);
       if (url.pathname === "/rest/v1/subscriptions") return response(subscribed ? [{ id: "local-subscription-test" }] : []);
+      if (url.pathname === "/rest/v1/rpc/maxadz_claim_generation") {
+        rpcCalls.push({ name: "claim", ...body });
+        const id = claimIds.find(id => !body.p_excluded.includes(id));
+        if (!id) return response(null);
+        return response({ account: { id, access_token: "local-provider-test", token_expires_at: new Date(Date.now()+600_000).toISOString() }, lease: "test-lease" });
+      }
+      if (url.pathname.startsWith("/rest/v1/rpc/maxadz_")) {
+        rpcCalls.push({ name: url.pathname.split("/").pop(), ...body });
+        return releaseFails && url.pathname.endsWith("release_generation") ? response({error:"offline"},503) : response(null);
+      }
       if (url.pathname === "/rest/v1/maxadz_accounts") {
         if (init?.method === "PATCH") return new Response(null, { status: 204 });
-        return response([{ id: 1, access_token: "local-provider-test", token_expires_at: new Date(Date.now() + 600_000).toISOString(), use_count: 0 }]);
+        return response(accountMissing ? [] : [{ id: 1, access_token: "local-provider-test", token_expires_at: new Date(Date.now() + 600_000).toISOString(), use_count: 0 }]);
       }
       if (url.pathname === "/rest/v1/maxadz_records") {
-        if (init?.method === "POST" || init?.method === "PATCH") { stored.push(body); return new Response(null, { status: 204 }); }
+        if (init?.method === "POST" || init?.method === "PATCH") { stored.push(body); if (saveFails) return response({error:"offline"},503); return new Response(null, { status: 204 }); }
         assert.match(url.searchParams.get("user_id") ?? "", /^eq\.local-user-test$/);
-        return response([]);
+        return response(savedRecords);
       }
     }
     if (url.host === "maxadz.com") {
+      if (url.pathname === "/api/points/balance") return provider({ balance: balances.length > 1 ? balances.shift() : balances[0] });
       if (url.pathname === "/api/creation/options") return optionsFail ? response({ code: 500, msg: "options offline" }, 503) : provider(options);
       if (url.pathname === "/api/creation/points/calculate") { providerCalls.push({ path: url.pathname, body }); return provider({ points: 420 }); }
-      if (url.pathname === "/api/creation/submit") { providerCalls.push({ path: url.pathname, body }); return provider({ recordId: "local-record-test", taskId: "local-task-test" }); }
+      if (url.pathname === "/api/creation/submit") {
+        submits.push(1); providerCalls.push({ path: url.pathname, body });
+        if (submitError === "timeout") throw new DOMException("offline", "AbortError");
+        if (submitError === "402" && submits.length === 1) return response({code:3037,msg:"insufficient points"},402);
+        if (submitError === "500") return response({code:500,msg:"offline"},500);
+        return provider({ recordId: "local-record-test", taskId: "local-task-test" }); }
       if (url.pathname === "/api/creation/local-record-test") return provider({ id: "local-record-test", status: 1, duration: 10, type: 2 });
     }
     throw new Error(`Unexpected mocked request: ${url.pathname}`);
@@ -100,7 +120,7 @@ test("image generation keeps its contract and never sends duration", async () =>
 test("auth remains required and identifies the deployed revision without touching the provider", async () => {
   const result = await call({ action: "submit", ...params, prompt: "local test" }, false);
   assert.equal(result.status, 401);
-  assert.equal(result.headers.get("X-Flowgen-MaxAdz-Revision"), "duration-v2");
+  assert.equal(result.headers.get("X-Flowgen-MaxAdz-Revision"), "credit-failover-v3");
   assert.equal(fetchCount, 0);
 });
 
@@ -121,4 +141,57 @@ test("record status and history routes still work", async () => {
   assert.equal((await result.json()).record.duration, 10);
   assert.equal(stored[0].status, 1);
   assert.deepEqual(await (await call({ action: "records" })).json(), { records: [] });
+});
+
+const generate = () => call({ action: "submit", ...params, prompt: "local test" });
+const credits = () => rpcCalls.filter(c => c.name === "maxadz_generation_credit");
+const releases = () => rpcCalls.filter(c => c.name === "maxadz_release_generation");
+test("fresh low balance rotates before submit; cached balance is not used", async () => {
+  claimIds = [1,2]; balances = [49,100,20];
+  const result = await generate();
+  assert.equal(result.status,200); assert.equal((await result.json()).account_id,2);
+  assert.equal(submits.length,1);
+  assert.deepEqual(credits().map(c => [c.p_id,c.p_points]),[[1,49],[2,100],[2,20]]);
+  assert.deepEqual(releases().map(c=>c.p_uncertain),[false,false]);
+});
+test("exactly 50 is eligible", async () => {
+  balances = [50]; assert.equal((await generate()).status,200); assert.equal(submits.length,1);
+});
+test("all low accounts are excluded and no generation is charged", async () => {
+  claimIds = [1,2]; balances = [0,49];
+  assert.equal((await generate()).status,402); assert.equal(submits.length,0);
+  assert.equal(releases().length,2);
+});
+for (const balance of [null,undefined,"bad",-1,1.5,{},""]) test(`unknown balance ${JSON.stringify(balance)} never retires or submits`,async()=>{
+  balances=[balance]; assert.equal((await generate()).status,503);
+  assert.equal(credits().length,0); assert.equal(submits.length,0);
+  assert.equal(releases()[0].p_uncertain,false);
+});
+test("unknown first balance may use another verified account",async()=>{
+  claimIds=[1,2]; balances=[null,100,100];
+  assert.equal((await generate()).status,200); assert.equal(credits()[0].p_id,2);
+});
+test("definitive credit rejection safely rotates",async()=>{
+  claimIds=[1,2]; balances=[100,49,100,90]; submitError="402";
+  assert.equal((await generate()).status,200); assert.equal(submits.length,2);
+  assert.deepEqual(credits().map(c=>c.p_points),[100,49,100,90]);
+});
+for(const error of ["timeout","500"]) test(`${error} never submits to another account`,async()=>{
+  claimIds=[1,2]; submitError=error;
+  assert.ok((await generate()).status>=500); assert.equal(submits.length,1);
+  assert.equal(releases()[0].p_uncertain,true);
+});
+test("accepted submission survives history/release outages without retry",async()=>{
+  claimIds=[1,2]; saveFails=true; releaseFails=true;
+  assert.equal((await generate()).status,200); assert.equal(submits.length,1);
+  assert.equal(releases()[0].p_uncertain,true); assert.equal(credits().length,1);
+});
+test("validation releases lease without marking uncertain",async()=>{
+  assert.equal((await call({action:"submit",...params,prompt:"x",ref_images:Array(6).fill("https://image.test/a")})).status,400);
+  assert.equal(submits.length,0); assert.equal(releases()[0].p_uncertain,false);
+});
+test("terminal history survives account deletion and is scoped to caller",async()=>{
+  accountMissing=true; savedRecords=[{record_id:"local-record-test",mode:2,status:1,result_url:"https://video.test/a"}];
+  const result=await call({action:"status",record_id:"local-record-test",account_id:1});
+  assert.equal(result.status,200); assert.equal((await result.json()).record.result_url,"https://video.test/a");
 });

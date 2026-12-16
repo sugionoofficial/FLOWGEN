@@ -30,4 +30,23 @@ class MaxAdzAccountsParsingTest {
         }
         assertEquals("Respons daftar akun MaxAdz tidak valid.", failure.message)
     }
+    @Test fun savedHistoryUsesProviderRecordIdNotDatabaseId() {
+        val record = MaxAdzRepository.parseRecord(JSONObject()
+            .put("id", "database-uuid").put("record_id", "provider-task")
+            .put("account_id", 7).put("mode", 1).put("status", 1)
+            .put("result_url", "https://result.test/image.png"))
+        assertEquals("provider-task", record.id)
+        assertEquals(7, record.accountId)
+        assertTrue(record.isImage)
+        assertTrue(record.success)
+        assertEquals("https://result.test/image.png", record.resultUrl)
+    }
+
+    @Test fun providerHistoryStillParsesNormally() {
+        val record = MaxAdzRepository.parseRecord(JSONObject()
+            .put("id", "provider-task").put("type", 2).put("status", 2))
+        assertEquals("provider-task", record.id)
+        assertEquals(2, record.type)
+        assertTrue(record.done)
+    }
 }
