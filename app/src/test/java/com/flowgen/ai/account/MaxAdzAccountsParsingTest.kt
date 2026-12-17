@@ -49,4 +49,49 @@ class MaxAdzAccountsParsingTest {
         assertEquals(2, record.type)
         assertTrue(record.done)
     }
+
+    private fun balanceRow(id: Int = 1, points: Any? = 210, ok: Boolean = true, error: String? = null): JSONObject =
+        JSONObject().put("id", id).put("points", points ?: JSONObject.NULL).put("ok", ok).apply {
+            if (error != null) put("error", error)
+        }
+    private fun balanceResponse(vararg rows: JSONObject): JSONObject =
+        JSONObject().put("accounts", JSONArray().apply { rows.forEach { put(it) } })
+
+    @Test fun verifiedBalanceAcceptsNumericStringAndZero() {
+        assertEquals(210L, parseMaxAdzBalances(balanceResponse(balanceRow(points = "210")), 1).single().points)
+        assertEquals(0L, parseMaxAdzBalances(balanceResponse(balanceRow(points = 0)), 1).single().points)
+    }
+
+    @Test fun embeddedLegacyFailureIsNotSuccessEvenWithHttp200() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            parseMaxAdzBalances(balanceResponse(balanceRow(points = null, ok = false, error = "MaxAdz sedang membatasi permintaan")), 1)
+        }
+        assertEquals("MaxAdz sedang membatasi permintaan", failure.message)
+    }
+
+    @Test fun missingInvalidOrMismatchedBalanceCannotReplaceCachedPoints() {
+        listOf(null, "", "210 credits", -1, 1.5, true).forEach { invalid ->
+            assertThrows(IllegalStateException::class.java) { parseMaxAdzBalances(balanceResponse(balanceRow(points = invalid)), 1) }
+        }
+        assertThrows(IllegalStateException::class.java) { parseMaxAdzBalances(balanceResponse(balanceRow(id = 2)), 1) }
+        assertThrows(IllegalStateException::class.java) { parseMaxAdzBalances(balanceResponse(), 1) }
+        assertThrows(IllegalStateException::class.java) { parseMaxAdzBalances(JSONObject(), 1) }
+        assertThrows(IllegalStateException::class.java) { parseMaxAdzBalances(balanceResponse(JSONObject().put("id", 1).put("points", 210)), 1) }
+    }
+
+    @Test fun topLevelErrorIsNotIgnoredEvenIfRowLooksSuccessful() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            parseMaxAdzBalances(balanceResponse(balanceRow()).put("error", "Gateway unavailable"), 1)
+        }
+        assertEquals("Gateway unavailable", failure.message)
+    }
+
+    @Test fun bulkReturnsExplicitPerAccountFailuresWithoutInventingZero() {
+        val rows = parseMaxAdzBalances(balanceResponse(balanceRow(1, 255), balanceRow(2, null, false, "offline")))
+        assertEquals(255L, rows[0].points)
+        assertTrue(rows[0].ok)
+        assertEquals(null, rows[1].points)
+        assertEquals("offline", rows[1].error)
+        assertTrue(!rows[1].ok)
+    }
 }

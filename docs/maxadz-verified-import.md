@@ -1,10 +1,10 @@
 # Verified import of existing MaxAdz accounts
 
-This is a backend-only addition to the existing Owner/Admin shared provider pool.
+This verifies **existing** accounts for the Owner/Admin shared provider pool.
 It does **not** create Supabase Auth users, register provider accounts, change
-passwords, send OTPs, or submit a paid generation. The existing APK already lists
-and consumes `public.maxadz_accounts`; no APK version/OTA change is needed solely
-to add verified accounts.
+passwords, send OTPs, or submit a paid generation. The original service-only
+import can add verified accounts without an APK update; the Android Admin Center
+also exposes a CSV upload and progress UI in the current source.
 
 ## Consent and input
 
@@ -21,12 +21,38 @@ Git or PR descriptions. The source manifest is deduplicated/idempotent independe
 of row order. Only one unfinished import can be staged at a time. Identical
 replays return the prior job rather than attempting logins again.
 
+## Android Admin Center upload
+
+- Expand **Admin Center → Provider → MaxAdz** and choose **UPLOAD CSV • IMPOR
+  AKUN MASAL**. The manual form order is **LOGIN | DAFTAR | LUPA PASSWORD**,
+  then email, then password. The official site login appears only after an email
+  is entered; the old disabled email placeholder is removed.
+- UTF-8 CSV, maximum 256 KB and 200 unique accounts. Use `email,reported_credits`
+  (comma or semicolon); `email` alone is accepted and records `0` as a reported
+  snapshot, not as a live balance. Headerless `email,credits` is also accepted.
+  If the credit column is present, use a whole number from 0 to 1,000,000,000.
+  Password/token columns are rejected; do not put credentials in the file.
+- The source must be an active account with a stored password whose email is in
+  the CSV. The UI selects it automatically when there is one match; if several
+  match, choose one. Staff must explicitly check consent to reuse that stored
+  password for the uploaded emails. The password is never returned to Android.
+- The UI shows aggregate progress (new, existing, pending, failed, unknown,
+  without credit, and verified credits). Reuploading an identical manifest shows
+  its prior status without retrying or reviving a halted job. A provider rate
+  limit/challenge stops work; there is no retry button or automatic retry.
+
 ## State and credential boundaries
 
 - `private.maxadz_import_jobs` / `private.maxadz_import_entries` have RLS and no
   client access. Public RPCs `maxadz_import_stage`, `maxadz_import_dispatch`,
   `maxadz_import_claim`, and `maxadz_import_complete` grant execution only to
   `service_role` (and their database owner).
+- `20261216010000_maxadz_import_admin.sql` adds separate, staff-checked RPCs:
+  `maxadz_import_admin_sources` (eligible ID/label/email only),
+  `maxadz_import_admin_start` (explicit consent, stages/dispatches only a new
+  manifest), and `maxadz_import_admin_status` (aggregate counts only). These
+  wrappers are granted to `authenticated` and enforce `private.has_staff_role()`;
+  the underlying service-only functions remain revoked from clients.
 - Staging writes no provider account. Existing rows are skipped, never upserted.
   Private salted fingerprints support aggregate before/after preservation checks
   without returning their password/token values.
@@ -85,11 +111,14 @@ extend its expiry to get around a provider restriction.
 
 1. Run both SQL schema variants and worker tests below; review CI on the exact
    source revision. Keep the trusted manifest outside source control.
-2. Apply `supabase/migrations/20261210006000_maxadz_verified_import.sql` using an
+2. Apply `supabase/migrations/20261210006000_maxadz_verified_import.sql` and
+   `supabase/migrations/20261216010000_maxadz_import_admin.sql` using an
    authorized migration connection. Deploy the single-file
    `supabase/functions/maxadz-import-worker/index.ts` as `maxadz-import-worker`,
    with JWT verification disabled and the standard Supabase service environment.
-   No additional secret value is required from the owner.
+   No additional secret value is required from the owner. The Android UI calls
+   the staff RPCs directly through PostgREST; it does not require changes to the
+   hosted legacy `maxadz-admin` function.
 3. Through the authorized database/service connection, stage the approved
    `{email, reported_credits}` manifest with its eligible source ID. Check total,
    existing, pending, and an aggregate manifest digest before dispatching.
@@ -102,8 +131,9 @@ extend its expiry to get around a provider restriction.
    a successful backend verification is not a device or paid-generation test.
 
 The source PR may merge independently of an import being blocked by the provider;
-report that operational outcome honestly. Keep existing published APK/tag/OTA
-bytes immutable for this backend-only task.
+report that operational outcome honestly. The historical backend-only import did
+not require changing published APK/tag/OTA bytes; the Android upload UI is a
+separate source change.
 
 ## Offline regressions
 
@@ -111,12 +141,16 @@ bytes immutable for this backend-only task.
 npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
 node tools/test-maxadz-import.mjs
 node tools/test-maxadz-import.mjs --hosted-schema
+node tools/test-maxadz-import-admin.mjs
+node tools/test-maxadz-import-admin.mjs --hosted-schema
+node --test tools/test-maxadz-import-ui.mjs
 node --experimental-strip-types --test supabase/functions/maxadz-import-worker/index.test.ts
 node --experimental-strip-types --test supabase/functions/_shared/maxadz-params.test.ts supabase/functions/maxadz-gen/index.test.ts
 ```
 
 The SQL suites use isolated PGlite with a stubbed `pg_net` queue, synthetic
 credentials, and a full-size synthetic manifest. Worker tests mock every HTTP
-request. They perform no provider access, credential extraction, live imports,
-or paid generation. CI runs both schema variants and the worker suite before the
-Android build.
+request. Android JVM tests cover CSV parsing and Compose form/consent behavior.
+They perform no provider access, credential extraction, live imports, or paid
+generation. CI runs both schema variants and the worker suite before the Android
+build.

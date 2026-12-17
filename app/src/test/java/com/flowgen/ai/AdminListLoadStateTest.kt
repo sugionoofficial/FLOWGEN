@@ -123,4 +123,15 @@ class AdminListLoadStateTest {
         assertEquals(listOf("PREMIUM"), s.rows)
         assertFalse(s.empty)
     }
+
+    @Test fun updateRowsAppliesAConfirmedChangeWithoutClearingTheSnapshot() = runBlocking {
+        val s = state()
+        s.updateRows { listOf("not loaded") }
+        assertFalse(s.loaded)
+        s.refresh { listOf("cached", "other") }
+        s.updateRows { rows -> rows.map { if (it == "cached") "verified" else it } }
+        assertEquals(listOf("verified", "other"), s.rows)
+        assertFalse(s.loading)
+        assertNull(s.error)
+    }
 }

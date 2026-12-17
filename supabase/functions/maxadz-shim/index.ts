@@ -2,8 +2,8 @@
 //   maxadz-gen   : submit, status, records, estimate
 //   maxadz-tools : options, points, list, upload, video_info, video_frames,
 //                  template_categories, templates, template_detail
-//   maxadz-admin : accounts, create, send_code, save_session, set_active,
-//                  delete, balance
+//   maxadz-admin : accounts, create, send_code, save_session, set_active, delete
+//   maxadz-balance : staff balance refresh (does not clear a held submit)
 //
 // App (versi rilis) memanggil satu URL `functions/v1/maxadz`; pemisahan fungsi
 // di server tidak boleh mengubah kontrak itu. Body + header Authorization
@@ -59,6 +59,7 @@ function json(body: unknown, status = 200): Response {
 function targetFor(action: string): string {
   if (GEN_ACTIONS.includes(action)) return "maxadz-gen";
   if (TOOLS_ACTIONS.includes(action)) return "maxadz-tools";
+  if (action === "balance") return "maxadz-balance";
   return "maxadz-admin";
 }
 
@@ -66,6 +67,8 @@ function targetFor(action: string): string {
 const RATE_COOLDOWN_MS = 60_000;
 const RATE_MSG =
   "MaxAdz sedang membatasi permintaan (rate limit). Tunggu ±1 menit, lalu coba lagi.";
+const NO_READY_ACCOUNT = "Tidak ada akun MaxAdz siap. Periksa atau tambahkan akun di Admin Center → Provider; akun yang ditahan perlu dipulihkan admin.";
+const OLD_NO_ACCOUNT = "Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider.";
 // Kebijakan cache per action: `fresh` disajikan tanpa memanggil fungsi tujuan,
 // `stale` masih boleh disajikan saat cooldown/gagal — membuka layar MaxAdz
 // (options + points + list) tidak boleh meledak jadi puluhan request scan
@@ -141,10 +144,11 @@ Deno.serve(async (req: Request) => {
   const handlesProviderRateLimit = RATE_LIMIT_ACTIONS.has(action);
   const policy = CACHE_POLICY[action];
   const key = policy ? cacheKey(action, body) : "";
+  const cooldownKey = action === "balance" ? `balance:${body.id ?? "all"}` : action;
 
   if (handlesProviderRateLimit) {
     // Sedang cooldown karena MaxAdz membatasi → jangan panggil fungsi tujuan.
-    if (Date.now() < (rateCooldownUntil.get(action) ?? 0)) {
+    if (Date.now() < (rateCooldownUntil.get(cooldownKey) ?? 0)) {
       // Action ber-cache: sajikan data stale (bila ada) supaya layar tetap terisi.
       if (policy) {
         const cached = cachedResponse(readCache(key, policy, true));
@@ -172,7 +176,7 @@ Deno.serve(async (req: Request) => {
 
   if (handlesProviderRateLimit && isRateLimited(res.status, text)) {
     // Hanya respons aksi yang memanggil MaxAdz boleh mengaktifkan cooldown.
-    rateCooldownUntil.set(action, Date.now() + RATE_COOLDOWN_MS);
+    rateCooldownUntil.set(cooldownKey, Date.now() + RATE_COOLDOWN_MS);
     if (policy) {
       const cached = cachedResponse(readCache(key, policy, true));
       if (cached) return cached;
@@ -181,6 +185,14 @@ Deno.serve(async (req: Request) => {
   }
 
   if (policy && res.ok) storeCache(key, text);
+
+  // Older tools return this message when all accounts are quarantined, not
+  // only when the pool is empty. Keep 409, but explain recovery in old APKs.
+  if (res.status === 409) {
+    let parsed: Record<string, unknown> | null = null;
+    try { parsed = JSON.parse(text); } catch { /* preserve non-JSON errors */ }
+    if (parsed?.error === OLD_NO_ACCOUNT) return json({ ...parsed, error: NO_READY_ACCOUNT }, res.status);
+  }
 
   return new Response(text, {
     status: res.status,

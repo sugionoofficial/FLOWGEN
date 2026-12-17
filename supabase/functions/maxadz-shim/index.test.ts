@@ -2,6 +2,7 @@
 // Every fetch is mocked. No provider calls, credentials, sessions or credits.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
 
 const env: Record<string, string> = {
   SUPABASE_URL: "https://database.test",
@@ -15,11 +16,13 @@ let handler: ((req: Request) => Promise<Response>) | null = null;
     handler = h;
   },
 };
-await import("./index.ts");
+const entry = process.env.MAXADZ_SHIM_BUNDLE ? pathToFileURL(process.env.MAXADZ_SHIM_BUNDLE).href : "./index.ts";
+await import(entry);
 assert.ok(handler, "Deno.serve harus terpanggil saat modul dimuat");
 
 let fetchCount: number;
 let upstream: () => Response;
+let lastTarget = "";
 const RATE_MSG = "MaxAdz sedang membatasi permintaan (rate limit). Tunggu ±1 menit, lalu coba lagi.";
 
 const call = (body: Record<string, unknown>): Promise<Response> =>
@@ -37,8 +40,9 @@ const rateLimited = (status = 429) =>
 beforeEach(() => {
   fetchCount = 0;
   upstream = () => payload({ ok: true });
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: any) => {
     fetchCount++;
+    lastTarget = new URL(String(input)).pathname;
     return upstream();
   }) as any;
 });
@@ -108,6 +112,16 @@ test("pesan rate limit terdeteksi lewat isi teks walaupun status200", async () =
   assert.equal(fetchCount, 1, "deteksi teks harus mengaktifkan cooldown yang sama");
 });
 
+test("legacy tools quarantine message is actionable without changing status or other errors", async () => {
+  upstream = () => new Response(JSON.stringify({ error: "Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider." }), { status: 409 });
+  const held = await call({ action: "upload" });
+  assert.equal(held.status, 409);
+  assert.match((await held.json()).error, /akun yang ditahan perlu dipulihkan admin/);
+  upstream = () => new Response(JSON.stringify({ error: "Another conflict" }), { status: 409 });
+  const other = await call({ action: "upload" });
+  assert.deepEqual(await other.json(), { error: "Another conflict" });
+});
+
 test("429 pada aksi admin database diteruskan apa adanya tanpa label atau cooldown MaxAdz", async () => {
   const edgeError = { error: "Gateway database membatasi permintaan." };
   upstream = () => new Response(JSON.stringify(edgeError), { status: 429 });
@@ -150,4 +164,35 @@ test("action gen melewati cooldown dan cache — polling tetap diteruskan", asyn
   assert.equal(res.status, 200);
   assert.deepEqual((await res.json()).data, { ok: true });
   assert.equal(fetchCount, 1, "gen selalu memanggil fungsi tujuan");
+});
+
+test("balance goes to dedicated function; verified zero and failures are not cached", async () => {
+  upstream = () => new Response(JSON.stringify({ accounts: [{ id: 801, points: 0, ok: true }] }), { status: 200 });
+  const verified = await call({ action: "balance", id: 801 });
+  assert.equal(lastTarget, "/functions/v1/maxadz-balance");
+  assert.equal((await verified.json()).accounts[0].points, 0);
+  upstream = () => new Response(JSON.stringify({ accounts: [{ id: 801, points: null, ok: false, error: "provider offline" }], error: "provider offline" }), { status: 503 });
+  const failed = await call({ action: "balance", id: 801 });
+  assert.equal(failed.status, 503);
+  assert.equal((await failed.json()).accounts[0].ok, false);
+  assert.equal(fetchCount, 2, "balance must never be cached");
+});
+
+test("balance cooldown is isolated per account and preserves staff 403", async () => {
+  upstream = () => rateLimited();
+  assert.equal((await call({ action: "balance", id: 802 })).status, 429);
+  assert.equal((await call({ action: "balance", id: 802 })).status, 429);
+  assert.equal(fetchCount, 1);
+  upstream = () => new Response(JSON.stringify({ error: "Hanya admin." }), { status: 403 });
+  const other = await call({ action: "balance", id: 803 });
+  assert.equal(other.status, 403);
+  assert.equal((await other.json()).error, "Hanya admin.");
+  assert.equal(fetchCount, 2);
+});
+
+test("account list and other admin actions still route to existing admin function", async () => {
+  await call({ action: "accounts" });
+  assert.equal(lastTarget, "/functions/v1/maxadz-admin");
+  await call({ action: "set_active", id: 803, active: true });
+  assert.equal(lastTarget, "/functions/v1/maxadz-admin");
 });
