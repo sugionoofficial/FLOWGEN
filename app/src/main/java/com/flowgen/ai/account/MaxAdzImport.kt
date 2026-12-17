@@ -192,7 +192,7 @@ internal fun parseMaxAdzImportSources(value: Any?): List<MaxAdzImportSource> {
         val o = array.optJSONObject(index) ?: throw IllegalStateException("Respons akun sumber impor tidak valid.")
         val id = o.optLong("id")
         val email = o.optString("email").takeUnless { it == "null" }.orEmpty()
-        require(id > 0 && validEmail(normalizeEmail(email))) { "Respons akun sumber impor tidak valid." }
+        check(id > 0 && validEmail(normalizeEmail(email))) { "Respons akun sumber impor tidak valid." }
         MaxAdzImportSource(id, o.optString("label").takeUnless { it == "null" }.orEmpty(), email)
     }
 }
@@ -201,7 +201,7 @@ internal fun parseMaxAdzImportStatus(value: Any?): MaxAdzImportStatus {
     val o = value as? JSONObject ?: throw IllegalStateException("Respons status impor tidak valid.")
     val id = o.optString("job_id").takeUnless { it.isBlank() || it == "null" }
     val state = o.optString("state").takeUnless { it.isBlank() || it == "null" }
-    require(id != null && state != null && state in setOf("staged", "running", "completed", "halted")) { "Respons status impor tidak valid." }
+    check(id != null && state != null && state in setOf("staged", "running", "completed", "halted")) { "Respons status impor tidak valid." }
     return MaxAdzImportStatus(
         id, state, o.optInt("total"), o.optInt("existing"), o.optInt("pending"), o.optInt("verifying"),
         o.optInt("imported"), o.optInt("no_credit"), o.optInt("failed"), o.optInt("unknown"),

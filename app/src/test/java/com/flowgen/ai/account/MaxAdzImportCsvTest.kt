@@ -86,6 +86,7 @@ class MaxAdzImportCsvTest {
     @Test fun sourceAndStatusParsersRejectInvalidResponsesAndDoNotExposeSecrets() {
         assertTrue(parseMaxAdzImportSources(JSONArray()).isEmpty())
         assertThrows(IllegalStateException::class.java) { parseMaxAdzImportSources(JSONObject()) }
+        assertThrows(IllegalStateException::class.java) { parseMaxAdzImportSources(JSONArray().put(JSONObject().put("id", 0).put("email", "invalid"))) }
         assertThrows(IllegalStateException::class.java) { parseMaxAdzImportStatus(JSONObject()) }
         val sources = parseMaxAdzImportSources(JSONArray().put(JSONObject().put("id", 8).put("email", "owner@example.test").put("label", "Sumber").put("password", "synthetic-secret")))
         assertEquals(MaxAdzImportSource(8, "Sumber", "owner@example.test"), sources.single())
