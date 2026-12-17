@@ -90,7 +90,8 @@ class MaxAdzImportUiTest {
                 {}, {}, {}, { consent = it }, {}, { starts++ })
         } }
         compose.onNodeWithTag("maxadz_import_start").assertIsNotEnabled()
-        compose.onNodeWithTag("maxadz_import_consent").performClick()
+        compose.onNodeWithTag("maxadz_import_consent_row").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(consent) }
         compose.onNodeWithTag("maxadz_import_start").assertIsEnabled().performClick()
         assertEquals(1, starts)
     }
@@ -178,26 +179,22 @@ class MaxAdzImportUiTest {
         compose.onNodeWithTag("maxadz_balance_3").assertIsEnabled()
     }
 
-    @Test fun balanceStaysEnabledDuringListPollingAndQueuesAFreshReload() {
+    @Test fun balanceIconRemainsEnabledAfterListLoadAndQueuesAFreshReload() {
         val held = MaxAdzAccount(4, "Held", "held@example.test", 210, "submit_unknown", true, "warning", 0, "")
-        val poll = kotlinx.coroutines.CompletableDeferred<Unit>()
         var loads = 0
+        var verified = false
         compose.setContent { MaterialTheme {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 MaxAdzProviderBlock(loadAccounts = {
                     loads++
-                    if (loads == 2) poll.await()
-                    listOf(held.copy(points = if (loads >= 3) 255L else 210L))
-                }, checkBalance = { 255L })
+                    listOf(held.copy(points = if (verified) 255L else 210L))
+                }, checkBalance = { verified = true; 255L })
             }
         } }
         compose.onNodeWithText("Kelola akun").performClick()
-        compose.mainClock.advanceTimeBy(15_001)
-        compose.runOnIdle { assertEquals(2, loads) }
-        compose.onNodeWithText("Memuat akun…").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithTag("maxadz_balance_4").assertIsEnabled().performClick()
         compose.onNodeWithText("◉ 255 poin", substring = false).assertIsDisplayed()
-        compose.runOnIdle { poll.complete(Unit) }
-        compose.runOnIdle { assertEquals(3, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
     }
 }

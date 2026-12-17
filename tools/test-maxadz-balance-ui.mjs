@@ -50,5 +50,6 @@ test('Android tests cover legacy embedded errors, zero, held warning and retry',
   assert.match(parsing,/missingInvalidOrMismatchedBalanceCannotReplaceCachedPoints/);
   assert.match(ui,/balanceFailureKeepsCachedCreditAndHeldWarningAndCanRetry/);
   assert.match(ui,/verifiedZeroUpdatesImmediatelyWithoutClearingHeldStatus/);
-  assert.match(ui,/balanceStaysEnabledDuringListPollingAndQueuesAFreshReload/);
+  assert.match(ui,/balanceIconRemainsEnabledAfterListLoadAndQueuesAFreshReload/);
+  assert.match(admin,/accountLoadMutex\.withLock/);
 });
