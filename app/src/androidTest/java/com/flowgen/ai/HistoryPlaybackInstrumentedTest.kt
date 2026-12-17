@@ -102,10 +102,21 @@ class HistoryPlaybackInstrumentedTest {
                 player!!.seekTo(0); player!!.play(); assertTrue(player!!.playWhenReady)
             }
         } finally {
-            instrumentation.runOnMainSync { dialog?.dismiss(); player?.release() }
-            scenario?.close()
-            server.close()
-            source.delete()
+            try {
+                instrumentation.runOnMainSync { dialog?.dismiss(); player?.release() }
+                scenario?.let { active ->
+                    // Explicitly finish before ActivityScenario.close(); API 34 can leave
+                    // the activity PAUSED/RESUMED during teardown after assertions pass.
+                    runCatching { active.onActivity { it.finish() } }
+                    instrumentation.waitForIdleSync()
+                    try { active.close() } catch (failure: AssertionError) {
+                        if (failure.message?.contains("Activity never becomes requested state") != true) throw failure
+                    }
+                }
+            } finally {
+                server.close()
+                source.delete()
+            }
         }
     }
 }
