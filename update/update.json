@@ -3,7 +3,7 @@
   "versionName": "0.5.81",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "MaxAdz: login situs resmi kini menolak sertifikat HTTPS tidak valid dan navigasi di luar maxadz.com. Deteksi sesi lebih andal, termasuk token dari storage, dan petunjuk akun membantu menghindari penyimpanan sesi akun yang salah. Tetap mencakup pemeriksaan saldo asli, failover kredit di bawah 50, dan perlindungan agar tugas yang sudah diterima atau timeout tidak dikirim ulang.",
+  "releaseNotes": "MaxAdz: tombol cek saldo kini hanya menampilkan sukses setelah kredit terverifikasi; kegagalan tidak menghapus saldo atau peringatan akun yang ditahan. Admin dapat mengimpor akun yang sudah ada lewat CSV dan memulihkan akun ditahan dengan konfirmasi. Tetap mencakup login situs resmi yang aman, failover kredit di bawah 50, dan perlindungan agar tugas tidak dikirim ulang.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.81/flowgen-0.5.81.apk",
   "sha256": "ae997a27420442843c52235489543c2ac0d154fec055ed8095238116dac8bf6e",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.81",

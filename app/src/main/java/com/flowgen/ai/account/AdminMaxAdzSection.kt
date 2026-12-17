@@ -21,11 +21,16 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.LaunchedEffect
@@ -39,20 +44,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flowgen.ai.AdminListLoadState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-private val MzOrange = Color(0xFFFF8A1F)
-private val MzMuted = Color(0xFF9C948A)
-private val MzRed = Color(0xFFFF5A47)
-private val MzFieldDark = Color(0xFF15120E)
-private val MzOutlineDark = Color(0xFF2A2621)
-private val MzInkDark = Color(0xFF1A1206)
+internal val MzOrange = Color(0xFFFF8A1F)
+internal val MzMuted = Color(0xFF9C948A)
+internal val MzRed = Color(0xFFFF5A47)
+internal val MzFieldDark = Color(0xFF15120E)
+internal val MzOutlineDark = Color(0xFF2A2621)
+internal val MzInkDark = Color(0xFF1A1206)
+
+private data class MaxAdzBalanceFeedback(val id: Int, val message: String, val success: Boolean)
 
 /**
  * Admin Center → Provider → MaxAdz: daftar, tambah, aktifkan, hapus, dan
@@ -60,16 +71,25 @@ private val MzInkDark = Color(0xFF1A1206)
  * dan disimpan di database — tidak pernah menyentuh log aplikasi.
  */
 @Composable
-fun MaxAdzProviderBlock() {
+fun MaxAdzProviderBlock(
+    loadAccounts: suspend () -> List<MaxAdzAccount> = { MaxAdzRepository.accounts() },
+    recoverAccount: suspend (Int, Boolean) -> Unit = { id, consent -> MaxAdzRepository.recover(id, consent) },
+    checkBalance: suspend (Int) -> Long = { id -> requireNotNull(MaxAdzRepository.checkBalance(id).single().points) { "Respons saldo MaxAdz tidak valid. Saldo lama tidak diubah." } }
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     val accountLoad = remember { AdminListLoadState<MaxAdzAccount>("Gagal memuat akun MaxAdz. Coba lagi.") }
+    val accountLoadMutex = remember { Mutex() }
     val accounts = accountLoad.rows.orEmpty()
     var initialLoadStarted by remember { mutableStateOf(false) }
     var busyId by remember { mutableStateOf<Int?>(null) }
+    var checkingBalanceId by remember { mutableStateOf<Int?>(null) }
+    var balanceFeedback by remember { mutableStateOf<Map<Int, MaxAdzBalanceFeedback>>(emptyMap()) }
+    var verifiedPoints by remember { mutableStateOf<Map<Int, Long>>(emptyMap()) }
     var actionError by remember { mutableStateOf("") }
     var submitting by remember { mutableStateOf(false) }
+    var recoveryAccount by remember { mutableStateOf<MaxAdzAccount?>(null) }
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -95,18 +115,27 @@ fun MaxAdzProviderBlock() {
     }
 
     // Memuat pool akun admin dari Supabase; bukan percobaan login MaxAdz.
-    fun load() {
-        scope.launch {
-            accountLoad.refresh { MaxAdzRepository.accounts() }
+    // Serialize reloads so an in-flight stale list cannot replace a verified balance.
+    suspend fun reload() {
+        accountLoadMutex.withLock {
+            accountLoad.refresh {
+                val fresh = loadAccounts()
+                val pending = verifiedPoints
+                if (pending.isNotEmpty()) {
+                    verifiedPoints = pending.filter { (id, points) -> fresh.any { it.id == id && it.points != points } }
+                }
+                fresh.map { row -> pending[row.id]?.let { row.copy(points = it) } ?: row }
+            }
         }
     }
+    fun load() { scope.launch { reload() } }
 
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(expanded, lifecycle) {
         if (expanded) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
                 kotlinx.coroutines.delay(15_000)
-                if (!submitting && busyId == null) accountLoad.refresh { MaxAdzRepository.accounts() }
+                if (!submitting && busyId == null) reload()
             }
         }
     }
@@ -137,9 +166,32 @@ fun MaxAdzProviderBlock() {
             )
         }
         Text(
-            "Akun MaxAdz dipakai semua pelanggan untuk generate video iklan. Kredit <50 terverifikasi: pindah akun dan hapus otomatis; tugas berjalan diselesaikan dahulu.",
+            "Akun MaxAdz dipakai semua pelanggan untuk generate video dan gambar. Kredit <50 terverifikasi: pindah akun dan hapus otomatis; tugas berjalan diselesaikan dahulu. Akun DITAHAN perlu dicek sebelum dipulihkan.",
             color = MzMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
+
+        MaxAdzBulkImportPanel(visible = expanded, onAccountsChanged = { load() })
+
+        recoveryAccount?.let { account ->
+            MaxAdzRecoveryDialog(
+                account = account,
+                onDismiss = { recoveryAccount = null },
+                onConfirm = {
+                    if (busyId == null) {
+                        busyId = account.id
+                        recoveryAccount = null
+                        scope.launch {
+                            actionError = ""
+                            runCatching { recoverAccount(account.id, true) }
+                                .onSuccess { Toast.makeText(context, "Akun MaxAdz dipulihkan.", Toast.LENGTH_SHORT).show() }
+                                .onFailure { actionError = maxAdzRecoveryError(it.message) }
+                            load()
+                            busyId = null
+                        }
+                    }
+                }
+            )
+        }
 
         if (expanded) {
             Spacer(Modifier.height(12.dp))
@@ -163,7 +215,6 @@ fun MaxAdzProviderBlock() {
                 }
             }
             accounts.forEach { acc ->
-                val idBusy = busyId == acc.id
                 // Kartu akun ringkas: tiap baris memakai weight(1f)+ellipsis supaya
                 // teks tidak pernah turun baris, dan tombol aksi tidak memaksa
                 // IconButton 40dp yang membalik teks "Nonaktifkan" ke bawah.
@@ -177,8 +228,9 @@ fun MaxAdzProviderBlock() {
                         Modifier.size(7.dp).clip(RoundedCornerShape(999.dp))
                             .background(
                                 when {
+                                    acc.quarantined -> MzRed
                                     acc.status.equals("disabled", true) -> MzMuted
-                                    acc.isActive -> Color(0xFF39FF88)
+                                    acc.ready -> Color(0xFF39FF88)
                                     else -> Color(0xFFFFB454)
                                 }
                             )
@@ -193,10 +245,11 @@ fun MaxAdzProviderBlock() {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (acc.isActive) {
+                            if (acc.quarantined || acc.ready) {
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    "AKTIF", color = Color(0xFF39FF88), fontSize = 7.sp,
+                                    if (acc.quarantined) "DITAHAN" else "AKTIF",
+                                    color = if (acc.quarantined) MzRed else Color(0xFF39FF88), fontSize = 7.sp,
                                     fontWeight = FontWeight.Black, maxLines = 1, softWrap = false
                                 )
                             }
@@ -237,32 +290,70 @@ fun MaxAdzProviderBlock() {
                                 )
                             }
                         }
-                        if (acc.lastError.isNotBlank()) {
+                        if (acc.quarantined) {
+                            Text(
+                                "⚠ ${acc.lastError.ifBlank { "Status submit belum pasti. Periksa di MaxAdz sebelum memulihkan." }.take(100)}",
+                                color = MzRed, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "PULIHKAN AKUN", color = MzOrange, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("maxadz_recover_${acc.id}").clickable(enabled = busyId == null) {
+                                    recoveryAccount = acc
+                                }
+                            )
+                        } else if (acc.lastError.isNotBlank()) {
                             Text(
                                 "⚠ ${acc.lastError.take(80)}", color = MzRed, fontSize = 9.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (checkingBalanceId == acc.id) {
+                            Text("Memeriksa saldo…", color = MzOrange, fontSize = 9.sp, modifier = Modifier.testTag("maxadz_balance_loading_${acc.id}"))
+                        }
+                        balanceFeedback[acc.id]?.let { feedback ->
+                            Text(feedback.message, color = if (feedback.success) MzOrange else MzRed, fontSize = 9.sp,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("maxadz_balance_feedback_${acc.id}"))
+                        }
                     }
                     Spacer(Modifier.width(2.dp))
-                    // Cek saldo.
+                    // Cek saldo; daftar yang sedang dimuat tidak boleh menonaktifkan tombol.
                     Box(
                         Modifier.size(28.dp).clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !idBusy && !accountLoad.loading) {
+                            .testTag("maxadz_balance_${acc.id}")
+                            .clickable(enabled = busyId == null) {
+                                if (busyId != null) return@clickable
                                 busyId = acc.id
+                                checkingBalanceId = acc.id
+                                balanceFeedback = balanceFeedback - acc.id
                                 scope.launch {
-                                    runCatching { MaxAdzRepository.checkBalance(acc.id) }
-                                        .onSuccess {
-                                            Toast.makeText(context, "Saldo MaxAdz diperbarui.", Toast.LENGTH_SHORT).show()
-                                            load()
-                                        }
-                                        .onFailure { Toast.makeText(context, it.message ?: "Cek saldo gagal.", Toast.LENGTH_LONG).show() }
-                                    busyId = null
+                                    try {
+                                        val points = checkBalance(acc.id)
+                                        require(points >= 0) { "Respons saldo MaxAdz tidak valid. Saldo lama tidak diubah." }
+                                        verifiedPoints = verifiedPoints + (acc.id to points)
+                                        accountLoad.updateRows { rows -> rows.map { if (it.id == acc.id) it.copy(points = points) else it } }
+                                        val message = "Saldo terverifikasi: $points poin."
+                                        balanceFeedback = balanceFeedback + (acc.id to MaxAdzBalanceFeedback(acc.id, message, true))
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                        load()
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        val message = failure.message?.takeIf { it.isNotBlank() } ?: "Cek saldo gagal. Saldo lama tidak diubah."
+                                        balanceFeedback = balanceFeedback + (acc.id to MaxAdzBalanceFeedback(acc.id, message, false))
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        checkingBalanceId = null
+                                        busyId = null
+                                    }
                                 }
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Refresh, "Cek saldo", tint = MzOrange, modifier = Modifier.size(16.dp))
+                        if (checkingBalanceId == acc.id) {
+                            CircularProgressIndicator(color = MzOrange, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                        } else {
+                            Icon(Icons.Default.Refresh, "Cek saldo", tint = if (busyId == null) MzOrange else MzMuted, modifier = Modifier.size(16.dp))
+                        }
                     }
                     Spacer(Modifier.width(4.dp))
                     // Aktifkan / Nonaktifkan — chip pendek, softWrap=false (tidak turun baris).
@@ -278,7 +369,8 @@ fun MaxAdzProviderBlock() {
                                 else Color(0xFF39FF88).copy(alpha = 0.45f),
                                 RoundedCornerShape(7.dp)
                             )
-                            .clickable(enabled = !idBusy) {
+                            .clickable(enabled = busyId == null) {
+                                if (busyId != null) return@clickable
                                 busyId = acc.id
                                 scope.launch {
                                     runCatching { MaxAdzRepository.setActive(acc.id, !acc.isActive) }
@@ -301,7 +393,8 @@ fun MaxAdzProviderBlock() {
                     // Hapus.
                     Box(
                         Modifier.size(28.dp).clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !idBusy) {
+                            .clickable(enabled = busyId == null) {
+                                if (busyId != null) return@clickable
                                 busyId = acc.id
                                 scope.launch {
                                     runCatching { MaxAdzRepository.delete(acc.id) }
@@ -328,58 +421,29 @@ fun MaxAdzProviderBlock() {
             }
 
             Spacer(Modifier.height(12.dp))
-            // Pintasan: login lewat situs resmi (WebView) — token divalidasi
-            // server lalu disimpan ke Supabase (tanpa password).
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
-                    .background(if (email.isNotBlank()) MzOrange.copy(alpha = 0.12f) else MzFieldDark)
-                    .border(1.dp, if (email.isNotBlank()) MzOrange else MzOutlineDark, RoundedCornerShape(9.dp))
-                    .clickable(enabled = email.isNotBlank() && !savingSession) { showSiteLogin = true }
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Language, null,
-                        tint = if (email.isNotBlank()) MzOrange else MzMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (email.isNotBlank()) "LOGIN DI SITUS RESMI MAXADZ"
-                        else "ISI EMAIL DULU UNTUK LOGIN DI SITUS",
-                        color = if (email.isNotBlank()) MzOrange else MzMuted,
-                        fontSize = 10.sp, fontWeight = FontWeight.Black
-                    )
-                }
+            // Urutan form: mode → email → password (di semua mode).
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("maxadz_modes")) {
+                MzChip("LOGIN", mode == "login") { mode = "login"; code = "" }
+                MzChip("DAFTAR", mode == "register") { mode = "register"; code = "" }
+                MzChip("LUPA PASSWORD", mode == "reset") { mode = "reset"; code = "" }
             }
             Spacer(Modifier.height(6.dp))
             // Email bersama untuk semua cara tambah akun.
             OutlinedTextField(
                 value = email, onValueChange = { email = it },
                 label = { Text("Email akun MaxAdz", fontSize = 10.sp) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, modifier = Modifier.fillMaxWidth().testTag("maxadz_email"),
                 colors = darkFieldColors()
             )
-            Text(
-                "Login situs: gunakan email yang sama. Jika situs sudah masuk akun lain, keluar dulu. Hanya sesi yang disimpan; sandi tidak dikirim ke Supabase lewat cara ini.",
-                color = MzMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp)
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MzChip("Login", mode == "login") { mode = "login"; code = "" }
-                MzChip("Daftar", mode == "register") { mode = "register"; code = "" }
-                MzChip("Lupa sandi", mode == "reset") { mode = "reset"; code = "" }
-            }
             Spacer(Modifier.height(6.dp))
             when (mode) {
                 "login" -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = password, onValueChange = { password = it },
-                        label = { Text("Sandi", fontSize = 10.sp) },
+                        label = { Text("Password", fontSize = 10.sp) },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1f), colors = darkFieldColors()
+                        modifier = Modifier.weight(1f).testTag("maxadz_password"), colors = darkFieldColors()
                     )
                     Box(
                         Modifier.clip(RoundedCornerShape(9.dp))
@@ -419,15 +483,15 @@ fun MaxAdzProviderBlock() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = password, onValueChange = { password = it },
-                        label = { Text("Kata sandi (min 6)", fontSize = 10.sp) },
+                        label = { Text("Password (min 6)", fontSize = 10.sp) },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1f), colors = darkFieldColors()
+                        modifier = Modifier.weight(1f).testTag("maxadz_password"), colors = darkFieldColors()
                     )
                     OutlinedTextField(
                         value = password2, onValueChange = { password2 = it },
-                        label = { Text("Ulangi sandi", fontSize = 10.sp) },
+                        label = { Text("Ulangi password", fontSize = 10.sp) },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.weight(1f), colors = darkFieldColors()
+                        modifier = Modifier.weight(1f).testTag("maxadz_password_confirm"), colors = darkFieldColors()
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -435,7 +499,7 @@ fun MaxAdzProviderBlock() {
                     OutlinedTextField(
                         value = code, onValueChange = { code = it },
                         label = { Text("Kode verifikasi", fontSize = 10.sp) },
-                        singleLine = true, modifier = Modifier.weight(1f),
+                        singleLine = true, modifier = Modifier.weight(1f).testTag("maxadz_code"),
                         colors = darkFieldColors()
                     )
                     Box(
@@ -514,9 +578,16 @@ fun MaxAdzProviderBlock() {
                 }
             }
             else -> {
-                // ---- Lupa sandi: reset password via OTP ----
+                // ---- Lupa password: password baru sebelum kode OTP ----
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    label = { Text("Password baru (opsional — kosongkan untuk acak)", fontSize = 10.sp) },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().testTag("maxadz_password"), colors = darkFieldColors()
+                )
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "Punya akun tapi lupa sandi? Minta kode, masukkan kode + sandi baru (kosongkan sandi untuk acak).",
+                    "Punya akun tapi lupa password? Minta kode, masukkan kode + password baru (kosongkan password untuk acak).",
                     color = MzMuted, fontSize = 9.sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -524,7 +595,7 @@ fun MaxAdzProviderBlock() {
                     OutlinedTextField(
                         value = code, onValueChange = { code = it },
                         label = { Text("Kode verifikasi", fontSize = 10.sp) },
-                        singleLine = true, modifier = Modifier.weight(1f),
+                        singleLine = true, modifier = Modifier.weight(1f).testTag("maxadz_code"),
                         colors = darkFieldColors()
                     )
                     Box(
@@ -554,13 +625,6 @@ fun MaxAdzProviderBlock() {
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = password, onValueChange = { password = it },
-                    label = { Text("Sandi baru (opsional — kosongkan untuk acak)", fontSize = 10.sp) },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(), colors = darkFieldColors()
-                )
                 Spacer(Modifier.height(6.dp))
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
@@ -602,6 +666,29 @@ fun MaxAdzProviderBlock() {
                 )
             }
             }
+            // Pintasan situs hanya tampil setelah email diisi; tidak ada blok placeholder.
+            if (email.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                        .background(MzOrange.copy(alpha = 0.12f))
+                        .border(1.dp, MzOrange, RoundedCornerShape(9.dp))
+                        .clickable(enabled = !savingSession) { showSiteLogin = true }
+                        .padding(vertical = 7.dp)
+                        .testTag("maxadz_site_login"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Language, null, tint = MzOrange, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("LOGIN DI SITUS RESMI MAXADZ", color = MzOrange, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+                Text(
+                    "Login situs: gunakan email yang sama. Jika situs sudah masuk akun lain, keluar dulu. Hanya sesi yang disimpan; sandi tidak dikirim ke Supabase lewat cara ini.",
+                    color = MzMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp)
+                )
+            }
         }
     }
 
@@ -633,6 +720,42 @@ fun MaxAdzProviderBlock() {
             }
         )
     }
+}
+
+@Composable
+internal fun MaxAdzRecoveryDialog(
+    account: MaxAdzAccount,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    var checked by remember(account.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MzFieldDark,
+        title = { Text("Pulihkan akun MaxAdz?", color = Color.White, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Status submit akun ini pernah belum pasti. Periksa riwayat dan saldo akun ${account.label.ifBlank { account.email }} di MaxAdz terlebih dahulu. Jangan pulihkan jika tugas sebelumnya masih belum jelas.",
+                    color = MzMuted, fontSize = 12.sp
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = checked, onCheckedChange = { checked = it },
+                        modifier = Modifier.testTag("maxadz_recovery_consent"),
+                        colors = CheckboxDefaults.colors(checkedColor = MzOrange, uncheckedColor = MzMuted, checkmarkColor = MzInkDark)
+                    )
+                    Text("Saya sudah memeriksa riwayat dan saldo di MaxAdz.", color = Color.White, fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = checked, modifier = Modifier.testTag("maxadz_recovery_confirm")) {
+                Text("PULIHKAN", color = if (checked) MzOrange else MzMuted, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("BATAL", color = MzMuted) } }
+    )
 }
 
 @Composable

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
@@ -22,7 +23,21 @@ data class MaxAdzAccount(
     val lastError: String,
     val useCount: Long,
     val lastUsedAt: String
-)
+) {
+    val quarantined: Boolean get() = status.equals("submit_unknown", ignoreCase = true)
+    val ready: Boolean get() = isActive && status.equals("active", ignoreCase = true)
+}
+
+internal fun maxAdzRecoveryError(detail: String?): String = when {
+    detail == null -> "Pemulihan akun MaxAdz gagal. Coba lagi."
+    detail.contains("staff_required", true) || detail.contains("permission denied", true) -> "Hanya admin atau owner yang dapat memulihkan akun."
+    detail.contains("consent_required", true) -> "Konfirmasi pemeriksaan riwayat MaxAdz diperlukan."
+    detail.contains("account_not_found", true) -> "Akun MaxAdz tidak ditemukan. Muat ulang daftar."
+    detail.contains("account_not_quarantined", true) -> "Akun tidak sedang ditahan. Muat ulang daftar."
+    detail.contains("account_retiring", true) -> "Akun sedang dipensiunkan karena kredit. Jangan dipulihkan."
+    detail.contains("account_busy", true) -> "Akun masih mengerjakan tugas. Tunggu hingga selesai."
+    else -> detail
+}
 
 /** A missing accounts array is an API error, never a successful empty account list. */
 internal fun parseMaxAdzAccounts(response: JSONObject): List<MaxAdzAccount> {
@@ -47,6 +62,48 @@ internal fun parseMaxAdzAccounts(response: JSONObject): List<MaxAdzAccount> {
             )
         }
     }
+}
+
+data class MaxAdzBalanceResult(val id: Int, val points: Long?, val error: String? = null) {
+    val ok: Boolean get() = points != null && error == null
+}
+
+private fun maxAdzBalanceText(o: JSONObject, key: String): String? =
+    o.optString(key).takeIf { it.isNotBlank() && it != "null" }
+
+private fun maxAdzVerifiedPoints(value: Any?): Long? = when (value) {
+    is Byte, is Short, is Int, is Long -> (value as Number).toLong().takeIf { it >= 0 }
+    is Number -> runCatching { value.toString().toBigDecimal().longValueExact() }.getOrNull()?.takeIf { it >= 0 }
+    is String -> if (value.trim().matches(Regex("[0-9]+"))) value.trim().toLongOrNull() else null
+    else -> null
+}
+
+/** HTTP 200 can still contain an embedded per-account failure (older admin function). */
+internal fun parseMaxAdzBalances(response: JSONObject, requestedId: Int? = null): List<MaxAdzBalanceResult> {
+    val fallback = "Respons saldo MaxAdz tidak valid. Saldo lama tidak diubah."
+    val topError = maxAdzBalanceText(response, "error") ?: maxAdzBalanceText(response, "message")
+    val arr = response.optJSONArray("accounts") ?: throw IllegalStateException(topError ?: fallback)
+    val rows = buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: throw IllegalStateException(fallback)
+            val id = o.optInt("id", 0)
+            if (id <= 0) throw IllegalStateException(fallback)
+            val error = maxAdzBalanceText(o, "error")
+            val value = maxAdzVerifiedPoints(o.opt("points"))
+            val success = o.optBoolean("ok", false) && error == null && value != null
+            add(MaxAdzBalanceResult(id, if (success) value else null, if (success) null else error ?: fallback))
+        }
+    }
+    if (requestedId != null) {
+        val row = rows.singleOrNull { it.id == requestedId }
+            ?: throw IllegalStateException(topError ?: "Respons saldo akun MaxAdz tidak ditemukan. Saldo lama tidak diubah.")
+        if (!row.ok) throw IllegalStateException(row.error ?: topError ?: fallback)
+        if (topError != null) throw IllegalStateException(topError)
+        return listOf(row)
+    }
+    if (topError != null) throw IllegalStateException(topError)
+    if (rows.isEmpty()) throw IllegalStateException(fallback)
+    return rows
 }
 
 /** Model video dari GET /creation/options (id kosong = model urut pertama server). */
@@ -860,14 +917,42 @@ object MaxAdzRepository {
         call(JSONObject().put("action", "set_active").put("id", id).put("active", active)); Unit
     }
 
+    /** Explicit staff recovery after checking the ambiguous submit in MaxAdz. */
+    suspend fun recover(id: Int, consent: Boolean) = withContext(Dispatchers.IO) {
+        require(id > 0) { "Akun MaxAdz tidak valid." }
+        require(consent) { "Konfirmasi pemeriksaan riwayat MaxAdz diperlukan." }
+        val body = JSONObject().put("p_id", id).put("p_confirm", consent)
+        val result = staffRpc("maxadz_admin_recover", body) as? JSONObject
+        if (result?.optBoolean("ok", false) != true) throw IllegalStateException("Server tidak mengonfirmasi pemulihan akun.")
+        Unit
+    }
+
     suspend fun delete(id: Int) = withContext(Dispatchers.IO) {
         call(JSONObject().put("action", "delete").put("id", id)); Unit
     }
 
-    suspend fun checkBalance(id: Int? = null) = withContext(Dispatchers.IO) {
+    suspend fun checkBalance(id: Int? = null): List<MaxAdzBalanceResult> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("action", "balance")
         if (id != null) body.put("id", id)
-        call(body, timeoutMs = 120_000); Unit
+        parseMaxAdzBalances(call(body, timeoutMs = 120_000), id)
+    }
+
+    // Bulk import uses staff-only PostgREST wrappers; never sends a password/token.
+    suspend fun importSources(): List<MaxAdzImportSource> = withContext(Dispatchers.IO) {
+        parseMaxAdzImportSources(staffRpc("maxadz_import_admin_sources", JSONObject()))
+    }
+
+    suspend fun startImport(sourceId: Long, rows: List<MaxAdzImportRow>, consent: Boolean): MaxAdzImportStatus = withContext(Dispatchers.IO) {
+        require(consent) { maxAdzImportError("consent_required") }
+        require(sourceId > 0) { maxAdzImportError("invalid_source_account") }
+        require(rows.size in 1..MAXADZ_IMPORT_MAX_ROWS) { maxAdzImportError("invalid_import") }
+        val body = JSONObject().put("p_source", sourceId).put("p_rows", maxAdzImportRowsJson(rows)).put("p_confirm", consent)
+        parseMaxAdzImportStatus(staffRpc("maxadz_import_admin_start", body))
+    }
+
+    suspend fun importStatus(jobId: String): MaxAdzImportStatus = withContext(Dispatchers.IO) {
+        require(jobId.isNotBlank()) { maxAdzImportError("import_not_found") }
+        parseMaxAdzImportStatus(staffRpc("maxadz_import_admin_status", JSONObject().put("p_job", jobId)))
     }
 
     // ---- Generate → MaxAdz Video ----------------------------------------------
@@ -1129,6 +1214,46 @@ object MaxAdzRepository {
     }
 
     // ---- HTTP -----------------------------------------------------------------
+    private fun staffRpc(name: String, body: JSONObject): Any? {
+        val base = BuildConfig.SUPABASE_URL.trimEnd('/')
+        require(base.startsWith("https://")) { "URL Supabase tidak valid." }
+        val token = AuthRepository.currentAccessToken()
+            ?: error("Sesi login telah berakhir. Silakan login kembali.")
+        val connection = (URL("$base/rest/v1/rpc/$name").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val value = if (text.isBlank()) null else runCatching { JSONTokener(text).nextValue() }.getOrNull()
+            if (code !in 200..299) {
+                val o = value as? JSONObject
+                val detail = o?.optString("message")?.takeIf { it.isNotBlank() && it != "null" }
+                    ?: o?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }
+                val fallback = if (name.startsWith("maxadz_import_")) {
+                    if (code == 404) "Fitur impor belum tersedia di server. Perbarui layanan Supabase." else "Impor MaxAdz gagal ($code). Coba lagi."
+                } else {
+                    if (code == 404) "Fitur pemulihan belum tersedia di server. Perbarui layanan Supabase." else "Pemulihan akun MaxAdz gagal ($code). Coba lagi."
+                }
+                val message = if (name.startsWith("maxadz_import_")) maxAdzImportError(detail ?: fallback)
+                    else maxAdzRecoveryError(detail ?: fallback)
+                throw IllegalStateException(message)
+            }
+            return value
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun call(body: JSONObject, timeoutMs: Int = 45_000): JSONObject {
         val base = BuildConfig.SUPABASE_URL.trimEnd('/')
         require(base.startsWith("https://")) { "URL Supabase tidak valid." }
@@ -1151,12 +1276,16 @@ object MaxAdzRepository {
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrNull()
             if (code !in 200..299) {
-                val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: json?.optString("message")?.takeIf { it.isNotBlank() }
-                val fallback = if (body.optString("action") == "accounts") {
-                    "Gagal memuat daftar akun MaxAdz dari server ($code)."
-                } else {
-                    "Layanan MaxAdz gagal ($code)."
+                val balance = if (body.optString("action") == "balance") json?.optJSONArray("accounts")?.optJSONObject(0) else null
+                val detail = (balance?.let { maxAdzBalanceText(it, "error") })
+                    ?: json?.let { maxAdzBalanceText(it, "error") ?: maxAdzBalanceText(it, "message") }
+                val fallback = when (body.optString("action")) {
+                    "accounts" -> "Gagal memuat daftar akun MaxAdz dari server ($code)."
+                    "balance" -> {
+                        if (code == 404) "Akun MaxAdz tidak ditemukan. Muat ulang daftar."
+                        else "Cek saldo MaxAdz gagal ($code). Saldo lama tidak diubah."
+                    }
+                    else -> "Layanan MaxAdz gagal ($code)."
                 }
                 throw IllegalStateException(detail ?: fallback)
             }

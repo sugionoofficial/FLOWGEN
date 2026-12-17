@@ -18,6 +18,11 @@ internal class AdminListLoadState<T>(private val fallbackError: String) {
     val loaded: Boolean get() = rows != null
     val empty: Boolean get() = loaded && !loading && error == null && rows!!.isEmpty()
 
+    /** Apply a confirmed mutation to the visible snapshot without clearing it. */
+    fun updateRows(transform: (List<T>) -> List<T>) {
+        rows?.let { rows = transform(it) }
+    }
+
     suspend fun refresh(load: suspend () -> List<T>) {
         if (loading) return
         loading = true

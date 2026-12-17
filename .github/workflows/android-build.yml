@@ -71,13 +71,19 @@ jobs:
         with:
           node-version: '22'
       - name: Test parameter policies and mocked generation handlers
-        run: node --experimental-strip-types --test supabase/functions/_shared/maxadz-params.test.ts supabase/functions/maxadz-gen/index.test.ts supabase/functions/maxadz-shim/index.test.ts
+        run: node --experimental-strip-types --test supabase/functions/_shared/maxadz-params.test.ts supabase/functions/maxadz-gen/index.test.ts supabase/functions/maxadz-shim/index.test.ts supabase/functions/maxadz-balance/index.test.ts
       - name: Test MaxAdz embedded login security (offline)
         run: node --test tools/test-maxadz-site-login.mjs
+      - name: Test MaxAdz BIND_PHONE Python tooling (offline)
+        run: python3 -m unittest tools/test_maxadz_bind_phone.py
+      - name: Test MaxAdz CSV import UI wiring and form order (offline)
+        run: node --test tools/test-maxadz-import-ui.mjs tools/test-maxadz-recovery-ui.mjs tools/test-maxadz-balance-ui.mjs
       - name: Build and test the exact one-file deployment artifact
         run: |
           bash tools/build-maxadz-gen.sh
           MAXADZ_GEN_BUNDLE="$PWD/.cache/maxadz-gen.mjs" node --experimental-strip-types --test supabase/functions/maxadz-gen/index.test.ts
+          bash tools/build-maxadz-balance.sh
+          MAXADZ_BALANCE_BUNDLE="$PWD/.cache/maxadz-balance.mjs" MAXADZ_SHIM_BUNDLE="$PWD/.cache/maxadz-shim.mjs" node --experimental-strip-types --test supabase/functions/maxadz-balance/index.test.ts supabase/functions/maxadz-shim/index.test.ts
 
   maxadz-import-regression:
     name: MaxAdz verified account import tests
@@ -94,7 +100,10 @@ jobs:
         run: |
           node tools/test-maxadz-import.mjs
           node tools/test-maxadz-import.mjs --hosted-schema
+          node tools/test-maxadz-import-admin.mjs
+          node tools/test-maxadz-import-admin.mjs --hosted-schema
           node tools/test-maxadz-credit.mjs
+          node tools/test-maxadz-records.mjs
       - name: Test credential privacy and one-attempt provider verification (mocked)
         run: node --experimental-strip-types --test supabase/functions/maxadz-import-worker/index.test.ts
 
@@ -229,6 +238,17 @@ jobs:
               assert int(report.attrib['tests']) >= minimum, report.attrib
               assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
               print('Subscription admin regression:', report.attrib)
+          PYTHON
+
+      - name: Verify MaxAdz CSV import and provider form regressions
+        run: |
+          python3 - <<'PYTHON'
+          import xml.etree.ElementTree as ET
+          for name, minimum in [('MaxAdzImportCsvTest', 12), ('MaxAdzImportUiTest', 9), ('MaxAdzAccountsParsingTest', 10)]:
+              report = ET.parse(f'app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.account.{name}.xml').getroot()
+              assert int(report.attrib['tests']) >= minimum, report.attrib
+              assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
+              print('MaxAdz import UI regression:', report.attrib)
           PYTHON
 
       - name: Verify History playback, download and metadata regressions

@@ -17,7 +17,7 @@ const INSUFFICIENT_RE =
   /积分不足|credit\s*insufficient|insufficient\s+(credits?|points?|poin)|(credits?|points?|poin)\s+insufficient|kredit tidak cukup|poin tidak (?:cukup|mencukupi)|not enough (credits?|points?|poin)/i;
 
 const corsHeaders: Record<string, string> = {
-  "X-Flowgen-MaxAdz-Revision": "credit-failover-v3",
+  "X-Flowgen-MaxAdz-Revision": "credit-failover-v4",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -51,17 +51,10 @@ async function restJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) throw new HttpError(`Database ${res.status}: ${text.slice(0, 200)}`, 500);
   return (text ? JSON.parse(text) : null) as T;
 }
-async function patch(table: string, filter: string, body: Record<string, unknown>, returnRows = false) {
+async function patch(table: string, filter: string, body: Record<string, unknown>) {
   return await restJson<unknown[]>(`${table}?${filter}`, {
     method: "PATCH",
-    headers: { Prefer: returnRows ? "return=representation" : "return=minimal" },
-    body: JSON.stringify(body),
-  });
-}
-async function insert<T>(table: string, body: Record<string, unknown>): Promise<T[]> {
-  return await restJson<T[]>(table, {
-    method: "POST",
-    headers: { Prefer: "return=representation" },
+    headers: { Prefer: "return=minimal" },
     body: JSON.stringify(body),
   });
 }
@@ -178,9 +171,11 @@ async function saveTokens(id: number, login: Record<string, unknown>): Promise<v
   await patch("maxadz_accounts", `id=eq.${id}`, {
     access_token: String(login.accessToken ?? ""),
     refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
-    token_expires_at: new Date(Date.now() + ttlMs).toISOString(),
-    status: "active", last_error: null, updated_at: nowIso(),
+    token_expires_at: new Date(Date.now() + ttlMs).toISOString(), updated_at: nowIso(),
   });
+  // A token refresh is not evidence that an ambiguous submit was checked. Do
+  // not clear a quarantine (or a concurrent quarantine) during status polling.
+  await patch("maxadz_accounts", `id=eq.${id}&status=eq.active`, { last_error: "" });
 }
 
 /**
@@ -233,7 +228,7 @@ async function pickAccount(): Promise<MxAccount> {
     "maxadz_accounts?select=*&is_active=eq.true&status=eq.active&order=last_used_at.asc.nullsfirst&limit=1",
   );
   const acc = rows?.[0];
-  if (!acc) throw new HttpError("Belum ada akun MaxAdz aktif. Mintalah admin menambahkan akun di Admin Center → Provider.", 409);
+  if (!acc) throw new HttpError("Tidak ada akun MaxAdz siap. Periksa atau tambahkan akun di Admin Center → Provider; akun yang ditahan perlu dipulihkan admin.", 409);
   await patch("maxadz_accounts", `id=eq.${acc.id}`, {
     last_used_at: nowIso(), use_count: (acc.use_count ?? 0) + 1, updated_at: nowIso(),
   });
@@ -326,8 +321,9 @@ async function userSubmit(caller: Caller, body: Record<string, unknown>): Promis
       if (points < 50) continue; // Release atomically deletes, or drains existing tasks first.
       try {
         const { history_saved, ...submitted } = await submitWithAccount(caller, body, claim.account);
-        uncertain = !history_saved;
-        // Successful submit is NEVER retried, even if post-submit balance fails.
+        // A provider record ID proves acceptance. A database history outage is
+        // not provider uncertainty; never retry or quarantine the whole account.
+        // Skip post-credit retirement when history could not track the task.
         if (history_saved) await verifyCredit(claim).catch(() => {});
         return submitted;
       } catch (e) {
@@ -345,7 +341,7 @@ async function userSubmit(caller: Caller, body: Record<string, unknown>): Promis
   }
   throw new HttpError(verified
     ? "Tidak ada akun MaxAdz siap dengan kredit minimal 50 atau cukup untuk permintaan ini. Tambahkan akun lain."
-    : "Akun MaxAdz sedang dipakai atau saldonya belum dapat diverifikasi. Coba lagi.", verified ? 402 : 503);
+    : "Akun MaxAdz belum siap atau saldo belum terverifikasi. Coba lagi atau periksa Admin Center → Provider.", verified ? 402 : 503);
 }
 
 async function submitWithAccount(caller: Caller, body: Record<string, unknown>, acc: MxAccount) {
