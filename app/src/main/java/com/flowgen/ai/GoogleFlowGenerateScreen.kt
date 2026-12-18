@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -444,6 +447,8 @@ private fun GoogleFlowGenerateContent(
     var videoResolution by remember { mutableStateOf(FlowVideoParams.DEFAULT_RESOLUTION) }
     var videoDurationSel by remember { mutableStateOf(FlowVideoParams.defaultDuration(FlowVideoParams.DEFAULT_MODEL)) }
     var prompt by remember { mutableStateOf("") }
+    /** Menu chip mana yang sedang terbuka di kartu prompt ("" = tertutup). */
+    var chipMenu by remember { mutableStateOf("") }
     val references = remember { mutableStateListOf<Uri>() }
     val referenceNames = remember { mutableStateListOf<String>() }
     // ===== MOTION: video referensi hanya untuk gerakan =====
@@ -721,230 +726,333 @@ private fun GoogleFlowGenerateContent(
                         )
                     }
                 }
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, null, tint = GenerateAccent, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("JENIS GENERATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf(FlowGenerateType.IMAGE, FlowGenerateType.VIDEO, FlowGenerateType.MOTION).forEach { option ->
-                            val selected = type == option
-                            FilterChip(
-                                selected = selected,
-                                onClick = { type = option },
-                                label = { Text(when (option) { FlowGenerateType.IMAGE -> "Generate Image"; FlowGenerateType.VIDEO -> "Generate Video"; FlowGenerateType.MOTION -> "Motion Control" }, fontSize = 9.sp) },
-                                modifier = Modifier.height(26.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                    selectedLabelColor = Color.White,
-                                    labelColor = GenerateMuted
-                                )
-                            )
-                        }
-                    }
-                    if (type == FlowGenerateType.VIDEO) {
-                        CompactSectionLabel("MODE VIDEO")
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            FlowVideoMode.values().forEach { mode ->
-                                FilterChip(
-                                    selected = videoMode == mode,
-                                    onClick = { videoMode = mode },
-                                    label = { Text(mode.label, fontSize = 9.sp) },
-                                    modifier = Modifier.height(24.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                        selectedLabelColor = Color.White,
-                                        labelColor = GenerateMuted
-                                    )
-                                )
-                            }
-                        }
-                        Text(videoMode.hint, color = GenerateMuted, fontSize = 8.sp)
-                    }
-                    if (!isMotion) {
-                        CompactSectionLabel("MODEL")
-                        if (type == FlowGenerateType.VIDEO) {
-                            Text("Omni 1.1 Flash tidak lagi ditawarkan. Default video: Omni 1.2 Flash.", color = GenerateMuted, fontSize = 9.sp)
-                        }
-                        ModelDropdown(
-                            selectedModel = selectedModel,
-                            models = models,
-                            isEnabled = { model ->
-                                type == FlowGenerateType.IMAGE || activeCredit < 0 || FlowVideoParams.minCredit(model) <= activeCredit
-                            },
-                            note = { model ->
-                                if (type == FlowGenerateType.IMAGE) "" else {
-                                    val min = FlowVideoParams.minCredit(model)
-                                    if (activeCredit in 0 until min) "credit kurang (min $min)" else "mulai $min credit"
-                                }
-                            },
-                            onModelSelected = { model ->
-                                if (type == FlowGenerateType.IMAGE) imageModel = model else {
-                                    videoModel = model
-                                    videoResolution = FlowVideoParams.normalizeResolution(model, videoResolution)
-                                    videoDurationSel = FlowVideoParams.normalizeDuration(model, videoDurationSel)
-                                }
-                            }
-                        )
-                    }
-                    CompactSectionLabel("RASIO")
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ratios.forEach { ratio ->
-                            FilterChip(
-                                selected = selectedRatio == ratio,
-                                onClick = { if (type == FlowGenerateType.IMAGE) imageRatio = ratio else videoRatio = ratio },
-                                label = { Text(ratio, fontSize = 9.sp) },
-                                enabled = type == FlowGenerateType.IMAGE || isMotion || videoAffordable,
-                                modifier = Modifier.height(24.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                    selectedLabelColor = Color.White,
-                                    labelColor = GenerateMuted
-                                )
-                            )
-                        }
-                    }
-                    if (type != FlowGenerateType.IMAGE) {
-                        val resList = FlowVideoParams.resolutionsFor(activeVideoModel)
-                        if (isMotion) {
-                            CompactSectionLabel("RESOLUSI")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                resList.forEach { res ->
-                                    val credit = FlowVideoParams.creditPerOutput(
-                                        activeVideoModel, res, FlowVideoParams.MOTION_DURATION, motion = true
-                                    )
-                                    val ok = affordable(activeVideoModel, res, FlowVideoParams.MOTION_DURATION, FlowVideoParams.MOTION_OUTPUT)
-                                    FilterChip(
-                                        selected = videoRes == res,
-                                        onClick = { if (ok) videoResolution = res },
-                                        label = { Text("$res • $credit kredit", fontSize = 8.sp) },
-                                        enabled = ok,
-                                        modifier = Modifier.height(24.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                            selectedLabelColor = Color.White,
-                                            labelColor = GenerateMuted
-                                        )
-                                    )
-                                }
-                            }
-                            CompactSectionLabel("DURASI")
-                            Surface(
-                                color = GenerateAccent.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GenerateAccent.copy(alpha = 0.5f))
+                    // ---- Kartu prompt kecil: referensi + prompt + chip parameter + Generate ----
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GeneratePanel),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GenerateAccent.copy(alpha = 0.45f))
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Baris referensi: tile "+ Referensi" + thumbnail
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    "${FlowVideoParams.MOTION_DURATION} detik",
-                                    Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        } else {
-                            CompactSectionLabel(if (resList.isEmpty()) "DURASI" else "RESOLUSI • DURASI")
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                resList.forEach { res ->
-                                    val ok = affordable(activeVideoModel, res, videoDuration, videoOutput)
-                                    FilterChip(
-                                        selected = videoRes == res,
-                                        onClick = { if (ok) videoResolution = res },
-                                        label = { Text(res, fontSize = 9.sp) },
-                                        enabled = ok,
-                                        modifier = Modifier.height(24.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                            selectedLabelColor = Color.White,
-                                            labelColor = GenerateMuted
-                                        )
-                                    )
-                                }
-                                if (resList.isNotEmpty()) {
-                                    Box(Modifier.size(width = 1.dp, height = 16.dp).background(Color(0xFF3A3A42)))
-                                }
-                                FlowVideoParams.durationsFor(activeVideoModel).forEach { duration ->
-                                    val ok = affordable(activeVideoModel, videoRes, duration, videoOutput)
-                                    FilterChip(
-                                        selected = videoDuration == duration,
-                                        onClick = { if (ok) videoDurationSel = duration },
-                                        label = { Text("${duration}s", fontSize = 9.sp) },
-                                        enabled = ok,
-                                        modifier = Modifier.height(24.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                            selectedLabelColor = Color.White,
-                                            labelColor = GenerateMuted
-                                        )
-                                    )
-                                }
-                                Text(
-                                    if (FlowVideoParams.isVeo(activeVideoModel)) "Veo: tanpa resolusi" else "khusus Omni",
-                                    color = GenerateMuted, fontSize = 8.sp
-                                )
-                            }
-                        }
-                    }
-                    if (!isMotion) {
-                        CompactSectionLabel("OUTPUT")
-                        val selectedOutput = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            (1..4).forEach { output ->
-                                val ok = type == FlowGenerateType.IMAGE || (output in FlowVideoParams.outputsFor(false) &&
-                                    affordable(activeVideoModel, videoRes, videoDuration, output))
-                                FilterChip(
-                                    selected = selectedOutput == output,
-                                    onClick = {
-                                        if (!ok) return@FilterChip
-                                        if (type == FlowGenerateType.IMAGE) imageOutput = output else videoOutput = output
-                                    },
-                                    label = { Text(output.toString(), fontSize = 9.sp) },
-                                    enabled = ok,
-                                    modifier = Modifier.height(24.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                        selectedLabelColor = Color.White,
-                                        labelColor = GenerateMuted
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    if (type != FlowGenerateType.IMAGE) {
-                        Surface(color = Color(0xFF241A1B), shape = RoundedCornerShape(8.dp)) {
-                            Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(durationInfo, color = Color(0xFFFFC4C6), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                                if (isMotion) {
-                                    if (activeCredit >= 0 && !videoAffordable) {
-                                        Text("Credit tidak cukup. Minimum 10 kredit untuk 360p.", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                if (!isMotion && !framesMode) {
+                                    Column(
+                                        Modifier.size(56.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                                            .clickable { referencePicker.launch(arrayOf("image/*")) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Default.Add, "Tambah referensi", tint = GenerateMuted, modifier = Modifier.size(15.dp))
+                                        Text("Referensi", color = GenerateMuted, fontSize = 7.sp)
                                     }
-                                } else {
-                                    if (activeCredit >= 0 && !videoAffordable) {
-                                        Text("Credit akun tidak cukup untuk video apa pun (min ${FlowVideoParams.modelsFor(false).minOf { FlowVideoParams.minCredit(it) }}).", color = Color(0xFFFF7779), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                }
+                                referenceNames.forEachIndexed { index, name ->
+                                    Box(Modifier.size(56.dp)) {
+                                        Box(
+                                            Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                                        ) {
+                                            RefThumb(references.getOrNull(index))
+                                            val refTags = FlowReferenceTags.tags(context, references.toList(), referenceNames.toList())
+                                            Box(
+                                                Modifier.align(Alignment.BottomStart)
+                                                    .background(Color.Black.copy(alpha = 0.6f))
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(refTags.getOrNull(index) ?: "@image${index + 1}", color = GenerateAccent, fontSize = 7.sp, fontWeight = FontWeight.Black)
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.align(Alignment.TopEnd).size(18.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color.Black.copy(alpha = 0.72f))
+                                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                                                .clickable {
+                                                    references.removeAt(index)
+                                                    referenceNames.removeAt(index)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Close, "Hapus referensi ${index + 1}", tint = Color.White, modifier = Modifier.size(11.dp))
+                                        }
                                     }
-                                    Text(
-                                        "Credit usage: " + FlowVideoParams.MODELS.joinToString(" • ") { model ->
-                                            val combos = FlowVideoParams.resolutionsFor(model).ifEmpty { listOf("") }.flatMap { resolution ->
-                                                FlowVideoParams.durationsFor(model).map { duration ->
-                                                    (if (resolution.isNotBlank()) "$resolution " else "") + "${duration}s=" +
-                                                        FlowVideoParams.creditPerOutput(model, resolution, duration)
+                                }
+                            }
+                            if (referenceNames.isNotEmpty()) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val refTags = FlowReferenceTags.tags(context, references.toList(), referenceNames.toList())
+                                    referenceNames.forEachIndexed { index, name ->
+                                        val tag = refTags.getOrNull(index) ?: "@image${index + 1}"
+                                        FilterChip(
+                                            selected = prompt.contains(tag, ignoreCase = true),
+                                            onClick = { prompt = if (prompt.isBlank()) tag else prompt.trimEnd() + " " + tag },
+                                            label = { Text("$tag • ${name.take(14)}", fontSize = 9.sp) },
+                                            modifier = Modifier.height(24.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
+                                                selectedLabelColor = Color.White,
+                                                labelColor = GenerateMuted
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Prompt", fontSize = 10.sp) },
+                        placeholder = { Text(if (isMotion) "Tulis instruksi tambahan untuk gerakan..." else "Tulis instruksi gambar atau video...", fontSize = 10.sp) },
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                        minLines = 2,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                            // Pemisah
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
+                            // Baris bawah: chip parameter + counter
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box {
+                                        FlowMiniChip(text = "Akun • ${'$'}{if (activeCredit >= 0) activeCredit else "—"}") { chipMenu = "akun" }
+                                        DropdownMenu(expanded = chipMenu == "akun", onDismissRequest = { chipMenu = "" }) {
+                                            savedAccounts.forEach { a ->
+                                                DropdownMenuItem(
+                                                    text = { Text((a.email.ifBlank { "Akun #${'$'}{a.slot + 1}" }) + " • Credit " + (a.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") + if (a.slot == selectedAccounts.firstOrNull()) "  ✓" else ""), fontSize = 10.sp, color = if (a.slot == selectedAccounts.firstOrNull()) GenerateAccent else Color.White) },
+                                                    onClick = { selectedAccounts.clear(); selectedAccounts.add(a.slot); chipMenu = "" }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        FlowMiniChip(text = when (type) { FlowGenerateType.IMAGE -> "Gambar"; FlowGenerateType.VIDEO -> "Video"; FlowGenerateType.MOTION -> "Motion" }) { chipMenu = "jenis" }
+                                        DropdownMenu(expanded = chipMenu == "jenis", onDismissRequest = { chipMenu = "" }) {
+                                            listOf(FlowGenerateType.IMAGE to "Generate Image", FlowGenerateType.VIDEO to "Generate Video", FlowGenerateType.MOTION to "Motion Control").forEach { (t, label) ->
+                                                DropdownMenuItem(
+                                                    text = { Text(label + if (t == type) "  ✓" else "", fontSize = 10.sp, color = if (t == type) GenerateAccent else Color.White) },
+                                                    onClick = { type = t; chipMenu = "" }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        FlowMiniChip(text = selectedModel.take(16)) { chipMenu = "model" }
+                                        DropdownMenu(expanded = chipMenu == "model", onDismissRequest = { chipMenu = "" }) {
+                                            models.forEach { m ->
+                                                val en = type == FlowGenerateType.IMAGE || activeCredit < 0 || FlowVideoParams.minCredit(m) <= activeCredit
+                                                DropdownMenuItem(
+                                                    text = { Text(m + if (m == selectedModel) "  ✓" else "", fontSize = 10.sp, color = if (!en) GenerateMuted else if (m == selectedModel) GenerateAccent else Color.White) },
+                                                    enabled = en,
+                                                    onClick = {
+                                                        if (type == FlowGenerateType.IMAGE) imageModel = m else {
+                                                            videoModel = m
+                                                            videoResolution = FlowVideoParams.normalizeResolution(m, videoResolution)
+                                                            videoDurationSel = FlowVideoParams.normalizeDuration(m, videoDurationSel)
+                                                        }
+                                                        chipMenu = ""
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        FlowMiniChip(text = if (type == FlowGenerateType.IMAGE) selectedRatio else "${'$'}{selectedRatio} · ${'$'}{videoRes}") { chipMenu = "spec" }
+                                        DropdownMenu(expanded = chipMenu == "spec", onDismissRequest = { chipMenu = "" }) {
+                                            ratios.forEach { r ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Rasio $r" + if (r == selectedRatio) "  ✓" else "", fontSize = 10.sp, color = if (r == selectedRatio) GenerateAccent else Color.White) },
+                                                    onClick = {
+                                                        if (type == FlowGenerateType.IMAGE) imageRatio = r else videoRatio = r
+                                                        chipMenu = ""
+                                                    }
+                                                )
+                                            }
+                                            if (type != FlowGenerateType.IMAGE) {
+                                                FlowVideoParams.resolutionsFor(activeVideoModel).forEach { res ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("Res $res" + if (res == videoRes) "  ✓" else "", fontSize = 10.sp, color = if (res == videoRes) GenerateAccent else Color.White) },
+                                                        onClick = { videoResolution = res; chipMenu = "" }
+                                                    )
                                                 }
                                             }
-                                            model.replaceFirstChar { it.uppercase() } + " (" + combos.joinToString(", ") + ")"
-                                        },
-                                        color = GenerateMuted, fontSize = 8.sp
-                                    )
+                                        }
+                                    }
+                                    if (type != FlowGenerateType.IMAGE) {
+                                        Box {
+                                            FlowMiniChip(text = "${'$'}{videoDuration}s") { chipMenu = "dur" }
+                                            DropdownMenu(expanded = chipMenu == "dur", onDismissRequest = { chipMenu = "" }) {
+                                                FlowVideoParams.durationsFor(activeVideoModel).forEach { d ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("$d detik" + if (d == videoDuration) "  ✓" else "", fontSize = 10.sp, color = if (d == videoDuration) GenerateAccent else Color.White) },
+                                                        onClick = { videoDurationSel = d; chipMenu = "" }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Box {
+                                            FlowMiniChip(text = "×${'$'}{if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}") { chipMenu = "out" }
+                                            DropdownMenu(expanded = chipMenu == "out", onDismissRequest = { chipMenu = "" }) {
+                                                (1..4).forEach { o ->
+                                                    val cur = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
+                                                    DropdownMenuItem(
+                                                        text = { Text("×$o" + if (o == cur) "  ✓" else "", fontSize = 10.sp, color = if (o == cur) GenerateAccent else Color.White) },
+                                                        onClick = {
+                                                            if (type == FlowGenerateType.IMAGE) imageOutput = o else videoOutput = o
+                                                            chipMenu = ""
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    FlowMiniChip(text = "@ Ref ${'$'}{referenceNames.size}")
                                 }
+                                Spacer(Modifier.width(6.dp))
+                                Text("${'$'}{prompt.length} karakter", color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+
+            Button(
+                onClick = {
+                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
+                    val selectedAccountCredit = selectedAccount?.creditNumber ?: -1
+                    if (type != FlowGenerateType.IMAGE && selectedAccountCredit in 0 until requiredCredit) {
+                        val selection = if (isMotion) "$videoRes • $videoDuration detik" else "$videoModel × $videoOutput"
+                        val suggestion = if (isMotion && videoRes == "720p" && selectedAccountCredit >= 10) {
+                            "Pilih 360p atau akun lain."
+                        } else if (isMotion) {
+                            "Pilih akun lain."
+                        } else {
+                            "Pilih model/output lain."
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            "Credit tidak cukup ($selectedAccountCredit < $requiredCredit untuk $selection). $suggestion",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        return@Button
+                    }
+                    if (framesMode && frameStartUri == null) {
+                        android.widget.Toast.makeText(context, "Pilih FRAME AWAL dulu untuk mode Frame Awal–Akhir.", android.widget.Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
+                    val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
+                    val newTaskId = java.util.UUID.randomUUID().toString()
+                    fun buildTask(taskRefs: List<Uri>, taskRefNames: List<String>, taskPrompt: String, motionAudio: String, motionSafe: String = ""): String = JSONObject()
+                        .put("taskId", newTaskId)
+                        .put("type", if (type == FlowGenerateType.MOTION) FlowGenerateType.VIDEO.name else type.name)
+                        .put("motion", type == FlowGenerateType.MOTION)
+                        .put("motionAudio", motionAudio)
+                        .put("motionSafePrompt", motionSafe)
+                        .put("model", selectedModel)
+                        .put("ratio", selectedRatio)
+                        .put("output", when {
+                            type == FlowGenerateType.IMAGE -> imageOutput
+                            isMotion -> FlowVideoParams.MOTION_OUTPUT
+                            else -> videoOutput
+                        })
+                        .put("duration", if (type != FlowGenerateType.IMAGE) videoDuration.toString() else "")
+                        .put("videoMode", when (type) { FlowGenerateType.VIDEO -> videoMode.code; FlowGenerateType.MOTION -> FlowVideoMode.INGREDIENTS.code; else -> "" })
+                        .put("resolution", if (type != FlowGenerateType.IMAGE) videoRes else "")
+                        .put("credits", if (type != FlowGenerateType.IMAGE) videoCreditTotal else 0)
+                        .put("frameRoles", JSONArray(if (framesMode) listOfNotNull(frameStartUri?.let { "start" }, frameEndUri?.let { "end" }) else emptyList<String>()))
+                        .put("prompt", taskPrompt)
+                        .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
+                        .put("accountSlot", selectedAccount?.slot ?: -1)
+                        .put("references", JSONArray(taskRefs.map { it.toString() }))
+                        .put("referenceNames", JSONArray(taskRefNames))
+                        .toString()
+                    if (type == FlowGenerateType.MOTION) {
+                        val source = motionUri
+                        if (source == null) {
+                            android.widget.Toast.makeText(context, "Pilih VIDEO GERAKAN dulu untuk Motion Control.", android.widget.Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val imgIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                        val imgUris = imgIdx.map { references[it] }
+                        val imgNames = imgIdx.map { referenceNames[it] }
+                        val location = if (imgIdx.isNotEmpty()) motionLocation else FlowMotion.Location.VIDEO
+                        val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
+                        // Timeline per detik (beat user, opsional) + sinkronisasi durasi klip —
+                        // membuat Flow mengikuti gerakan referensi detik demi detik.
+                        val clipSec = ((if (motionLengthMs > 0L) motionLengthMs else videoDuration * 1000L) / 1000L)
+                            .toInt().coerceAtLeast(1)
+                        val timeline = FlowMotion.timelinePrompt(clipSec, motionBeats.lines())
+                        val finalPrompt = (prompt.trim() + " " + timeline + " " + directive).trim()
+                        val keepAudio = motionKeepAudio
+                        val cutStart = motionStartMs
+                        val cutLen = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                        // Pakai potongan dari tombol POTONG VIDEO bila rentangnya sama; selain itu potong otomatis.
+                        val ready = motionCut?.takeIf {
+                            it.source == source && kotlin.math.abs(it.requestedStartMs - cutStart) < 50L &&
+                                kotlin.math.abs(it.requestedLengthMs - cutLen) < 50L
+                        }
+                        motionPreparing = true
+                        motionCutProgress = 0f
+                        scope.launch {
+                            val prepared = if (ready != null) Result.success(ready) else runCatching {
+                                FlowMotion.prepare(context, source, cutStart, cutLen, newTaskId) { p -> motionCutProgress = p }
+                            }
+                            prepared.onSuccess { p -> motionCut = p }
+                            motionPreparing = false
+                            prepared.onSuccess { p ->
+                                if (keepAudio && p.audioPath.isBlank()) {
+                                    android.widget.Toast.makeText(context, "Video gerakan tidak punya audio yang bisa disalin — hasil memakai audio Flow.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                                // Video gerakan (tanpa audio) = @video1; foto karakter = @image1…
+                                onStartGoogleFlowGeneration(
+                                    accountRef,
+                                    buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "",
+                                        FlowMotion.safePrompt(imgIdx.indices.map { "@image${it + 1}" }, location))
+                                )
+                            }.onFailure { e ->
+                                android.widget.Toast.makeText(context, "Gagal menyiapkan video gerakan: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
                             }
                         }
-                    } else {
-                        Text(durationInfo, color = GenerateMuted, fontSize = 9.sp)
+                        return@Button
                     }
+                    // Hanya foto: video (mp4) khusus Generate Motion.
+                    val imageRefIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else imageRefIdx.map { references[it] }
+                    val taskRefNames: List<String> = if (framesMode) {
+                        listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
+                    } else imageRefIdx.map { referenceNames[it] }
+                    onStartGoogleFlowGeneration(accountRef, buildTask(taskRefs, taskRefNames, prompt.trim(), ""))
+                },
+                enabled = selectedAccounts.isNotEmpty() && !motionPreparing &&
+                    (if (type == FlowGenerateType.MOTION) motionUri != null else prompt.isNotBlank()),
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent, disabledContainerColor = Color(0xFF633035)),
+                shape = RoundedCornerShape(9.dp)
+            ) {
+                if (motionPreparing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.size(6.dp))
+                    Text("MEMOTONG VIDEO GERAKAN… " + (motionCutProgress.coerceIn(0f, 1f) * 100).toInt() + "%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION CONTROL" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (isMotion) "MOTION CONTROL" else "REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    if (type == FlowGenerateType.MOTION) {
+            }
+                        }
+                    }
+                    Text(durationInfo, color = GenerateMuted, fontSize = 8.sp)
+                    if (isMotion) {
                         MotionSlotRow(
                             name = motionName,
                             onPick = { motionPicker.launch(arrayOf("video/*")) },
@@ -1090,7 +1198,8 @@ private fun GoogleFlowGenerateContent(
                                 else "Tambahkan FOTO KARAKTER dulu untuk memakai latar dari gambar",
                             onCheck = { motionLocation = FlowMotion.Location.IMAGE }
                         )
-                    } else if (framesMode) {
+                    }
+                    if (framesMode) {
                         FrameSlotRow(
                             label = "FRAME AWAL",
                             required = true,
@@ -1105,192 +1214,7 @@ private fun GoogleFlowGenerateContent(
                             onPick = { frameEndPicker.launch(arrayOf("image/*")) },
                             onClear = { frameEndUri = null; frameEndName = "" }
                         )
-                    } else {
-                    Button(
-                        onClick = { referencePicker.launch(arrayOf("image/*")) },
-                        modifier = Modifier.fillMaxWidth().height(32.dp),
-                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.size(5.dp))
-                        Text("UPLOAD IMAGE REFERENSI", fontSize = 9.sp)
                     }
-                    if (referenceNames.isNotEmpty()) {
-                        referenceNames.forEachIndexed { index, name ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Image, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.size(5.dp))
-                                Text(name, color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                                TextButton(onClick = {
-                                    references.removeAt(index)
-                                    referenceNames.removeAt(index)
-                                }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
-                            }
-                        }
-                        Text("SISIPKAN PENANDA REFERENSI", color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val refTags = FlowReferenceTags.tags(context, references.toList(), referenceNames.toList())
-                            referenceNames.forEachIndexed { index, name ->
-                                val tag = refTags.getOrNull(index) ?: "@image${index + 1}"
-                                FilterChip(
-                                    selected = prompt.contains(tag, ignoreCase = true),
-                                    onClick = {
-                                        prompt = if (prompt.isBlank()) tag else prompt.trimEnd() + " " + tag
-                                    },
-                                    label = { Text("$tag • ${name.take(14)}", fontSize = 9.sp) },
-                                    modifier = Modifier.height(24.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GenerateAccent.copy(alpha = 0.2f),
-                                        selectedLabelColor = Color.White,
-                                        labelColor = GenerateMuted
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    }
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Prompt", fontSize = 10.sp) },
-                        placeholder = { Text(if (isMotion) "Tulis instruksi tambahan untuk gerakan..." else "Tulis instruksi gambar atau video...", fontSize = 10.sp) },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                        minLines = 2,
-                        maxLines = 5,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 8.sp, modifier = Modifier.align(Alignment.End))
-                }
-            Button(
-                onClick = {
-                    val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
-                    val selectedAccountCredit = selectedAccount?.creditNumber ?: -1
-                    if (type != FlowGenerateType.IMAGE && selectedAccountCredit in 0 until requiredCredit) {
-                        val selection = if (isMotion) "$videoRes • $videoDuration detik" else "$videoModel × $videoOutput"
-                        val suggestion = if (isMotion && videoRes == "720p" && selectedAccountCredit >= 10) {
-                            "Pilih 360p atau akun lain."
-                        } else if (isMotion) {
-                            "Pilih akun lain."
-                        } else {
-                            "Pilih model/output lain."
-                        }
-                        android.widget.Toast.makeText(
-                            context,
-                            "Credit tidak cukup ($selectedAccountCredit < $requiredCredit untuk $selection). $suggestion",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        return@Button
-                    }
-                    if (framesMode && frameStartUri == null) {
-                        android.widget.Toast.makeText(context, "Pilih FRAME AWAL dulu untuk mode Frame Awal–Akhir.", android.widget.Toast.LENGTH_LONG).show()
-                        return@Button
-                    }
-                    val accountRef = selectedAccount?.let { "slot:${it.slot}" }.orEmpty()
-                    val newTaskId = java.util.UUID.randomUUID().toString()
-                    fun buildTask(taskRefs: List<Uri>, taskRefNames: List<String>, taskPrompt: String, motionAudio: String, motionSafe: String = ""): String = JSONObject()
-                        .put("taskId", newTaskId)
-                        .put("type", if (type == FlowGenerateType.MOTION) FlowGenerateType.VIDEO.name else type.name)
-                        .put("motion", type == FlowGenerateType.MOTION)
-                        .put("motionAudio", motionAudio)
-                        .put("motionSafePrompt", motionSafe)
-                        .put("model", selectedModel)
-                        .put("ratio", selectedRatio)
-                        .put("output", when {
-                            type == FlowGenerateType.IMAGE -> imageOutput
-                            isMotion -> FlowVideoParams.MOTION_OUTPUT
-                            else -> videoOutput
-                        })
-                        .put("duration", if (type != FlowGenerateType.IMAGE) videoDuration.toString() else "")
-                        .put("videoMode", when (type) { FlowGenerateType.VIDEO -> videoMode.code; FlowGenerateType.MOTION -> FlowVideoMode.INGREDIENTS.code; else -> "" })
-                        .put("resolution", if (type != FlowGenerateType.IMAGE) videoRes else "")
-                        .put("credits", if (type != FlowGenerateType.IMAGE) videoCreditTotal else 0)
-                        .put("frameRoles", JSONArray(if (framesMode) listOfNotNull(frameStartUri?.let { "start" }, frameEndUri?.let { "end" }) else emptyList<String>()))
-                        .put("prompt", taskPrompt)
-                        .put("account", selectedAccount?.let { it.email.ifBlank { "Akun #${it.slot + 1}" } }.orEmpty())
-                        .put("accountSlot", selectedAccount?.slot ?: -1)
-                        .put("references", JSONArray(taskRefs.map { it.toString() }))
-                        .put("referenceNames", JSONArray(taskRefNames))
-                        .toString()
-                    if (type == FlowGenerateType.MOTION) {
-                        val source = motionUri
-                        if (source == null) {
-                            android.widget.Toast.makeText(context, "Pilih VIDEO GERAKAN dulu untuk Motion Control.", android.widget.Toast.LENGTH_LONG).show()
-                            return@Button
-                        }
-                        val imgIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
-                        val imgUris = imgIdx.map { references[it] }
-                        val imgNames = imgIdx.map { referenceNames[it] }
-                        val location = if (imgIdx.isNotEmpty()) motionLocation else FlowMotion.Location.VIDEO
-                        val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
-                        // Timeline per detik (beat user, opsional) + sinkronisasi durasi klip —
-                        // membuat Flow mengikuti gerakan referensi detik demi detik.
-                        val clipSec = ((if (motionLengthMs > 0L) motionLengthMs else videoDuration * 1000L) / 1000L)
-                            .toInt().coerceAtLeast(1)
-                        val timeline = FlowMotion.timelinePrompt(clipSec, motionBeats.lines())
-                        val finalPrompt = (prompt.trim() + " " + timeline + " " + directive).trim()
-                        val keepAudio = motionKeepAudio
-                        val cutStart = motionStartMs
-                        val cutLen = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
-                        // Pakai potongan dari tombol POTONG VIDEO bila rentangnya sama; selain itu potong otomatis.
-                        val ready = motionCut?.takeIf {
-                            it.source == source && kotlin.math.abs(it.requestedStartMs - cutStart) < 50L &&
-                                kotlin.math.abs(it.requestedLengthMs - cutLen) < 50L
-                        }
-                        motionPreparing = true
-                        motionCutProgress = 0f
-                        scope.launch {
-                            val prepared = if (ready != null) Result.success(ready) else runCatching {
-                                FlowMotion.prepare(context, source, cutStart, cutLen, newTaskId) { p -> motionCutProgress = p }
-                            }
-                            prepared.onSuccess { p -> motionCut = p }
-                            motionPreparing = false
-                            prepared.onSuccess { p ->
-                                if (keepAudio && p.audioPath.isBlank()) {
-                                    android.widget.Toast.makeText(context, "Video gerakan tidak punya audio yang bisa disalin — hasil memakai audio Flow.", android.widget.Toast.LENGTH_LONG).show()
-                                }
-                                // Video gerakan (tanpa audio) = @video1; foto karakter = @image1…
-                                onStartGoogleFlowGeneration(
-                                    accountRef,
-                                    buildTask(listOf(p.videoUri) + imgUris, listOf(p.videoName) + imgNames, finalPrompt, if (keepAudio) p.audioPath else "",
-                                        FlowMotion.safePrompt(imgIdx.indices.map { "@image${it + 1}" }, location))
-                                )
-                            }.onFailure { e ->
-                                android.widget.Toast.makeText(context, "Gagal menyiapkan video gerakan: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }
-                        return@Button
-                    }
-                    // Hanya foto: video (mp4) khusus Generate Motion.
-                    val imageRefIdx = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
-                    val taskRefs: List<Uri> = if (framesMode) listOfNotNull(frameStartUri, frameEndUri) else imageRefIdx.map { references[it] }
-                    val taskRefNames: List<String> = if (framesMode) {
-                        listOfNotNull(frameStartUri?.let { frameStartName }, frameEndUri?.let { frameEndName })
-                    } else imageRefIdx.map { referenceNames[it] }
-                    onStartGoogleFlowGeneration(accountRef, buildTask(taskRefs, taskRefNames, prompt.trim(), ""))
-                },
-                enabled = selectedAccounts.isNotEmpty() && !motionPreparing &&
-                    (if (type == FlowGenerateType.MOTION) motionUri != null else prompt.isNotBlank()),
-                modifier = Modifier.fillMaxWidth().height(38.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent, disabledContainerColor = Color(0xFF633035)),
-                shape = RoundedCornerShape(9.dp)
-            ) {
-                if (motionPreparing) {
-                    CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.size(6.dp))
-                    Text("MEMOTONG VIDEO GERAKAN… " + (motionCutProgress.coerceIn(0f, 1f) * 100).toInt() + "%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                } else {
-                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION CONTROL" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
                 }
             }
@@ -1454,6 +1378,49 @@ private fun GenerateInfoCard(title: String, description: String) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             Text(description, color = GenerateMuted, fontSize = 10.sp)
+        }
+    }
+}
+
+/** Chip kecil pada baris bawah kartu prompt Google Flow. */
+@Composable
+private fun FlowMiniChip(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF292930))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(text, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Thumbnail foto referensi lokal (decode di IO, versi kecil). */
+@Composable
+private fun RefThumb(uri: Uri?) {
+    val context = LocalContext.current
+    val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, uri) {
+        value = if (uri == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeStream(ins, null, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    if (maxDim <= 0) return@runCatching null
+                    val sample = maxOf(1, Integer.highestOneBit(maxDim / 112))
+                    context.contentResolver.openInputStream(uri)?.use { ins2 ->
+                        android.graphics.BitmapFactory.decodeStream(ins2, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+    if (bmp != null) {
+        Image(bmp!!.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    } else {
+        Box(Modifier.fillMaxSize().background(Color(0xFF292930)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Image, null, tint = GenerateMuted, modifier = Modifier.size(18.dp))
         }
     }
 }
