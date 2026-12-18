@@ -729,6 +729,171 @@ private fun GoogleFlowGenerateContent(
                         )
                     }
                 }
+                    Text(durationInfo, color = GenerateMuted, fontSize = 8.sp)
+                    if (isMotion) {
+                        MotionSlotRow(
+                            name = motionName,
+                            onPick = { motionPicker.launch(arrayOf("video/mp4")) },
+                            onClear = { motionUri = null; motionName = ""; motionStartMs = 0L; motionLengthMs = 0L }
+                        )
+                        val urlService = MotionUrlSource.detect(MotionUrlSource.extractUrl(motionUrl))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = motionUrl,
+                                onValueChange = { motionUrl = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                placeholder = { Text("…atau tempel link TikTok / Facebook", fontSize = 9.sp) },
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            Spacer(Modifier.size(5.dp))
+                            Button(
+                                onClick = { motionUrlDownloading = MotionUrlSource.extractUrl(motionUrl) },
+                                enabled = urlService != null && motionUrlDownloading == null,
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent),
+                                shape = RoundedCornerShape(8.dp)
+                            ) { Text("UNDUH", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        if (motionUrl.isNotBlank() && urlService == null) {
+                            Text("Link tidak dikenali — gunakan URL https://", color = Color(0xFFFF7779), fontSize = 7.sp)
+                        }
+                        motionUrlDownloading?.let { u ->
+                            MotionUrlDownloadDialog(
+                                url = u,
+                                // Browser layanan hanya terlihat untuk Admin/Owner dengan mode inspeksi ON;
+                                // selain itu seluruh proses di balik layar (hanya loading).
+                                showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
+                                onDone = { uri, name ->
+                                    motionUri = uri
+                                    motionName = name
+                                    motionStartMs = 0L
+                                    motionLengthMs = 0L
+                                    motionUrlDownloading = null
+                                    motionUrl = ""
+                                    android.widget.Toast.makeText(context, "Video berhasil diunduh.", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                onCancel = { motionUrlDownloading = null }
+                            )
+                        }
+                        // Panel potong SELALU tampil di Motion (placeholder bila video belum ada).
+                        MotionTrimPanel(
+                            uri = motionUri,
+                            maxLengthMs = videoDuration * 1000L,
+                            cut = motionCut,
+                            cutting = motionPreparing,
+                            cutProgress = motionCutProgress,
+                            onCut = cut@{
+                                val src = motionUri ?: return@cut
+                                if (motionPreparing) return@cut
+                                val st = motionStartMs
+                                val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                                motionPreparing = true
+                                motionCutProgress = 0f
+                                scope.launch {
+                                    val res = runCatching {
+                                        FlowMotion.prepare(context, src, st, len, "cut") { p -> motionCutProgress = p }
+                                    }
+                                    motionPreparing = false
+                                    res.onSuccess { p -> motionCut = p }.onFailure { e ->
+                                        android.widget.Toast.makeText(context, "Gagal memotong video: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        ) { s0, len ->
+                            motionStartMs = s0
+                            motionLengthMs = len
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("TEMPEL SUARA ASLI KE HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text(if (motionKeepAudio) "Audio video referensi menggantikan audio hasil Flow" else "Audio hasil Flow dipertahankan", color = GenerateMuted, fontSize = 8.sp)
+                            }
+                            Switch(
+                                checked = motionKeepAudio,
+                                onCheckedChange = { motionKeepAudio = it },
+                                modifier = Modifier.height(22.dp),
+                                colors = SwitchDefaults.colors(checkedTrackColor = GenerateAccent)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = motionBeats,
+                            onValueChange = { motionBeats = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("DETAIL GERAKAN PER DETIK (OPSIONAL)", fontSize = 9.sp) },
+                            placeholder = {
+                                Text(
+                                    "satu baris per detik/beat, mis.:\nberdiri tegak\nangkat tangan kanan\nputar badan ke kiri",
+                                    fontSize = 9.sp
+                                )
+                            },
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                            minLines = 2,
+                            maxLines = 6,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        Text("Satu baris per beat. Rentang waktu opsional: 0-2s: …", color = GenerateMuted, fontSize = 8.sp)
+                        Button(
+                            onClick = { imageReferencePicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth().height(30.dp),
+                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.size(5.dp))
+                            Text("FOTO KARAKTER (OPSIONAL)", fontSize = 9.sp)
+                        }
+                        val motionImages = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
+                        motionImages.forEachIndexed { n, index ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Image, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.size(5.dp))
+                                Text("@image${n + 1} • " + referenceNames[index], color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(onClick = {
+                                    references.removeAt(index)
+                                    referenceNames.removeAt(index)
+                                }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
+                            }
+                        }
+                        val hasMotionImage = motionImages.isNotEmpty()
+                        val effectiveLocation = if (hasMotionImage) motionLocation else FlowMotion.Location.VIDEO
+                        Text("LOKASI / LATAR HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        MotionLocationCheck(
+                            checked = effectiveLocation == FlowMotion.Location.VIDEO,
+                            enabled = true,
+                            title = "Lokasi dari VIDEO",
+                            desc = "Karakter dipindah ke latar, lingkungan & cahaya video gerakan",
+                            onCheck = { motionLocation = FlowMotion.Location.VIDEO }
+                        )
+                        MotionLocationCheck(
+                            checked = effectiveLocation == FlowMotion.Location.IMAGE,
+                            enabled = hasMotionImage,
+                            title = "Lokasi dari GAMBAR",
+                            desc = if (hasMotionImage) "Latar foto karakter (@image1) dipertahankan, hanya gerakan dari video"
+                                else "Tambahkan FOTO KARAKTER dulu untuk memakai latar dari gambar",
+                            onCheck = { motionLocation = FlowMotion.Location.IMAGE }
+                        )
+                    }
+                    if (framesMode) {
+                        FrameSlotRow(
+                            label = "FRAME AWAL",
+                            required = true,
+                            name = frameStartName,
+                            onPick = { frameStartPicker.launch(arrayOf("image/*")) },
+                            onClear = { frameStartUri = null; frameStartName = "" }
+                        )
+                        FrameSlotRow(
+                            label = "FRAME AKHIR",
+                            required = false,
+                            name = frameEndName,
+                            onPick = { frameEndPicker.launch(arrayOf("image/*")) },
+                            onClear = { frameEndUri = null; frameEndName = "" }
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
                     // ---- Kartu prompt kecil: referensi + prompt + chip parameter + Generate ----
                     Card(
                         colors = CardDefaults.cardColors(containerColor = GeneratePanel),
@@ -915,7 +1080,9 @@ private fun GoogleFlowGenerateContent(
                                         Box {
                                             FlowMiniChip(text = "×${if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}") { chipMenu = "out" }
                                             DropdownMenu(expanded = chipMenu == "out", onDismissRequest = { chipMenu = "" }) {
-                                                (1..4).forEach { o ->
+                                                // Gambar boleh sampai x4; video & motion hanya x1.
+                                                val outRange = if (type == FlowGenerateType.IMAGE) (1..4) else (1..1)
+                                                outRange.forEach { o ->
                                                     val cur = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
                                                     DropdownMenuItem(
                                                         text = { Text("×$o" + if (o == cur) "  ✓" else "", fontSize = 10.sp, color = if (o == cur) GenerateAccent else Color.White) },
@@ -1060,171 +1227,6 @@ private fun GoogleFlowGenerateContent(
             }
                         }
                     }
-                    Text(durationInfo, color = GenerateMuted, fontSize = 8.sp)
-                    if (isMotion) {
-                        MotionSlotRow(
-                            name = motionName,
-                            onPick = { motionPicker.launch(arrayOf("video/*")) },
-                            onClear = { motionUri = null; motionName = ""; motionStartMs = 0L; motionLengthMs = 0L }
-                        )
-                        val urlService = MotionUrlSource.detect(MotionUrlSource.extractUrl(motionUrl))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = motionUrl,
-                                onValueChange = { motionUrl = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                placeholder = { Text("…atau tempel link TikTok / Facebook", fontSize = 9.sp) },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            Spacer(Modifier.size(5.dp))
-                            Button(
-                                onClick = { motionUrlDownloading = MotionUrlSource.extractUrl(motionUrl) },
-                                enabled = urlService != null && motionUrlDownloading == null,
-                                modifier = Modifier.height(34.dp),
-                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = GenerateAccent),
-                                shape = RoundedCornerShape(8.dp)
-                            ) { Text("UNDUH", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                        }
-                        if (motionUrl.isNotBlank() && urlService == null) {
-                            Text("Link tidak dikenali — gunakan URL https://", color = Color(0xFFFF7779), fontSize = 7.sp)
-                        }
-                        motionUrlDownloading?.let { u ->
-                            MotionUrlDownloadDialog(
-                                url = u,
-                                // Browser layanan hanya terlihat untuk Admin/Owner dengan mode inspeksi ON;
-                                // selain itu seluruh proses di balik layar (hanya loading).
-                                showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
-                                onDone = { uri, name ->
-                                    motionUri = uri
-                                    motionName = name
-                                    motionStartMs = 0L
-                                    motionLengthMs = 0L
-                                    motionUrlDownloading = null
-                                    motionUrl = ""
-                                    android.widget.Toast.makeText(context, "Video berhasil diunduh.", android.widget.Toast.LENGTH_SHORT).show()
-                                },
-                                onCancel = { motionUrlDownloading = null }
-                            )
-                        }
-                        // Panel potong SELALU tampil di Motion (placeholder bila video belum ada).
-                        MotionTrimPanel(
-                            uri = motionUri,
-                            maxLengthMs = videoDuration * 1000L,
-                            cut = motionCut,
-                            cutting = motionPreparing,
-                            cutProgress = motionCutProgress,
-                            onCut = cut@{
-                                val src = motionUri ?: return@cut
-                                if (motionPreparing) return@cut
-                                val st = motionStartMs
-                                val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
-                                motionPreparing = true
-                                motionCutProgress = 0f
-                                scope.launch {
-                                    val res = runCatching {
-                                        FlowMotion.prepare(context, src, st, len, "cut") { p -> motionCutProgress = p }
-                                    }
-                                    motionPreparing = false
-                                    res.onSuccess { p -> motionCut = p }.onFailure { e ->
-                                        android.widget.Toast.makeText(context, "Gagal memotong video: " + (e.message ?: "format tidak didukung"), android.widget.Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                        ) { s0, len ->
-                            motionStartMs = s0
-                            motionLengthMs = len
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("TEMPEL SUARA ASLI KE HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                Text(if (motionKeepAudio) "Audio video referensi menggantikan audio hasil Flow" else "Audio hasil Flow dipertahankan", color = GenerateMuted, fontSize = 8.sp)
-                            }
-                            Switch(
-                                checked = motionKeepAudio,
-                                onCheckedChange = { motionKeepAudio = it },
-                                modifier = Modifier.height(22.dp),
-                                colors = SwitchDefaults.colors(checkedTrackColor = GenerateAccent)
-                            )
-                        }
-                        OutlinedTextField(
-                            value = motionBeats,
-                            onValueChange = { motionBeats = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("DETAIL GERAKAN PER DETIK (OPSIONAL)", fontSize = 9.sp) },
-                            placeholder = {
-                                Text(
-                                    "satu baris per detik/beat, mis.:\nberdiri tegak\nangkat tangan kanan\nputar badan ke kiri",
-                                    fontSize = 9.sp
-                                )
-                            },
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
-                            minLines = 2,
-                            maxLines = 6,
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        Text("Satu baris per beat. Rentang waktu opsional: 0-2s: …", color = GenerateMuted, fontSize = 8.sp)
-                        Button(
-                            onClick = { imageReferencePicker.launch(arrayOf("image/*")) },
-                            modifier = Modifier.fillMaxWidth().height(30.dp),
-                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292930)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.size(5.dp))
-                            Text("FOTO KARAKTER (OPSIONAL)", fontSize = 9.sp)
-                        }
-                        val motionImages = referenceNames.indices.filter { !FlowReferenceTags.isVideo(context, references.getOrNull(it), referenceNames[it]) }
-                        motionImages.forEachIndexed { n, index ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Image, null, tint = GenerateAccent, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.size(5.dp))
-                                Text("@image${n + 1} • " + referenceNames[index], color = GenerateMuted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(onClick = {
-                                    references.removeAt(index)
-                                    referenceNames.removeAt(index)
-                                }, contentPadding = PaddingValues(2.dp)) { Text("HAPUS", color = GenerateAccent, fontSize = 8.sp) }
-                            }
-                        }
-                        val hasMotionImage = motionImages.isNotEmpty()
-                        val effectiveLocation = if (hasMotionImage) motionLocation else FlowMotion.Location.VIDEO
-                        Text("LOKASI / LATAR HASIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        MotionLocationCheck(
-                            checked = effectiveLocation == FlowMotion.Location.VIDEO,
-                            enabled = true,
-                            title = "Lokasi dari VIDEO",
-                            desc = "Karakter dipindah ke latar, lingkungan & cahaya video gerakan",
-                            onCheck = { motionLocation = FlowMotion.Location.VIDEO }
-                        )
-                        MotionLocationCheck(
-                            checked = effectiveLocation == FlowMotion.Location.IMAGE,
-                            enabled = hasMotionImage,
-                            title = "Lokasi dari GAMBAR",
-                            desc = if (hasMotionImage) "Latar foto karakter (@image1) dipertahankan, hanya gerakan dari video"
-                                else "Tambahkan FOTO KARAKTER dulu untuk memakai latar dari gambar",
-                            onCheck = { motionLocation = FlowMotion.Location.IMAGE }
-                        )
-                    }
-                    if (framesMode) {
-                        FrameSlotRow(
-                            label = "FRAME AWAL",
-                            required = true,
-                            name = frameStartName,
-                            onPick = { frameStartPicker.launch(arrayOf("image/*")) },
-                            onClear = { frameStartUri = null; frameStartName = "" }
-                        )
-                        FrameSlotRow(
-                            label = "FRAME AKHIR",
-                            required = false,
-                            name = frameEndName,
-                            onPick = { frameEndPicker.launch(arrayOf("image/*")) },
-                            onClear = { frameEndUri = null; frameEndName = "" }
-                        )
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
                 }
             }
             // Ruang untuk notifikasi/progres di bagian bawah layar.
