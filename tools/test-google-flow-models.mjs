@@ -1032,9 +1032,9 @@ test('output controls also refuse a forceable/covered target and duplicate x1 op
   assert.equal(q.run(referenceTask).at(-1), 'OUTPUT_AMBIGUOUS'); assert.equal(q.outputs(), 0);
 });
 test('Motion hides model identity while preserving the required internal model and exact payload', () => {
-  const modelUi = generateScreen.split('if (!isMotion) {')[1].split('CompactSectionLabel("RASIO")')[0];
-  assert.match(modelUi, /CompactSectionLabel\("MODEL"\)/);
-  assert.match(modelUi, /ModelDropdown/);
+  // Chip model pada kartu prompt: nama model hanya muncul di mode non-Motion.
+  assert.match(generateScreen, /FlowMiniChip\(text = if \(isMotion\) "Motion" else selectedModel\.take\(16\)\)/);
+  assert.doesNotMatch(generateScreen, /FlowMiniChip\(text = selectedModel/);
   assert.match(generateScreen, /isMotion -> "Motion Control • \$videoRes • \$videoDuration detik • rasio \$videoRatio • \$videoCreditTotal kredit"/);
   assert.doesNotMatch(generateScreen, /Motion Control • \$videoModel|Motion Control • .*Omni/i);
   assert.match(generateScreen, /val activeVideoModel = if \(isMotion\) FlowVideoParams\.normalizeModel\(videoModel, motion = true\)/);
