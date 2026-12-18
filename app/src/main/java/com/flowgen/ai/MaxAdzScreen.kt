@@ -40,7 +40,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -119,6 +118,9 @@ internal object MaxAdzUiState {
 
 /** Batas foto referensi (server MaxAdz: maks 10). */
 private const val REF_IMAGE_MAX = 10
+
+/** Kalimat CTA yang ditambahkan/dihapus chip "Bingkai akhir CTA" pada kartu prompt. */
+private const val CTA_END_FRAME_TEXT = "Akhiri dengan bingkai CTA ajakan bertindak singkat."
 
 /** Decode foto referensi, diperkecil ke maks 1024 px sisi terpanjang. */
 private fun decodeRefBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
@@ -278,6 +280,12 @@ fun MaxAdzScreen(
     var autoTags by remember { mutableStateOf<List<String>>(emptyList()) }
     /** Overlay loading disembunyikan pengguna (polling tetap jalan). */
     var overlayDismissed by remember { mutableStateOf(false) }
+    /** Chip "Bingkai akhir CTA" pada kartu prompt — menambah/menghapus kalimat CTA di prompt. */
+    var ctaEndFrame by remember { mutableStateOf(false) }
+    /** Menu chip rasio · resolusi/kualitas pada kartu prompt. */
+    var specMenuOpen by remember { mutableStateOf(false) }
+    /** Menu chip durasi pada kartu prompt (tab video). */
+    var durationMenuOpen by remember { mutableStateOf(false) }
     // Kartu premium (bukan dialog generik) saat akun belum berpaket.
     var showPremiumGate by remember { mutableStateOf(false) }
     // Paket langganan menentukan model MaxAdz yang boleh dipakai (Premium/Pertamax
@@ -818,28 +826,15 @@ fun MaxAdzScreen(
                     prompt = prompt,
                     onInsert = { tag -> insertTag(tag) }
                 )
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Contoh: botol parfum di atas meja hitam, kamera perlahan mendekati botol, cahaya sinematik", color = MzMuted.copy(alpha = 0.7f), fontSize = 12.sp) },
-                    minLines = 3,
-                    maxLines = 6,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MzAccent,
-                        unfocusedBorderColor = MzLine,
-                        focusedContainerColor = MzField,
-                        unfocusedContainerColor = MzField,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = MzAccent
-                    ),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
-                )
-                if (autoTags.isNotEmpty()) Text(
-                    "Penanda " + autoTags.joinToString(" ") + " mengikuti urutan foto — ketuk chip untuk menyisipkan.",
-                    color = MzMuted, fontSize = 9.sp
-                )
+
+                // Model sesuai jenis generate, disaring paket langganan.
+                val isVideoTab = genTab != "gambar"
+                val allModels = if (isVideoTab) opts.models else opts.imageModels
+                val modelList = allowedModels(allModels, isVideoTab)
+                val lockedModels = allModels.filterNot { m -> modelList.any { it.id == m.id } }
+                val selectedModelId = if (genTab == "gambar") imageModelId else modelId
+                val selectedModel = modelList.firstOrNull { it.id == selectedModelId } ?: modelList.firstOrNull()
+                val totalRefs = templateRefs.size + refImages.size
 
                 // Template yang sedang dipakai
                 if (templateName.isNotBlank()) {
@@ -866,242 +861,378 @@ fun MaxAdzScreen(
                     }
                 }
 
-                // Foto referensi (maks 10)
-                OptionLabel("FOTO REFERENSI")
-                val totalRefs = templateRefs.size + refImages.size
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (totalRefs == 0) {
-                        Text(
-                            "Belum ada foto. Tambah 1–$REF_IMAGE_MAX foto acuan (produk, model, gaya).",
-                            color = MzMuted, fontSize = 9.sp
-                        )
-                    } else {
-                        Text(
-                            "$totalRefs foto terpasang" +
-                                (if (templateRefs.isNotEmpty()) " · ${templateRefs.size} dari template" else ""),
-                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
-                        )
-                    }
-                    if (templateRefs.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Foto dari template — bisa dilepas bila tidak ingin hasil meniru template.",
-                                color = MzMuted, fontSize = 9.sp, modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                "HAPUS SEMUA", color = MzRed, fontSize = 9.sp, fontWeight = FontWeight.Black,
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                                    .border(1.dp, MzRed.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        // Foto template dilepas; preset prompt/model tetap ada.
-                                        templateRefs = emptyList()
-                                        syncTags()
-                                        info = "Foto template dilepas — prompt & preset tetap terpasang."
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            templateRefs.forEachIndexed { tplIndex, url ->
-                                Box(Modifier.size(56.dp)) {
-                                    Box(
-                                        Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                    ) {
-                                        CoverImage(url, Modifier.fillMaxSize())
-                                        Box(
-                                            Modifier.align(Alignment.BottomStart)
-                                                .background(Color.Black.copy(alpha = 0.6f))
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                MaxAdzRefTags.imageTag(tplIndex),
-                                                color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
-                                            )
-                                        }
-                                    }
-                                    // Hapus satu foto template — nomor penanda lain ikut bergeser.
-                                    Box(
-                                        Modifier.align(Alignment.TopEnd).size(18.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color.Black.copy(alpha = 0.72f))
-                                            .border(1.dp, MzLine, RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                templateRefs = templateRefs.filterIndexed { i, _ -> i != tplIndex }
-                                                syncTags()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close, "Hapus foto template ${tplIndex + 1}",
-                                            tint = Color.White, modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (refImages.isNotEmpty()) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            refImages.forEachIndexed { index, ref ->
-                                Box(Modifier.size(56.dp)) {
-                                    Box(
-                                        Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                    ) {
-                                        val preview = ref.preview
-                                        if (preview != null) {
-                                            Image(
-                                                preview.asImageBitmap(), contentDescription = null,
-                                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Box(Modifier.fillMaxSize().background(MzField), contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        Box(
-                                            Modifier.align(Alignment.BottomStart)
-                                                .clip(RoundedCornerShape(topEnd = 6.dp))
-                                                .background(Color.Black.copy(alpha = 0.6f))
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                MaxAdzRefTags.imageTag(templateRefs.size + index),
-                                                color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        Modifier.align(Alignment.TopEnd).size(18.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color.Black.copy(alpha = 0.72f))
-                                            .border(1.dp, MzLine, RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                refImages = refImages.filterIndexed { i, _ -> i != index }
-                                                syncTags()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Close, "Hapus foto ${index + 1}", tint = Color.White, modifier = Modifier.size(11.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (totalRefs < REF_IMAGE_MAX) {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, MzLine, RoundedCornerShape(8.dp))
-                                .clickable { imagePicker.launch(arrayOf("image/*")) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.AddPhotoAlternate, null, tint = MzAccent, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (totalRefs == 0) "Tambah foto referensi" else "Tambah foto lagi",
-                                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("$totalRefs/$REF_IMAGE_MAX", color = MzMuted, fontSize = 9.sp)
-                        }
-                    }
-                }
-
-                // Model sesuai jenis generate, disaring paket langganan.
-                val isVideoTab = genTab != "gambar"
-                val allModels = if (isVideoTab) opts.models else opts.imageModels
-                val modelList = allowedModels(allModels, isVideoTab)
-                val lockedModels = allModels.filterNot { m -> modelList.any { it.id == m.id } }
-                val selectedModelId = if (genTab == "gambar") imageModelId else modelId
-                val selectedModel = modelList.firstOrNull { it.id == selectedModelId } ?: modelList.firstOrNull()
-                OptionLabel(if (genTab == "gambar") "MODEL GAMBAR" else "MODEL VIDEO")
-                Box {
+                // ---- Kartu prompt: foto referensi + prompt + baris parameter + Buat ----
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(MzPanel)
+                        .border(1.dp, MzAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Baris foto referensi: tile "+ Referensi" lalu thumbnail.
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                            .background(
-                                Brush.linearGradient(listOf(Color(0xFF231A10), MzField, Color(0xFF1A1409)))
-                            )
-                            .border(1.dp, MzAccent.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
-                            .clickable { modelMenuOpen = true }
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
-                                .background(Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B)))),
-                            contentAlignment = Alignment.Center
-                        ) { Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                selectedModel?.name?.ifBlank { "Model default" } ?: "Model default",
-                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (modelList.size > 1) "Ketuk untuk ganti model · ${modelList.size} tersedia"
-                                else "Model aktif",
-                                color = MzMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                        if (totalRefs < REF_IMAGE_MAX) {
+                            Column(
+                                Modifier.size(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, MzLine, RoundedCornerShape(8.dp))
+                                    .clickable { imagePicker.launch(arrayOf("image/*")) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.Add, "Tambah foto referensi", tint = MzMuted, modifier = Modifier.size(15.dp))
+                                Text("Referensi", color = MzMuted, fontSize = 7.sp)
+                            }
                         }
-                        Icon(Icons.Default.ExpandMore, null, tint = MzAccent, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(
-                        expanded = modelMenuOpen,
-                        onDismissRequest = { modelMenuOpen = false },
-                        modifier = Modifier
-                            .background(Color(0xFF17130E))
-                            .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    ) {
-                        if (modelList.isEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("Tidak ada model untuk paket ${planTier.label}", color = MzMuted, fontSize = 11.sp) },
-                                onClick = { modelMenuOpen = false }
-                            )
-                        }
-                        modelList.forEach { m ->
-                            val active = m.id == selectedModel?.id
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            Modifier.size(6.dp).clip(RoundedCornerShape(999.dp))
-                                                .background(if (active) MzAccent else Color.Transparent)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
+                        templateRefs.forEachIndexed { tplIndex, url ->
+                            Box(Modifier.size(56.dp)) {
+                                Box(
+                                    Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MzAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                ) {
+                                    CoverImage(url, Modifier.fillMaxSize())
+                                    Box(
+                                        Modifier.align(Alignment.BottomStart)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    ) {
                                         Text(
-                                            m.name.ifBlank { "Default" },
-                                            color = if (active) MzAccent else Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            MaxAdzRefTags.imageTag(tplIndex),
+                                            color = MzAccent, fontSize = 7.sp, fontWeight = FontWeight.Black
                                         )
                                     }
-                                },
-                                onClick = {
-                                    if (genTab == "gambar") imageModelId = m.id else modelId = m.id
-                                    modelMenuOpen = false
-                                    // Rasio/resolusi/kualitas/durasi ikut batasan model baru.
-                                    val next = opts.specOf(m.id, genTab != "gambar")
-                                    if (next != null) {
-                                        next.clampRatio(ratio)?.let { ratio = it }
-                                        if (genTab != "gambar") {
-                                            next.clampResolution(resolution)?.let { resolution = it }
-                                            val clamped = next.clampDuration(duration)
-                                            duration = if (duration == null) null else clamped
-                                        } else {
-                                            next.clampQualityFor(quality, ratio)?.let { quality = it }
+                                }
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).size(18.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            templateRefs = templateRefs.filterIndexed { i, _ -> i != tplIndex }
+                                            syncTags()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close, "Hapus foto template ${tplIndex + 1}",
+                                        tint = Color.White, modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                        }
+                        refImages.forEachIndexed { index, ref ->
+                            Box(Modifier.size(56.dp)) {
+                                Box(
+                                    Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MzLine, RoundedCornerShape(8.dp))
+                                ) {
+                                    val preview = ref.preview
+                                    if (preview != null) {
+                                        Image(
+                                            preview.asImageBitmap(), contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(Modifier.fillMaxSize().background(MzField), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Image, null, tint = MzMuted, modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    // Error lama milik konfigurasi sebelumnya, bukan model baru.
-                                    error = ""
+                                    Box(
+                                        Modifier.align(Alignment.BottomStart)
+                                            .clip(RoundedCornerShape(topEnd = 6.dp))
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            MaxAdzRefTags.imageTag(templateRefs.size + index),
+                                            color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black
+                                        )
+                                    }
                                 }
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).size(18.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .border(1.dp, MzLine, RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            refImages = refImages.filterIndexed { i, _ -> i != index }
+                                            syncTags()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Close, "Hapus foto ${index + 1}", tint = Color.White, modifier = Modifier.size(11.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (totalRefs > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "$totalRefs/$REF_IMAGE_MAX foto · penanda @gambarN otomatis di prompt",
+                                color = MzMuted, fontSize = 8.sp, modifier = Modifier.weight(1f)
                             )
+                            if (templateRefs.isNotEmpty()) {
+                                Text(
+                                    "HAPUS SEMUA", color = MzRed, fontSize = 8.sp, fontWeight = FontWeight.Black,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .border(1.dp, MzRed.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            templateRefs = emptyList()
+                                            syncTags()
+                                            info = "Foto template dilepas — prompt & preset tetap terpasang."
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Prompt di dalam kartu (tanpa bingkai luar).
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Contoh: botol parfum di atas meja hitam, kamera perlahan mendekati botol, cahaya sinematik", color = MzMuted.copy(alpha = 0.7f), fontSize = 12.sp) },
+                        minLines = 3,
+                        maxLines = 6,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            disabledBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = MzAccent
+                        ),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Color.White)
+                    )
+
+                    // Pemisah
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(MzLine))
+
+                    // Baris bawah: chip parameter + counter + AI + Buat
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Chip model → menu model.
+                            Box {
+                                MiniChip(
+                                    text = selectedModel?.name?.ifBlank { "Model" } ?: "Model",
+                                    icon = { Icon(Icons.Default.AutoAwesome, null, tint = MzAccent, modifier = Modifier.size(10.dp)) }
+                                ) { modelMenuOpen = true }
+                                DropdownMenu(
+                                    expanded = modelMenuOpen,
+                                    onDismissRequest = { modelMenuOpen = false },
+                                    modifier = Modifier
+                                        .background(Color(0xFF17130E))
+                                        .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                ) {
+                                    if (modelList.isEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Tidak ada model untuk paket ${planTier.label}", color = MzMuted, fontSize = 11.sp) },
+                                            onClick = { modelMenuOpen = false }
+                                        )
+                                    }
+                                    modelList.forEach { m ->
+                                        val active = m.id == selectedModel?.id
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        Modifier.size(6.dp).clip(RoundedCornerShape(999.dp))
+                                                            .background(if (active) MzAccent else Color.Transparent)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        m.name.ifBlank { "Default" },
+                                                        color = if (active) MzAccent else Color.White,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                if (genTab == "gambar") imageModelId = m.id else modelId = m.id
+                                                modelMenuOpen = false
+                                                // Rasio/resolusi/kualitas/durasi ikut batasan model baru.
+                                                val next = opts.specOf(m.id, genTab != "gambar")
+                                                if (next != null) {
+                                                    next.clampRatio(ratio)?.let { ratio = it }
+                                                    if (genTab != "gambar") {
+                                                        next.clampResolution(resolution)?.let { resolution = it }
+                                                        val clamped = next.clampDuration(duration)
+                                                        duration = if (duration == null) null else clamped
+                                                    } else {
+                                                        next.clampQualityFor(quality, ratio)?.let { quality = it }
+                                                    }
+                                                }
+                                                error = ""
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            // Chip rasio · resolusi (video) / kualitas (gambar) → menu gabungan.
+                            Box {
+                                MiniChip(text = "$effRatio · ${if (isImageTab) effQuality else effResolution}") { specMenuOpen = true }
+                                DropdownMenu(
+                                    expanded = specMenuOpen,
+                                    onDismissRequest = { specMenuOpen = false },
+                                    modifier = Modifier
+                                        .background(Color(0xFF17130E))
+                                        .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("RASIO", color = MzMuted, fontSize = 9.sp, fontWeight = FontWeight.Black) },
+                                        onClick = {}, enabled = false
+                                    )
+                                    ratioOptions.forEach { r ->
+                                        DropdownMenuItem(
+                                            text = { Text(r + if (r == effRatio) "  ✓" else "", color = if (r == effRatio) MzAccent else Color.White, fontSize = 11.sp) },
+                                            onClick = {
+                                                ratio = r
+                                                error = ""
+                                                if (isImageTab) modelSpec?.clampQualityFor(quality, r)?.let { quality = it }
+                                                specMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                    val resOptions = if (isImageTab) qualityOptions else resolutionOptions
+                                    if (resOptions.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (isImageTab) "KUALITAS" else "RESOLUSI", color = MzMuted, fontSize = 9.sp, fontWeight = FontWeight.Black) },
+                                            onClick = {}, enabled = false
+                                        )
+                                        resOptions.forEach { v ->
+                                            val cur = if (isImageTab) effQuality else effResolution
+                                            val label = if (v.equals("4k", true)) "4K" else v
+                                            DropdownMenuItem(
+                                                text = { Text(label + if (v == cur) "  ✓" else "", color = if (v == cur) MzAccent else Color.White, fontSize = 11.sp) },
+                                                onClick = {
+                                                    if (isImageTab) quality = v else resolution = v
+                                                    error = ""
+                                                    specMenuOpen = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            // Chip durasi (tab video).
+                            if (!isImageTab) {
+                                Box {
+                                    MiniChip(text = "${effDuration ?: "—"} dtk") { durationMenuOpen = true }
+                                    DropdownMenu(
+                                        expanded = durationMenuOpen,
+                                        onDismissRequest = { durationMenuOpen = false },
+                                        modifier = Modifier
+                                            .background(Color(0xFF17130E))
+                                            .border(1.dp, MzAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    ) {
+                                        val lo = modelSpec?.minDuration
+                                        val hi = modelSpec?.maxDuration
+                                        val values = if (durationOptions.isNotEmpty()) durationOptions
+                                            else if (lo != null && hi != null) (lo..hi).toList() else emptyList()
+                                        if (values.isEmpty()) {
+                                            DropdownMenuItem(
+                                                text = { Text("Durasi ditangani model", color = MzMuted, fontSize = 11.sp) },
+                                                onClick = { durationMenuOpen = false }
+                                            )
+                                        }
+                                        values.forEach { d ->
+                                            DropdownMenuItem(
+                                                text = { Text("$d dtk" + if (d == effDuration) "  ✓" else "", color = if (d == effDuration) MzAccent else Color.White, fontSize = 11.sp) },
+                                                onClick = { duration = d; error = ""; durationMenuOpen = false }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            MiniChip(text = "@ Referensi $totalRefs")
+                            MiniChip(
+                                text = if (ctaEndFrame) "✓ Bingkai akhir CTA" else "+ Bingkai akhir CTA",
+                                selected = ctaEndFrame
+                            ) {
+                                ctaEndFrame = !ctaEndFrame
+                                if (ctaEndFrame) {
+                                    if (!prompt.contains(CTA_END_FRAME_TEXT)) {
+                                        prompt = if (prompt.isBlank()) CTA_END_FRAME_TEXT
+                                            else prompt.trimEnd() + " " + CTA_END_FRAME_TEXT
+                                    }
+                                    info = "Bingkai akhir CTA ditambahkan ke prompt."
+                                } else {
+                                    prompt = prompt.replace(CTA_END_FRAME_TEXT, "").trim()
+                                    info = "Bingkai akhir CTA dilepas dari prompt."
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("${prompt.length} / 4000", color = MzMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                        // Tombol AI: isi contoh bila prompt kosong, jika tidak tambah gaya sinematik.
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(if (submitting || generating) MzAccent.copy(alpha = 0.4f) else MzAccent)
+                                .clickable(enabled = !submitting && !generating) {
+                                    if (prompt.isBlank()) {
+                                        prompt = "botol parfum di atas meja hitam, kamera perlahan mendekati botol, cahaya sinematik"
+                                    } else if (!prompt.contains("sinematik", ignoreCase = true)) {
+                                        prompt = prompt.trimEnd() + ", cahaya sinematik, gerakan kamera halus"
+                                    }
+                                    info = "Prompt dilengkapi gaya sinematik."
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("AI", color = Color(0xFF1A1206), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        // Tombol Buat + estimasi poin.
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (submitting || generating) {
+                                        Brush.linearGradient(
+                                            listOf(MzAccent.copy(alpha = 0.5f), Color(0xFFFF5E2B).copy(alpha = 0.5f))
+                                        )
+                                    } else {
+                                        Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B)))
+                                    }
+                                )
+                                .clickable(enabled = !submitting && !generating) { generate() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (submitting || generating) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("MEMPROSES…", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                } else {
+                                    Text("Buat", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                    Spacer(Modifier.width(2.dp))
+                                    Icon(Icons.Default.Bolt, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        estimate?.points?.toString() ?: "—",
+                                        color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
+                // Info paket & batasan model terpilih.
                 Text(
                     FlowPlanLimits.maxAdzPlanSummary(planTier),
                     color = MzMuted, fontSize = 8.sp
@@ -1113,104 +1244,6 @@ fun MaxAdzScreen(
                         color = MzMuted, fontSize = 8.sp
                     )
                 }
-
-                // Chip mengikuti batasan model terpilih, bukan gabungan semua model.
-                OptionLabel("RASIO")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ratioOptions.forEach { r ->
-                        Chip(r, r == effRatio) {
-                            ratio = r
-                            error = ""
-                            // Rasio menentukan kualitas yang tersedia.
-                            if (isImageTab) modelSpec?.clampQualityFor(quality, r)?.let { quality = it }
-                        }
-                    }
-                }
-                if (genTab == "gambar") {
-                    if (qualityOptions.isNotEmpty()) {
-                        OptionLabel("KUALITAS")
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            qualityOptions.forEach { q -> Chip(q, q == effQuality) { quality = q; error = "" } }
-                        }
-                    }
-                } else {
-                    if (resolutionOptions.isNotEmpty()) {
-                        OptionLabel("RESOLUSI")
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            resolutionOptions.forEach { r ->
-                                // Label rapi: server memakai "4k" huruf kecil.
-                                val label = if (r.equals("4k", true)) "4K" else r
-                                Chip(label, r == effResolution) { resolution = r; error = "" }
-                            }
-                        }
-                    }
-                    if (durationOptions.isNotEmpty()) {
-                        val lo = modelSpec?.minDuration
-                        val hi = modelSpec?.maxDuration
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OptionLabel("DURASI")
-                            Spacer(Modifier.width(6.dp))
-                            if (lo != null && hi != null) {
-                                Text(
-                                    if (lo == hi) "tetap $lo dtk" else "$lo–$hi dtk",
-                                    color = MzAccent.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        if (lo != null && hi != null && lo < hi) {
-                            // Sistem geser: semua detik di rentang model bisa dipilih.
-                            val cur = (effDuration ?: lo).coerceIn(lo, hi)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "$cur dtk", color = MzAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.width(46.dp)
-                                )
-                                Slider(
-                                    value = cur.toFloat(),
-                                    onValueChange = {
-                                        val nextDuration = it.roundToInt().coerceIn(lo, hi)
-                                        if (nextDuration != duration) {
-                                            duration = nextDuration
-                                            error = ""
-                                        }
-                                    },
-                                    valueRange = lo.toFloat()..hi.toFloat(),
-                                    steps = (hi - lo - 1).coerceAtLeast(0),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = MzAccent,
-                                        activeTrackColor = MzAccent,
-                                        inactiveTrackColor = MzAccent.copy(alpha = 0.25f),
-                                        activeTickColor = Color.Transparent,
-                                        inactiveTickColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        } else if (lo != null) {
-                            // Durasi tetap (mis. MaxFlash fast 10 dtk) → kotak centang.
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.clickable { duration = lo; error = "" }
-                            ) {
-                                Box(
-                                    Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
-                                        .background(MzAccent.copy(alpha = 0.9f))
-                                        .border(1.dp, MzAccent, RoundedCornerShape(4.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(11.dp)) }
-                                Spacer(Modifier.width(7.dp))
-                                Text("$lo dtk (tetap)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        if (modelSpec?.nonVipCapped == true) {
-                            Text(
-                                "Akun penyedia MaxAdz — maksimal ${MaxAdzOptions.NON_VIP_MAX_DURATION} dtk, terpisah dari paket FLOWGEN.",
-                                color = MzMuted, fontSize = 8.sp
-                            )
-                        }
-                    }
-                }
-                // Batasan model terpilih (durasi & jumlah foto).
                 if (!isImageTab && modelSpec != null && (durationOptions.isNotEmpty() || modelSpec.maxRefImages > 0)) {
                     Text(
                         buildList {
@@ -1226,66 +1259,12 @@ fun MaxAdzScreen(
                         color = MzMuted, fontSize = 9.sp
                     )
                 }
-
-                // ---- Estimasi ----
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Estimasi biaya:", color = MzMuted, fontSize = 11.sp)
-                    Spacer(Modifier.width(6.dp))
+                if (modelSpec?.nonVipCapped == true) {
                     Text(
-                        estimate?.points?.let { "$it poin" } ?: "—",
-                        color = MzAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        "Akun penyedia MaxAdz — maksimal ${MaxAdzOptions.NON_VIP_MAX_DURATION} dtk, terpisah dari paket FLOWGEN.",
+                        color = MzMuted, fontSize = 8.sp
                     )
-                    estimate?.let { e ->
-                        if (e.discountPercent != null && e.originalPoints != null) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "coret ${e.originalPoints} · -${e.discountPercent}%",
-                                color = MzMuted, fontSize = 9.sp
-                            )
-                        }
-                        if (e.modelName.isNotBlank()) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(e.modelName, color = MzMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
                 }
-
-                // Tombol generate
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                        .background(
-                            if (submitting || generating) {
-                                Brush.linearGradient(
-                                    listOf(MzAccent.copy(alpha = 0.5f), Color(0xFFFF5E2B).copy(alpha = 0.5f))
-                                )
-                            } else {
-                                Brush.linearGradient(listOf(MzAccent, Color(0xFFFF5E2B), MzAccent))
-                            }
-                        )
-                        .clickable(enabled = !submitting && !generating) { generate() }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (submitting) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("MENYIAPKAN…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                        } else if (generating) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("MEMPROSES…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (genTab == "gambar") "GENERATE GAMBAR" else "GENERATE VIDEO",
-                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black
-                            )
-                        }
-                    }
-                }
-
                 if (info.isNotBlank()) Text(info, color = MzOk, fontSize = 10.sp)
                 if (error.isNotBlank()) Text(error, color = MzRed, fontSize = 10.sp)
 
