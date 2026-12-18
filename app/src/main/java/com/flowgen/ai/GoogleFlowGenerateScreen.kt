@@ -643,8 +643,13 @@ private fun GoogleFlowGenerateContent(
         if (!enabled) {
             GenerateInfoCard("Google Flow dinonaktifkan", "Aktifkan fitur Google Flow melalui konfigurasi aplikasi.")
         } else {
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GeneratePanel),
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GenerateAccent.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clickable { accountsExpanded = !accountsExpanded },
                         verticalAlignment = Alignment.CenterVertically
@@ -716,10 +721,7 @@ private fun GoogleFlowGenerateContent(
                         )
                     }
                 }
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Tune, null, tint = GenerateAccent, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.size(6.dp))
@@ -940,10 +942,7 @@ private fun GoogleFlowGenerateContent(
                         Text(durationInfo, color = GenerateMuted, fontSize = 9.sp)
                     }
                 }
-            }
-
-            Card(colors = CardDefaults.cardColors(containerColor = GeneratePanel), shape = RoundedCornerShape(10.dp)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (isMotion) "MOTION CONTROL" else "REFERENSI & PROMPT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     if (type == FlowGenerateType.MOTION) {
                         MotionSlotRow(
@@ -1168,8 +1167,6 @@ private fun GoogleFlowGenerateContent(
                     )
                     Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 8.sp, modifier = Modifier.align(Alignment.End))
                 }
-            }
-
             Button(
                 onClick = {
                     val selectedAccount = savedAccounts.firstOrNull { it.slot == selectedAccounts.firstOrNull() }
@@ -1292,6 +1289,9 @@ private fun GoogleFlowGenerateContent(
                     Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(if (type == FlowGenerateType.MOTION) "GENERATE MOTION CONTROL" else "GENERATE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
                 }
             }
             // Ruang untuk notifikasi/progres di bagian bawah layar.
