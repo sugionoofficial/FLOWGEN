@@ -1,11 +1,11 @@
 {
-  "versionCode": 197,
-  "versionName": "0.5.84",
+  "versionCode": 198,
+  "versionName": "0.5.85",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "MaxAdz: tombol cek saldo kini hanya menampilkan sukses setelah kredit terverifikasi; kegagalan tidak menghapus saldo atau peringatan akun yang ditahan. Admin dapat mengimpor akun yang sudah ada lewat CSV dan memulihkan akun ditahan dengan konfirmasi. Tetap mencakup login situs resmi yang aman, failover kredit di bawah 50, dan perlindungan agar tugas tidak dikirim ulang.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.84/flowgen-0.5.84.apk",
-  "sha256": "8d952ddb48c5022fea988c83ba7f6fd9261d7988f1b03ebd1cb9659633125856",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.84",
-  "updatedAt": "2026-12-18T07:36:46Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.85/flowgen-0.5.85.apk",
+  "sha256": "b88f2543993f536ae8b56b5db7eefff6f23d463adad67c229290dba0d62f6061",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.85",
+  "updatedAt": "2026-12-18T09:19:56Z"
 }
