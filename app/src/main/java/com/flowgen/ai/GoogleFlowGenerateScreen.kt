@@ -22,6 +22,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -834,7 +835,12 @@ private fun GoogleFlowGenerateContent(
                                         DropdownMenu(expanded = chipMenu == "akun", onDismissRequest = { chipMenu = "" }) {
                                             savedAccounts.forEach { a ->
                                                 DropdownMenuItem(
-                                                    text = { Text((a.email.ifBlank { "Akun #${a.slot + 1}" }) + " • Credit " + (a.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") + if (a.slot == selectedAccounts.firstOrNull()) "  ✓" else ""), fontSize = 10.sp, color = if (a.slot == selectedAccounts.firstOrNull()) GenerateAccent else Color.White) },
+                                                    text = {
+                                                        val label = a.email.ifBlank { "Akun #${a.slot + 1}" } +
+                                                            " • Credit " + (a.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") +
+                                                            (if (a.slot == selectedAccounts.firstOrNull()) "  ✓" else "")
+                                                        Text(label, fontSize = 10.sp, color = if (a.slot == selectedAccounts.firstOrNull()) GenerateAccent else Color.White)
+                                                    },
                                                     onClick = { selectedAccounts.clear(); selectedAccounts.add(a.slot); chipMenu = "" }
                                                 )
                                             }
