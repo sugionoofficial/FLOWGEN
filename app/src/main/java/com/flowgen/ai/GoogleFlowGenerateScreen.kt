@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
@@ -828,11 +830,11 @@ private fun GoogleFlowGenerateContent(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box {
-                                        FlowMiniChip(text = "Akun • ${'$'}{if (activeCredit >= 0) activeCredit else "—"}") { chipMenu = "akun" }
+                                        FlowMiniChip(text = "Akun • ${if (activeCredit >= 0) activeCredit else "—"}") { chipMenu = "akun" }
                                         DropdownMenu(expanded = chipMenu == "akun", onDismissRequest = { chipMenu = "" }) {
                                             savedAccounts.forEach { a ->
                                                 DropdownMenuItem(
-                                                    text = { Text((a.email.ifBlank { "Akun #${'$'}{a.slot + 1}" }) + " • Credit " + (a.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") + if (a.slot == selectedAccounts.firstOrNull()) "  ✓" else ""), fontSize = 10.sp, color = if (a.slot == selectedAccounts.firstOrNull()) GenerateAccent else Color.White) },
+                                                    text = { Text((a.email.ifBlank { "Akun #${a.slot + 1}" }) + " • Credit " + (a.creditNumber.takeIf { it >= 0 }?.toString() ?: "—") + if (a.slot == selectedAccounts.firstOrNull()) "  ✓" else ""), fontSize = 10.sp, color = if (a.slot == selectedAccounts.firstOrNull()) GenerateAccent else Color.White) },
                                                     onClick = { selectedAccounts.clear(); selectedAccounts.add(a.slot); chipMenu = "" }
                                                 )
                                             }
@@ -871,7 +873,7 @@ private fun GoogleFlowGenerateContent(
                                         }
                                     }
                                     Box {
-                                        FlowMiniChip(text = if (type == FlowGenerateType.IMAGE) selectedRatio else "${'$'}{selectedRatio} · ${'$'}{videoRes}") { chipMenu = "spec" }
+                                        FlowMiniChip(text = if (type == FlowGenerateType.IMAGE) selectedRatio else "${selectedRatio} · ${videoRes}") { chipMenu = "spec" }
                                         DropdownMenu(expanded = chipMenu == "spec", onDismissRequest = { chipMenu = "" }) {
                                             ratios.forEach { r ->
                                                 DropdownMenuItem(
@@ -894,7 +896,7 @@ private fun GoogleFlowGenerateContent(
                                     }
                                     if (type != FlowGenerateType.IMAGE) {
                                         Box {
-                                            FlowMiniChip(text = "${'$'}{videoDuration}s") { chipMenu = "dur" }
+                                            FlowMiniChip(text = "${videoDuration}s") { chipMenu = "dur" }
                                             DropdownMenu(expanded = chipMenu == "dur", onDismissRequest = { chipMenu = "" }) {
                                                 FlowVideoParams.durationsFor(activeVideoModel).forEach { d ->
                                                     DropdownMenuItem(
@@ -905,7 +907,7 @@ private fun GoogleFlowGenerateContent(
                                             }
                                         }
                                         Box {
-                                            FlowMiniChip(text = "×${'$'}{if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}") { chipMenu = "out" }
+                                            FlowMiniChip(text = "×${if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput}") { chipMenu = "out" }
                                             DropdownMenu(expanded = chipMenu == "out", onDismissRequest = { chipMenu = "" }) {
                                                 (1..4).forEach { o ->
                                                     val cur = if (type == FlowGenerateType.IMAGE) imageOutput else videoOutput
@@ -920,10 +922,10 @@ private fun GoogleFlowGenerateContent(
                                             }
                                         }
                                     }
-                                    FlowMiniChip(text = "@ Ref ${'$'}{referenceNames.size}")
+                                    FlowMiniChip(text = "@ Ref ${referenceNames.size}") { }
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text("${'$'}{prompt.length} karakter", color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text("${prompt.length} karakter", color = GenerateMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
 
             Button(
