@@ -59,8 +59,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1159,7 +1157,7 @@ fun MaxAdzScreen(
                                     }
                                 }
                             }
-                            MiniChip(text = "@ Referensi $totalRefs")
+                            MiniChip(text = "@ Referensi $totalRefs") { info = "Penanda @gambarN otomatis mengikuti urutan foto." }
                             MiniChip(
                                 text = if (ctaEndFrame) "✓ Bingkai akhir CTA" else "+ Bingkai akhir CTA",
                                 selected = ctaEndFrame
@@ -1877,7 +1875,24 @@ private fun TemplatePreviewSheet(
             Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
                     detail?.name?.ifBlank { template.name } ?: template.name.ifBlank { "Template" },
-                    color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines               ) {
+                    color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = MzAccent, strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Memuat preset template…", color = MzMuted, fontSize = 10.sp)
+                    }
+                }
+                if (error.isNotBlank()) {
+                    Text(error, color = MzRed, fontSize = 10.sp)
+                }
+                detail?.let { d ->
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         listOf(
                             d.modelId,
                             if (isImage) d.quality else d.resolution,
@@ -2158,26 +2173,6 @@ fun MaxAdzEntryCard(
                 when {
                     !active -> "MaxAdz sedang dinonaktifkan"
                     maintenance -> maintenanceMessage.trim().ifBlank { "Sedang dalam perawatan — kembali sebentar lagi" }
-                    locked -> "Khusus pelanggan paket — lihat paket langganan"
-                    info.isNotBlank() -> info.trim()
-                    else -> "Video & gambar iklan AI dari prompt dan foto referensi"
-                },
-                color = if (maintenance && active) Color(0xFFFFC46B) else Color.White.copy(alpha = 0.65f),
-                fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-        }
-        Text(
-            when {
-                !active -> "NONAKTIF  ›"
-                maintenance -> "PERAWATAN  ›"
-                locked -> "PAKET  ›"
-                else -> "BUKA  ›"
-            },
-            color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold
-        )
-    }
-}
-intenanceMessage.trim().ifBlank { "Sedang dalam perawatan — kembali sebentar lagi" }
                     locked -> "Khusus pelanggan paket — lihat paket langganan"
                     info.isNotBlank() -> info.trim()
                     else -> "Video & gambar iklan AI dari prompt dan foto referensi"
