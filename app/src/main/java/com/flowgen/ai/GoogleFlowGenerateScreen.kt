@@ -850,7 +850,8 @@ private fun GoogleFlowGenerateContent(
                                         }
                                     }
                                     Box {
-                                        FlowMiniChip(text = selectedModel.take(16)) { chipMenu = "model" }
+                                        // Motion menyembunyikan identitas model (lihat juga durationInfo).
+                                        FlowMiniChip(text = if (isMotion) "Motion" else selectedModel.take(16)) { chipMenu = "model" }
                                         DropdownMenu(expanded = chipMenu == "model", onDismissRequest = { chipMenu = "" }) {
                                             models.forEach { m ->
                                                 val en = type == FlowGenerateType.IMAGE || activeCredit < 0 || FlowVideoParams.minCredit(m) <= activeCredit
