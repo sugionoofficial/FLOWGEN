@@ -181,7 +181,10 @@ internal fun clipExportSpans(range: ClipRange, jumpCut: ClipJumpCut?, enabled: B
     val merged = mutableListOf<ClipRange>()
     for (span in spans) {
         val last = merged.lastOrNull()
-        if (last != null && span.startMs <= last.endMs) {
+        // Jembatani celah mikro (≤ 150 ms) sisa fragmen yang dibuang supaya
+        // ekspor tidak memotong glitch; jeda jump-cut asli (≥ 350 ms) tetap
+        // menjadi potongan nyata.
+        if (last != null && span.startMs <= last.endMs + 150L) {
             merged[merged.size - 1] = ClipRange(last.startMs, maxOf(last.endMs, span.endMs))
         } else {
             merged += span
