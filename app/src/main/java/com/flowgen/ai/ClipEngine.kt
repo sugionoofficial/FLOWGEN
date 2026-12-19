@@ -1,29 +1,39 @@
 package com.flowgen.ai
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.net.Uri
-import android.util.Base64
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 
 private const val MIN_HOOK_DURATION_MS = 10_000L
 private const val MAX_HOOK_DURATION_MS = 30_000L
+private const val MIN_CLIP_DURATION_MS = 5_000L
+private const val MAX_CLIP_DURATION_MS = 60_000L
 
-/** Satu frame video yang dikirim ke model AI (data URL JPEG). */
-internal data class ClipFrame(val tMs: Long, val dataUrl: String)
+/** Satu kata dari transkrip ucapan (timing kata per kata). */
+internal data class ClipWord(val startMs: Long, val endMs: Long, val text: String)
 
-/** Hook terbaik yang ditemukan AI pada video. */
-internal data class ClipHook(val startMs: Long, val endMs: Long, val title: String, val why: String)
+/** Rentang waktu sumber dalam milidetik. */
+internal data class ClipRange(val startMs: Long, val endMs: Long) {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0)
+}
 
-/** Saran klip pendek dari AI: rentang waktu + caption siap posting. */
+/** Hook terbaik yang ditemukan mesin viralitas pada video. */
+internal data class ClipHook(
+    val startMs: Long,
+    val endMs: Long,
+    val title: String,
+    val why: String,
+    val score: Int = 0
+)
+
+/** Saran klip pendek: rentang waktu + skor viralitas + caption siap posting. */
 internal data class ClipSuggestion(
     val startMs: Long,
     val endMs: Long,
     val title: String,
     val caption: String,
     val hashtags: List<String>,
-    val score: Int
+    val score: Int,
+    val hookType: String = "",
+    val why: String = ""
 ) {
     val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0)
 }
@@ -31,68 +41,28 @@ internal data class ClipSuggestion(
 /** Satu baris subtitle berstempel waktu. */
 internal data class ClipSubtitle(val startMs: Long, val endMs: Long, val text: String)
 
-/** Hasil lengkap analisis AI untuk satu video. */
+/** Rencana jump-cut: jeda hening yang dibuang & rentang yang dipertahankan. */
+internal data class ClipJumpCut(
+    val removed: List<ClipRange>,
+    val kept: List<ClipRange>
+)
+
+/** Hasil lengkap mesin clip-discover untuk satu video. */
 internal data class ClipAnalysis(
     val summary: String,
     val hooks: List<ClipHook>,
     val clips: List<ClipSuggestion>,
     val subtitles: List<ClipSubtitle>,
-    val model: String,
-    val framesAnalyzed: Int
+    val words: List<ClipWord>,
+    val jumpCut: ClipJumpCut,
+    val engine: String,
+    val noSpeech: Boolean = false
 )
 
-/** Ambil [count] frame merata dari awal sampai akhir video, diperkecil untuk AI. */
-internal fun sampleFramesForAi(
-    context: Context,
-    uri: Uri,
-    durationMs: Long,
-    count: Int = 12,
-    maxDim: Int = 512
-): List<ClipFrame> {
-    if (durationMs <= 0) return emptyList()
-    val n = count.coerceIn(1, 12)
-    val times = if (n == 1) {
-        listOf(durationMs / 2)
-    } else {
-        // Hindari frame tepat di detik 0 dan akhir (sering hitam/kosong).
-        val margin = (durationMs * 0.02).toLong().coerceAtLeast(200L)
-        val span = (durationMs - margin * 2).coerceAtLeast(1L)
-        (0 until n).map { i -> margin + (span * i / (n - 1)) }
-    }
-    return times.mapNotNull { t ->
-        val bmp = grabFrame(context, uri, t, maxDim) ?: return@mapNotNull null
-        val scaled = scaleToMaxDim(bmp, maxDim)
-        val dataUrl = jpegDataUrl(scaled)
-        if (scaled !== bmp) scaled.recycle()
-        if (bmp !== scaled) bmp.recycle()
-        dataUrl?.let { ClipFrame(t, it) }
-    }
-}
-
-private fun scaleToMaxDim(bmp: Bitmap, maxDim: Int): Bitmap {
-    val w = bmp.width
-    val h = bmp.height
-    if (w <= 0 || h <= 0) return bmp
-    val longest = maxOf(w, h)
-    if (longest <= maxDim) return bmp
-    val ratio = maxDim.toFloat() / longest
-    val nw = (w * ratio).toInt().coerceAtLeast(1)
-    val nh = (h * ratio).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(bmp, nw, nh, true)
-}
-
-private fun jpegDataUrl(bmp: Bitmap): String? {
-    val out = ByteArrayOutputStream()
-    if (!bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)) return null
-    val bytes = out.toByteArray()
-    if (bytes.isEmpty()) return null
-    return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
-}
-
-/** Ubah respons edge function `clip-analyze` menjadi [ClipAnalysis]. */
+/** Ubah respons edge function `clip-discover` menjadi [ClipAnalysis]. */
 internal fun parseClipAnalysis(res: JSONObject): ClipAnalysis {
-    val parsed = res.optJSONObject("parsed") ?: JSONObject()
-    val ai = res.optJSONObject("ai") ?: JSONObject()
+    val durationMs = res.optLong("duration_ms", 0L).coerceAtLeast(0L)
+    val minHookMs = if (durationMs in 1L until MIN_HOOK_DURATION_MS) 3_000L else MIN_HOOK_DURATION_MS
 
     fun rangeOf(o: JSONObject): Pair<Long, Long> {
         val s = o.optLong("start_ms", o.optLong("startMs", -1L))
@@ -101,22 +71,34 @@ internal fun parseClipAnalysis(res: JSONObject): ClipAnalysis {
     }
 
     val hooks = buildList {
-        val arr = parsed.optJSONArray("hooks") ?: return@buildList
+        val arr = res.optJSONArray("hooks") ?: return@buildList
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val (s, e) = rangeOf(o)
             if (s < 0 || e <= s) continue
-            val durationMs = (e - s).coerceAtMost(MAX_HOOK_DURATION_MS)
-            if (durationMs < MIN_HOOK_DURATION_MS) continue
-            add(ClipHook(s, s + durationMs, o.optString("title").trim(), o.optString("why").trim()))
+            val durationMsHook = (e - s).coerceAtMost(MAX_HOOK_DURATION_MS)
+            if (durationMsHook < minHookMs) continue
+            add(
+                ClipHook(
+                    startMs = s,
+                    endMs = s + durationMsHook,
+                    title = o.optString("title").trim(),
+                    why = o.optString("why").trim(),
+                    score = o.optInt("score", 0).coerceIn(0, 100)
+                )
+            )
         }
     }
+
     val clips = buildList {
-        val arr = parsed.optJSONArray("clips") ?: return@buildList
+        val arr = res.optJSONArray("clips") ?: return@buildList
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val (s, e) = rangeOf(o)
             if (s < 0 || e <= s) continue
+            // Guardrail: jangan pernah ekspor klip > 60 detik.
+            val boundedEnd = minOf(e, s + MAX_CLIP_DURATION_MS)
+            if (boundedEnd - s < MIN_CLIP_DURATION_MS) continue
             val tags = buildList {
                 val t = o.optJSONArray("hashtags")
                 if (t != null) for (j in 0 until t.length()) {
@@ -127,17 +109,20 @@ internal fun parseClipAnalysis(res: JSONObject): ClipAnalysis {
             add(
                 ClipSuggestion(
                     startMs = s,
-                    endMs = e,
+                    endMs = boundedEnd,
                     title = o.optString("title").trim().ifBlank { "Klip tanpa judul" },
                     caption = o.optString("caption").trim(),
                     hashtags = tags,
-                    score = o.optInt("score", 0).coerceIn(0, 100)
+                    score = o.optInt("score", 0).coerceIn(0, 100),
+                    hookType = o.optString("hook_type").trim(),
+                    why = o.optString("why").trim()
                 )
             )
         }
     }
+
     val subtitles = buildList {
-        val arr = parsed.optJSONArray("subtitles") ?: return@buildList
+        val arr = res.optJSONArray("subtitles") ?: return@buildList
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val (s, e) = rangeOf(o)
@@ -146,13 +131,126 @@ internal fun parseClipAnalysis(res: JSONObject): ClipAnalysis {
             add(ClipSubtitle(s, e, text))
         }
     }
+
+    val words = buildList {
+        val arr = res.optJSONArray("words") ?: return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val (s, e) = rangeOf(o)
+            val text = o.optString("word").trim()
+            if (s < 0 || e <= s || text.isEmpty()) continue
+            add(ClipWord(s, e, text))
+        }
+    }
+
+    fun rangesOf(name: String): List<ClipRange> = buildList {
+        val jump = res.optJSONObject("jump_cut") ?: return@buildList
+        val arr = jump.optJSONArray(name) ?: return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val (s, e) = rangeOf(o)
+            if (s < 0 || e <= s) continue
+            add(ClipRange(s, e))
+        }
+    }
+
     return ClipAnalysis(
-        summary = parsed.optString("summary").trim(),
+        summary = res.optString("summary").trim(),
         hooks = hooks,
         clips = clips,
         subtitles = subtitles,
-        model = ai.optString("model").trim(),
-        framesAnalyzed = res.optInt("frames_analyzed", 0)
+        words = words,
+        jumpCut = ClipJumpCut(removed = rangesOf("removed"), kept = rangesOf("kept")),
+        engine = res.optString("engine").trim(),
+        noSpeech = res.optBoolean("no_speech", false)
+    )
+}
+
+/**
+ * Rentang ekspor untuk satu klip: gabungkan [ClipJumpCut.kept] dengan rentang
+ * klip bila jump-cut aktif, buang fragmen < 120 ms, dan fallback ke rentang
+ * penuh bila hasilnya kosong.
+ */
+internal fun clipExportSpans(range: ClipRange, jumpCut: ClipJumpCut?, enabled: Boolean): List<ClipRange> {
+    if (!enabled || jumpCut == null || jumpCut.kept.isEmpty()) return listOf(range)
+    val spans = jumpCut.kept
+        .map { ClipRange(maxOf(it.startMs, range.startMs), minOf(it.endMs, range.endMs)) }
+        .filter { it.durationMs >= 120L }
+        .sortedBy { it.startMs }
+    if (spans.isEmpty()) return listOf(range)
+    val merged = mutableListOf<ClipRange>()
+    for (span in spans) {
+        val last = merged.lastOrNull()
+        if (last != null && span.startMs <= last.endMs) {
+            merged[merged.size - 1] = ClipRange(last.startMs, maxOf(last.endMs, span.endMs))
+        } else {
+            merged += span
+        }
+    }
+    return merged
+}
+
+/**
+ * Cue caption kinetik dari kata per kata: kelompokkan maksimal [maxWords] kata
+ * yang berdekatan (jeda < [maxGapMs]) menjadi satu blok tampilan.
+ */
+internal fun clipCaptionCues(
+    words: List<ClipWord>,
+    startMs: Long,
+    endMs: Long,
+    maxWords: Int = 5,
+    maxGapMs: Long = 1_200L
+): List<List<ClipWord>> {
+    val inside = words.filter { it.endMs > startMs && it.startMs < endMs }
+    if (inside.isEmpty()) return emptyList()
+    val cues = mutableListOf<List<ClipWord>>()
+    var current = mutableListOf<ClipWord>()
+    for (w in inside) {
+        val gap = current.lastOrNull()?.let { w.startMs - it.endMs } ?: 0L
+        if (current.size >= maxWords || (current.isNotEmpty() && gap > maxGapMs)) {
+            cues += current
+            current = mutableListOf()
+        }
+        current += w
+    }
+    if (current.isNotEmpty()) cues += current
+    return cues
+}
+
+/**
+ * Rect crop ternormalisasi (0..1 koordinat sumber, y dari atas) untuk reframe.
+ */
+internal data class ClipCropRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+}
+
+/**
+ * Hitung rect crop 9:16 yang mengikuti subjek pada [centerX]/[centerY]
+ * (ternormalisasi 0..1). [margin] > 1 memberi napas di sekitar subjek.
+ */
+internal fun computeCropRect(
+    centerX: Float,
+    centerY: Float = 0.5f,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetAspect: Float = 9f / 16f,
+    margin: Float = 1.15f
+): ClipCropRect {
+    val m = margin.coerceIn(1f, 2f)
+    var wNorm = (targetAspect * sourceHeight.toFloat() / sourceWidth.coerceAtLeast(1)).coerceAtMost(1f)
+    var hNorm = ((1f / targetAspect) * sourceWidth.toFloat() / sourceHeight.coerceAtLeast(1)).coerceAtMost(1f)
+    wNorm = (wNorm / m).coerceAtMost(1f)
+    hNorm = (hNorm / m).coerceAtMost(1f)
+    val halfW = (wNorm / 2f).coerceIn(0f, 0.5f)
+    val halfH = (hNorm / 2f).coerceIn(0f, 0.5f)
+    val cx = centerX.coerceIn(halfW, 1f - halfW)
+    val cy = centerY.coerceIn(halfH, 1f - halfH)
+    return ClipCropRect(
+        left = (cx - wNorm / 2f).coerceIn(0f, 1f),
+        top = (cy - hNorm / 2f).coerceIn(0f, 1f),
+        right = (cx + wNorm / 2f).coerceIn(0f, 1f),
+        bottom = (cy + hNorm / 2f).coerceIn(0f, 1f)
     )
 }
 

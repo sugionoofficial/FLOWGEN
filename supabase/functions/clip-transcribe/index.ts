@@ -20,6 +20,50 @@ export function normalizeSegments(value: unknown, durationMs: number) {
     return [{ start_ms, end_ms, text }];
   }).slice(0, 500);
 }
+
+// Word-level timings for the clip engine. When Whisper returns per-word
+// timestamps we use them; otherwise words are interpolated proportionally
+// inside each (already validated) segment so downstream code always sees
+// real speech words — never invented text.
+export function normalizeWords(value: unknown, durationMs: number) {
+  if (!Array.isArray(value)) return [];
+  const out: Array<{ start_ms: number; end_ms: number; word: string }> = [];
+  for (const w of value) {
+    // Explicit *_ms fields are milliseconds; bare start/end follow Whisper's
+    // seconds convention.
+    const inMs = (w as Record<string, unknown>)?.start_ms !== undefined || (w as Record<string, unknown>)?.startMs !== undefined;
+    const rawStart = Number((w as Record<string, unknown>)?.start_ms ?? (w as Record<string, unknown>)?.startMs ?? (w as Record<string, unknown>)?.start);
+    const rawEnd = Number((w as Record<string, unknown>)?.end_ms ?? (w as Record<string, unknown>)?.endMs ?? (w as Record<string, unknown>)?.end);
+    const word = String((w as Record<string, unknown>)?.word ?? (w as Record<string, unknown>)?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || !word) continue;
+    const start_ms = Math.max(0, Math.round(inMs ? rawStart : rawStart * 1000));
+    const end_ms = Math.min(durationMs, Math.round(inMs ? rawEnd : rawEnd * 1000));
+    if (end_ms <= start_ms) continue;
+    out.push({ start_ms, end_ms, word });
+    if (out.length >= 20_000) break;
+  }
+  return out;
+}
+
+export function interpolateWords(segments: Array<{ start_ms: number; end_ms: number; text: string }>, durationMs: number) {
+  const out: Array<{ start_ms: number; end_ms: number; word: string }> = [];
+  for (const seg of segments) {
+    const tokens = seg.text.split(" ").filter(Boolean);
+    if (!tokens.length) continue;
+    const span = Math.max(1, seg.end_ms - seg.start_ms);
+    const weights = tokens.map((t) => Math.max(1, t.replace(/[^\p{L}\p{N}]/gu, "").length));
+    const total = weights.reduce((a, b) => a + b, 0);
+    let cursor = seg.start_ms;
+    tokens.forEach((token, i) => {
+      const w = Math.round((weights[i] / total) * span);
+      const end = Math.min(seg.end_ms, i === tokens.length - 1 ? seg.end_ms : cursor + w);
+      out.push({ start_ms: cursor, end_ms: Math.max(cursor + 1, end), word: token });
+      cursor = end;
+    });
+    if (out.length >= 20_000) break;
+  }
+  return out.filter((w) => w.end_ms <= durationMs && w.end_ms > w.start_ms);
+}
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -52,7 +96,9 @@ Deno.serve(async (req: Request) => {
     if (!result.ok || data.success === false) return json({ error: `Transkripsi Cloudflare gagal (${result.status}). Coba lagi nanti.` }, 502);
     const subtitles = normalizeSegments(data.result?.segments, duration);
     if (!subtitles.length && String(data.result?.text ?? "").trim()) return json({ error: "Model tidak mengembalikan waktu subtitle. Silakan ulangi transkripsi." }, 502);
-    return json({ ok: true, subtitles, model: "@cf/openai/whisper-large-v3-turbo" });
+    const wordsRaw = normalizeWords(data.result?.words, duration);
+    const words = wordsRaw.length ? wordsRaw : interpolateWords(subtitles, duration);
+    return json({ ok: true, subtitles, words, model: "@cf/openai/whisper-large-v3-turbo" });
   } catch (e) {
     console.error("clip-transcribe failed", e instanceof Error ? e.name : "unknown");
     return json({ error: "Subtitle otomatis gagal. Periksa koneksi lalu coba lagi." }, 500);

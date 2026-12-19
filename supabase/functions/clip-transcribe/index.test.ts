@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 let handler: (r: Request) => Promise<Response>;
 (globalThis as any).Deno = { env: { get: (k: string) => k === 'SUPABASE_URL' ? 'https://database.test' : undefined }, serve: (h: typeof handler) => { handler = h; } };
-const { normalizeSegments } = await import('./index.ts');
+const { normalizeSegments, interpolateWords, normalizeWords } = await import('./index.ts');
 const request = (body: unknown, auth = true) => new Request('https://function.test', { method: 'POST', headers: { 'content-type': 'application/json', ...(auth ? { authorization: 'Bearer test-session' } : {}) }, body: JSON.stringify(body) });
 test('normalizes real ASR seconds, clamps overlaps/tail and filters silence/invalid cues', () => {
  assert.deepEqual(normalizeSegments([
@@ -65,4 +65,19 @@ test('silence yields empty cues; text without timestamps is never invented into 
  const failed = await handler(request({ audio: 'YQ==', duration_ms: 1000 }));
  assert.equal(failed.status, 502);
  assert.doesNotMatch(JSON.stringify(await failed.json()), /test-only/);
+});
+test('interpolateWords spreads segment words proportionally without leaving the segment', () => {
+ const words = interpolateWords([{ start_ms: 1000, end_ms: 2000, text: 'Halo dunia' }], 5000);
+ assert.equal(words.length, 2);
+ assert.equal(words[0].start_ms, 1000);
+ assert.equal(words[1].end_ms, 2000);
+ assert.ok(words[0].end_ms <= words[1].start_ms + 1);
+ assert.ok(words.every((w: { start_ms: number; end_ms: number }) => w.start_ms >= 1000 && w.end_ms <= 2000 && w.end_ms > w.start_ms));
+ assert.deepEqual(interpolateWords([], 5000), []);
+});
+test('normalizeWords accepts whisper seconds and explicit *_ms fields, drops invalid', () => {
+ const fromSeconds = normalizeWords([{ start: 0.5, end: 1.25, word: 'halo' }, { start: 'bad', end: 2, word: 'x' }, { start: 3, end: 2, word: 'mundur' }], 5000);
+ assert.deepEqual(fromSeconds, [{ start_ms: 500, end_ms: 1250, word: 'halo' }]);
+ const fromMs = normalizeWords([{ start_ms: 800, end_ms: 1500, word: 'dunia' }], 5000);
+ assert.deepEqual(fromMs, [{ start_ms: 800, end_ms: 1500, word: 'dunia' }]);
 });
