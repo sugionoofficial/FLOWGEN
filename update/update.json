@@ -3,7 +3,7 @@
   "versionName": "0.5.86",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "MaxAdz: tombol cek saldo kini hanya menampilkan sukses setelah kredit terverifikasi; kegagalan tidak menghapus saldo atau peringatan akun yang ditahan. Admin dapat mengimpor akun yang sudah ada lewat CSV dan memulihkan akun ditahan dengan konfirmasi. Tetap mencakup login situs resmi yang aman, failover kredit di bawah 50, dan perlindungan agar tugas tidak dikirim ulang.",
+  "releaseNotes": "Clip Otomatis AI ditulis ulang total: AI kini membaca transkrip ucapan (Whisper kata per kata) dan mesin viralitas mencari hook serta klip terbaik dari ucapan — bukan menebak dari frame. Subtitle kini transkrip ucapan asli SRT/VTT. Ekspor mendukung smart jump-cut (jeda hening dirapatkan), auto-reframe 9:16 yang mengikuti subjek, dan caption kinetik Hormozi/MrBeast/Minimal/Neon/Typewriter. Video tanpa ucapan tidak lagi menghasilkan saran klip palsu.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.86/flowgen-0.5.86.apk",
   "sha256": "2f280ffd1f16b5089b635b33eb38d0718b80fbdcd7a9dd8c34530e0f601d1da2",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.86",
