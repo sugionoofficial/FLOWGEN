@@ -59,7 +59,7 @@ jobs:
       - name: Test free Metadata authentication (no provider calls)
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
       - name: Test free Clip access and timestamp normalization (offline)
-        run: node --experimental-strip-types --test supabase/functions/clip-analyze/access.test.ts supabase/functions/clip-transcribe/index.test.ts
+        run: node --experimental-strip-types --test supabase/functions/clip-discover/index.test.ts supabase/functions/clip-transcribe/index.test.ts
 
   maxadz-regression:
     name: MaxAdz generation and credit regression tests

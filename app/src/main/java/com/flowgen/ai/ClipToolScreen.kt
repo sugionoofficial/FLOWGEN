@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -161,20 +162,65 @@ private suspend fun exportClipToGallery(
     endMs: Long,
     clipNumber: Int,
     subtitles: List<ClipSubtitle>,
+    words: List<ClipWord>,
     subtitleStyle: ClipSubtitleStyle,
+    jumpCut: ClipJumpCut?,
+    jumpCutEnabled: Boolean,
+    reframeEnabled: Boolean,
     onProgress: (Float) -> Unit
 ): String = withContext(Dispatchers.IO) {
     require(startMs >= 0L && endMs > startMs && endMs <= source.durationMs) { "Rentang waktu klip di luar durasi video." }
     val safeBase = source.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(30).ifBlank { "video" }
-    val (file, ext) = trimVideoAccurate(
-        context,
-        source.uri,
-        startMs,
-        endMs,
-        onProgress,
-        maxOf(500L, source.frameMs * 2L),
-        clipSubtitleEffects(subtitles, startMs, endMs, source.width, source.height, subtitleStyle)
-    )
+    val clipRange = ClipRange(startMs, endMs)
+    val spans = clipExportSpans(clipRange, jumpCut, jumpCutEnabled)
+
+    val (file, ext) = if (!reframeEnabled && spans.size == 1) {
+        // Jalur tunggal terverifikasi: tanpa jump-cut & tanpa reframe.
+        trimVideoAccurate(
+            context,
+            source.uri,
+            spans[0].startMs,
+            spans[0].endMs,
+            onProgress,
+            maxOf(500L, source.frameMs * 2L),
+            clipSubtitleEffects(subtitles, spans[0].startMs, spans[0].endMs, source.width, source.height, subtitleStyle, words)
+        )
+    } else {
+        // Jump-cut multi-segmen dan/atau reframe 9:16 yang mengikuti subjek.
+        val segments = if (reframeEnabled) {
+            val detector = createSubjectDetector(context)
+            val track = trackSubject(context, source.uri, clipRange, detector)
+            var outputOffset = 0L
+            spans.map { span ->
+                val localKeys = track
+                    .filter { it.tMs in (span.startMs - 1_500L)..(span.endMs + 1_500L) }
+                    .map { SubjectPoint(it.tMs - span.startMs, it.cx, it.cy) }
+                    .ifEmpty { listOf(SubjectPoint(0L, 0.5f, 0.5f)) }
+                val effects = buildList<androidx.media3.common.Effect> {
+                    add(CropTrackEffect(localKeys, source.width, source.height, outputOffset))
+                    add(
+                        androidx.media3.effect.Presentation.createForWidthAndHeight(
+                            1080, 1920, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        )
+                    )
+                    addAll(clipSubtitleEffects(subtitles, span.startMs, span.endMs, 1080, 1920, subtitleStyle, words, outputOffset))
+                }
+                outputOffset += span.durationMs
+                ExportSegment(span, effects)
+            }
+        } else {
+            var outputOffset = 0L
+            spans.map { span ->
+                val effects = clipSubtitleEffects(
+                    subtitles, span.startMs, span.endMs, source.width, source.height,
+                    subtitleStyle, words, outputOffset
+                )
+                outputOffset += span.durationMs
+                ExportSegment(span, effects)
+            }
+        }
+        exportClipSegmentsAccurate(context, source.uri, segments, onProgress)
+    }
     try {
         val name = "flowgen_clip_${safeBase}_${startMs / 1000}s-${endMs / 1000}s_${clipNumber}_${System.currentTimeMillis() % 100000}.$ext"
         saveToGalleryFile(context, file, name, if (ext == "webm") "video/webm" else "video/mp4", true)
@@ -183,6 +229,7 @@ private suspend fun exportClipToGallery(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ClipToolScreen(
     padding: PaddingValues,
@@ -213,6 +260,8 @@ fun ClipToolScreen(
     var preview by remember { mutableStateOf<ClipPreviewRange?>(null) }
     var subtitleStyle by remember { mutableStateOf(ClipSubtitleStyle.BOLD) }
     var burnSubtitles by remember { mutableStateOf(true) }
+    var jumpCutEnabled by remember { mutableStateOf(true) }
+    var reframeEnabled by remember { mutableStateOf(true) }
     var subtitleStatus by remember { mutableStateOf("") }
 
     androidx.compose.runtime.DisposableEffect(videoView) {
@@ -275,24 +324,6 @@ fun ClipToolScreen(
         Toast.makeText(context, "$label tersalin — siap ditempel.", Toast.LENGTH_SHORT).show()
     }
 
-    suspend fun fillSubtitles(src: VideoInfo) {
-        try {
-            val cues = transcribeClipAudio(context, src.uri) { progressLabel = it }
-            analysis = analysis?.copy(subtitles = cues)
-            subtitleStatus = if (cues.isEmpty()) "Tidak ada ucapan terdeteksi. Subtitle tidak dibuat-buat." else "${cues.size} baris subtitle otomatis dari ucapan video."
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { subtitleStatus = "Subtitle belum terisi: ${e.message}. Tekan COBA SUBTITLE LAGI." }
-    }
-
-    fun retrySubtitles() {
-        val src = info ?: return
-        if (analyzing || cutting) return
-        analyzing = true
-        scope.launch {
-            try { fillSubtitles(src) } finally { analyzing = false; progressLabel = "" }
-        }
-    }
-
     fun analyze() {
         val src = info ?: return
         if (analyzing || cutting) return
@@ -304,39 +335,39 @@ fun ClipToolScreen(
         analyzing = true
         error = null
         resultText = null
-        progressLabel = "Mengambil frame video untuk dibaca AI…"
+        progressLabel = "Mentranskripsikan ucapan video…"
         scope.launch {
             try {
-                val frames = withContext(Dispatchers.IO) { sampleFramesForAi(context, src.uri, src.durationMs) }
-                if (frames.isEmpty()) {
-                    error = "Tidak ada frame yang dapat dibaca dari video ini."
+                // 1. Transkrip ucapan (Whisper) — kata per kata berwaktu.
+                val transcript = transcribeClipAudio(context, src.uri) { progressLabel = it }
+                if (transcript.words.isEmpty()) {
+                    error = "Video ini tidak memiliki ucapan yang dapat dianalisis. Clip discovery memerlukan transkrip ucapan."
                     analyzing = false
                     progressLabel = ""
                     return@launch
                 }
-                progressLabel = "Model AI sedang menonton ${frames.size} frame & mencari hook terbaik…"
-                val arr = JSONArray()
-                frames.forEach { arr.put(JSONObject().put("t_ms", it.tMs).put("data_url", it.dataUrl)) }
+                // 2. Mesin skor viralitas (clip-discover) berbasis transkrip.
+                progressLabel = "Mesin viralitas menganalisis ${transcript.words.size} kata & mencari hook terbaik…"
+                val wordsArr = JSONArray()
+                transcript.words.forEach {
+                    wordsArr.put(JSONObject().put("start_ms", it.startMs).put("end_ms", it.endMs).put("word", it.text))
+                }
                 val body = JSONObject()
-                    .put("filename", src.name)
                     .put("duration_ms", src.durationMs)
-                    .put("width", src.width)
-                    .put("height", src.height)
+                    .put("words", wordsArr)
                     .put("language", language)
                     .put("target_platform", platform)
                     .put("max_clips", maxClips.toInt().coerceIn(1, 10))
-                    .put("frames", arr)
-                val res = ProviderRepository.clipAnalyze(body)
-                if (res.optBoolean("ai_skipped")) {
-                    error = res.optString("ai_skip_reason").ifBlank { "Analisis AI tidak tersedia saat ini." }
-                    analyzing = false
-                    progressLabel = ""
-                    return@launch
+                val res = ProviderRepository.clipDiscover(body)
+                analysis = parseClipAnalysis(res)
+                subtitleStatus = if (analysis?.subtitles.isNullOrEmpty()) {
+                    "Transkrip tidak menghasilkan baris subtitle."
+                } else {
+                    "${analysis?.subtitles?.size} baris subtitle dari ucapan video • ${transcript.words.size} kata."
                 }
-                // Visual captions are NOT spoken subtitles. Fill exclusively from audio.
-                analysis = parseClipAnalysis(res).copy(subtitles = emptyList())
-                fillSubtitles(src)
                 progressLabel = ""
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = "Gagal menganalisis video: ${e.message ?: e}"
                 progressLabel = ""
@@ -350,14 +381,17 @@ fun ClipToolScreen(
         if (cutting || analyzing) return
         videoView?.pause()
         playing = false
-        val cues = if (burnSubtitles) analysis?.subtitles.orEmpty() else emptyList()
+        val a = analysis
+        val cues = if (burnSubtitles) a?.subtitles.orEmpty() else emptyList()
+        val words = a?.words.orEmpty()
         val style = subtitleStyle
+        val jump = a?.jumpCut
         cutting = true
         cutProgress = 0f
         resultText = null
         scope.launch {
             val res = runCatching {
-                exportClipToGallery(context, src, startMs, endMs, 1, cues, style) { p ->
+                exportClipToGallery(context, src, startMs, endMs, 1, cues, words, style, jump, jumpCutEnabled, reframeEnabled) { p ->
                     scope.launch { cutProgress = p }
                 }
             }
@@ -374,7 +408,9 @@ fun ClipToolScreen(
         videoView?.pause()
         playing = false
         val cues = if (burnSubtitles) analysis?.subtitles.orEmpty() else emptyList()
+        val words = analysis?.words.orEmpty()
         val style = subtitleStyle
+        val jump = analysis?.jumpCut
         cutting = true
         cutProgress = 0f
         resultText = null
@@ -383,7 +419,7 @@ fun ClipToolScreen(
             val failures = mutableListOf<String>()
             suggestions.forEachIndexed { index, clip ->
                 val res = runCatching {
-                    exportClipToGallery(context, src, clip.startMs, clip.endMs, index + 1, cues, style) { p ->
+                    exportClipToGallery(context, src, clip.startMs, clip.endMs, index + 1, cues, words, style, jump, jumpCutEnabled, reframeEnabled) { p ->
                         scope.launch { cutProgress = ((index + p) / suggestions.size).coerceIn(0f, 1f) }
                     }
                 }
@@ -454,11 +490,11 @@ fun ClipToolScreen(
             }
             Text("Clip Otomatis dengan AI", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Tempel link TikTok / Facebook / YouTube atau pilih video dari galeri. AI mencari hook, menyarankan klip, caption, dan subtitle visual siap tempel.",
+                "Tempel link TikTok / Facebook / YouTube atau pilih video dari galeri. AI membaca ucapan video (Whisper), mesin viralitas mencari hook & klip terbaik dari transkrip, lengkap dengan caption dan subtitle siap tempel.",
                 color = CtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
             Text(
-                "Catatan: model menganalisis frame visual tanpa audio; subtitle berupa caption visual/teks layar, bukan transkrip ucapan.",
+                "Analisis 100% berbasis transkrip ucapan (bukan tebakan frame): video tanpa ucapan tidak menghasilkan saran klip. Ekspor mendukung jump-cut otomatis dan reframe 9:16 yang mengikuti subjek.",
                 color = CtMuted, fontSize = 8.sp, lineHeight = 11.sp
             )
 
@@ -597,7 +633,7 @@ fun ClipToolScreen(
                         Icon(Icons.Default.Bolt, null, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.size(6.dp))
-                    Text(if (analyzing) "AI SEDANG MENONTON…" else "ANALISIS DENGAN AI", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (analyzing) "AI SEDANG MENGANALISIS…" else "ANALISIS DENGAN AI", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 if (analyzing && progressLabel.isNotBlank()) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp), color = CtAccent)
@@ -619,15 +655,18 @@ fun ClipToolScreen(
                             }
                             Text(result.summary, color = Color.White, fontSize = 11.sp, lineHeight = 15.sp)
                             Text(
-                                "Dianalisis ${result.framesAnalyzed} frame" + if (result.model.isNotBlank()) " • ${result.model}" else "",
+                                "Mesin ${result.engine.ifBlank { "flowgen-clip-transcript-v1" }} • ${result.words.size} kata transkrip",
                                 color = CtMuted, fontSize = 8.sp
                             )
                         }
                     }
                 }
 
-                Text("GAYA SUBTITLE OTOMATIS", color = CtGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("GAYA CAPTION & SUBTITLE", color = CtGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     ClipSubtitleStyle.entries.forEach { style ->
                         FilterChip(selected = subtitleStyle == style, enabled = !cutting,
                             onClick = { subtitleStyle = style }, label = { Text(style.label, fontSize = 10.sp, color = Color(style.foreground)) })
@@ -638,9 +677,19 @@ fun ClipToolScreen(
                         onCheckedChange = { burnSubtitles = it })
                     Text("Tempel subtitle ke video saat disimpan", color = Color.White, fontSize = 11.sp)
                 }
-                Text(subtitleStatus.ifBlank { "Subtitle ucapan sedang dibuat otomatis…" }, color = CtMuted, fontSize = 10.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = jumpCutEnabled, enabled = !cutting,
+                        onCheckedChange = { jumpCutEnabled = it })
+                    Text("Rapatkan jeda hening (smart jump-cut)", color = Color.White, fontSize = 11.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = reframeEnabled, enabled = !cutting,
+                        onCheckedChange = { reframeEnabled = it })
+                    Text("Auto-reframe 9:16 mengikuti subjek", color = Color.White, fontSize = 11.sp)
+                }
+                Text(subtitleStatus.ifBlank { "Subtitle ucapan dibuat otomatis dari transkrip." }, color = CtMuted, fontSize = 10.sp)
                 Text("Gaya berlaku pada pratinjau & video. SRT/VTT hanya teks + waktu, tanpa gaya.", color = CtMuted, fontSize = 9.sp)
-                TextButton(onClick = { retrySubtitles() }, enabled = !analyzing && !cutting) { Text("COBA SUBTITLE LAGI", fontSize = 10.sp) }
+                TextButton(onClick = { analyze() }, enabled = !analyzing && !cutting) { Text("ANALISIS ULANG", fontSize = 10.sp) }
 
                 // Hook
                 if (result.hooks.isNotEmpty()) {
@@ -923,6 +972,12 @@ private fun ClipCard(
                 ) {
                     Text(clip.caption, color = Color(0xFFD8D8DE), fontSize = 9.sp, lineHeight = 13.sp)
                 }
+            }
+            if (clip.why.isNotBlank()) {
+                Text(
+                    (if (clip.hookType.isNotBlank()) "[${clip.hookType}] " else "") + clip.why,
+                    color = CtGold, fontSize = 8.sp, lineHeight = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis
+                )
             }
             if (clip.hashtags.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
