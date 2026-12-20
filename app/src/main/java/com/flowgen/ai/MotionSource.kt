@@ -78,7 +78,7 @@ import java.net.URL
  *
  * TikTok  → ssstik.io   (tanpa watermark)
  * Facebook→ fdownloader.net (pilih 720p)
- * YouTube → savefrom.co.id/youtube-downloader-app (resolusi video+audio tertinggi)
+ * YouTube → y2-mate.sc (pilih MP4 resolusi tertinggi; situs juga mendukung MP3)
  * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
  * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
  * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
@@ -87,7 +87,7 @@ object MotionUrlSource {
     enum class Service(val label: String, val pageUrl: String) {
         TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
         FACEBOOK("Facebook • fdownloader.net", "https://fdownloader.net/id1"),
-        YOUTUBE("YouTube • SaveFrom (resolusi tertinggi)", "https://savefrom.co.id/youtube-downloader-app"),
+        YOUTUBE("YouTube • y2-mate.sc (MP3/MP4)", "https://y2-mate.sc/"),
         DIRECT("Link video langsung", "")
     }
 
@@ -110,6 +110,30 @@ object MotionUrlSource {
     /** Ambil URL pertama dari teks yang ditempel (share TikTok sering berisi teks lain). */
     fun extractUrl(text: String): String =
         Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.', ',', ')', ']') ?: text.trim()
+
+    /**
+     * Kanonikkan URL YouTube sebelum dikirim ke layanan unduh: link Shorts/share
+     * (youtube.com/shorts/<id>?si=…, youtu.be/<id>?si=…) sering gagal diproses layanan,
+     * sedangkan format kanonik https://www.youtube.com/watch?v=<id> hampir selalu dikenali.
+     * URL non-YouTube dikembalikan tanpa perubahan.
+     */
+    fun normalizeTarget(url: String): String {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+        val host = parsed.host?.lowercase() ?: return url
+        val isYoutube = host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be" || host.endsWith(".youtu.be")
+        if (!isYoutube) return url
+        val idPattern = Regex("^[A-Za-z0-9_-]{6,20}$")
+        val path = runCatching { parsed.path.orEmpty() }.getOrDefault("")
+        val pathId = Regex("^/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{6,20})").find(path)?.groupValues?.getOrNull(1)
+        val id = when {
+            host == "youtu.be" || host.endsWith(".youtu.be") ->
+                path.trim('/').split('/').firstOrNull { idPattern.matches(it) }
+            pathId != null -> pathId
+            else -> runCatching { parsed.getQueryParameter("v") }.getOrNull()?.takeIf { idPattern.matches(it) }
+        }
+        return if (id != null) "https://www.youtube.com/watch?v=$id" else url
+    }
 
     fun outDir(context: Context): File = File(context.filesDir, "motion").apply { mkdirs() }
 
@@ -508,10 +532,15 @@ object MotionUrlSource {
         """.trimIndent()
     }
 
-    /** Adapter YouTube terpisah: jangan mewarisi preferensi Facebook 720p. */
+    /**
+     * Adapter YouTube (y2-mate.sc) — dibungkus try/catch agar error JS tidak diam-diam
+     * menggagalkan unduhan (evaluateJavascript melempar → "null" → status kosong).
+     * Bila objek adapter belum terpasang (belum sempat disuntik), kembalikan WAIT.
+     */
     fun youtubeAutomationJs(helper: String, target: String, exclude: Collection<String> = emptyList()): String =
-        helper + "\nwindow.FlowgenSavefrom.run(" + org.json.JSONObject.quote(target) + "," +
-            org.json.JSONArray(exclude.toList()).toString() + ");"
+        "(function(){ try {\n" + helper + "\nreturn window.FlowgenY2mate.run(" + org.json.JSONObject.quote(target) + "," +
+            org.json.JSONArray(exclude.toList()).toString() + ");\n" +
+            "} catch (e) { return (window.FlowgenY2mate ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
 
     fun blobJs(href: String): String {
         val q = org.json.JSONObject.quote(href)
@@ -547,11 +576,11 @@ private fun fmtSec(ms: Long): String {
 @Composable
 fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
-    val target = remember(url) { MotionUrlSource.extractUrl(url) }
+    val target = remember(url) { MotionUrlSource.normalizeTarget(MotionUrlSource.extractUrl(url)) }
     val service = remember(target) { MotionUrlSource.detect(target) }
     val youtubeHelper = remember(service) {
         if (service == MotionUrlSource.Service.YOUTUBE)
-            context.assets.open("downloaders/savefrom-youtube.js").bufferedReader().use { it.readText() }
+            context.assets.open("downloaders/y2mate-youtube.js").bufferedReader().use { it.readText() }
         else ""
     }
     var status by remember { mutableStateOf("Menyiapkan…") }
@@ -771,6 +800,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
         if (service == null || service == MotionUrlSource.Service.DIRECT) return@LaunchedEffect
         var polls = 0
         var loadedAt = 0L
+        var emptyReplies = 0
         while (!finished && failed == null && polls < 180) {
             delay(1000)
             val web = webRef[0] ?: continue
@@ -789,6 +819,11 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                 val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
                 val code = r.substringBefore('|')
                 val arg = r.substringAfter('|', "")
+                // "null" / kosong = evaluasi JS gagal diam-diam → gagal cepat, jangan tunggu 3 menit.
+                if (code.isBlank() || code.equals("null", true)) emptyReplies++ else emptyReplies = 0
+                if (emptyReplies >= 12 && failed == null && !downloading && !finished) {
+                    failed = "Skrip unduhan tidak merespons. Coba lagi atau pilih file video dari galeri."
+                }
                 when (code) {
                     "LINK" -> { if (tried.add(arg)) { rejectedAt = 0L; startDownload(arg, web.url.orEmpty()) } }
                     "BLOB" -> {
@@ -811,9 +846,12 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             }
         }
         if (!finished && failed == null && !downloading && rejectedAt > 0L) giveUp()
-        if (!finished && failed == null && !downloading) failed = if (showBrowser)
-            "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
-        else "Video tidak bisa diambil. Pastikan video bersifat publik lalu coba lagi, atau pilih file video dari galeri."
+        if (!finished && failed == null && !downloading) {
+            val base = if (showBrowser)
+                "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
+            else "Video tidak bisa diambil. Pastikan video bersifat publik lalu coba lagi, atau pilih file video dari galeri."
+            failed = base + (if (status.isNotBlank()) "\nStatus terakhir: " + status.removeSuffix("…") else "")
+        }
     }
 
     DisposableEffect(Unit) {
@@ -891,7 +929,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("MENGAMBIL VIDEO GERAKAN", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("MENGAMBIL VIDEO", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text(
                             when (service) {
                                 MotionUrlSource.Service.TIKTOK -> "TikTok"

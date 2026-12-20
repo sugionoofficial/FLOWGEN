@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 class MotionUrlSourceTest {
     @Test
     fun youtubeWatchShortsAndShortLinksUseYoutubeDownloader() {
-        assertEquals("https://savefrom.co.id/youtube-downloader-app", MotionUrlSource.Service.YOUTUBE.pageUrl)
+        assertEquals("https://y2-mate.sc/", MotionUrlSource.Service.YOUTUBE.pageUrl)
         listOf(
             "https://www.youtube.com/watch?v=abc123",
             "https://m.youtube.com/shorts/abc123",
@@ -21,6 +21,39 @@ class MotionUrlSourceTest {
         ).forEach { url ->
             assertEquals(url, MotionUrlSource.Service.YOUTUBE, MotionUrlSource.detect(url))
         }
+    }
+
+    @Test
+    fun youtubeShareAndShortsLinksAreCanonicalizedBeforeDownload() {
+        assertEquals(
+            "https://www.youtube.com/watch?v=DMeIqNq9wvw",
+            MotionUrlSource.normalizeTarget("https://youtube.com/shorts/DMeIqNq9wvw?si=AbCdEf123")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc12345",
+            MotionUrlSource.normalizeTarget("https://youtu.be/abc12345?si=xyz&t=15")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc12345",
+            MotionUrlSource.normalizeTarget("https://m.youtube.com/watch?v=abc12345&si=x&utm_source=share")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc12345",
+            MotionUrlSource.normalizeTarget("https://www.youtube.com/embed/abc12345")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc12345",
+            MotionUrlSource.normalizeTarget("https://www.youtube.com/live/abc12345?feature=share")
+        )
+        // URL non-YouTube tidak diubah.
+        assertEquals(
+            "https://cdn.example.com/video.mp4",
+            MotionUrlSource.normalizeTarget("https://cdn.example.com/video.mp4")
+        )
+        assertEquals(
+            "https://www.tiktok.com/@user/video/123",
+            MotionUrlSource.normalizeTarget("https://www.tiktok.com/@user/video/123")
+        )
     }
 
     @Test

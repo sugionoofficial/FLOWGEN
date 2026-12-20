@@ -1,9 +1,9 @@
 {
-  "versionCode": 200,
-  "versionName": "0.5.87",
+  "versionCode": 201,
+  "versionName": "0.5.88",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Clip Otomatis AI ditulis ulang total: AI kini membaca transkrip ucapan (Whisper kata per kata) dan mesin viralitas mencari hook serta klip terbaik dari ucapan — bukan menebak dari frame. Subtitle kini transkrip ucapan asli SRT/VTT. Ekspor mendukung smart jump-cut (jeda hening dirapatkan), auto-reframe 9:16 yang mengikuti subjek, dan caption kinetik Hormozi/MrBeast/Minimal/Neon/Typewriter. Video tanpa ucapan tidak lagi menghasilkan saran klip palsu.",
+  "releaseNotes": "Perbaikan unduh video dari link YouTube: layanan unduh diganti ke y2-mate.sc (mendukung MP3 & MP4 — aplikasi otomatis memilih MP4 resolusi tertinggi). Link share Shorts (youtube.com/shorts/…?si=…) dan youtu.be kini dinormalkan dulu ke format standar watch?v=… sehingga jauh lebih jarang gagal. Galat kini ditampilkan jelas beserta status terakhir, bukan pesan umum, dan skrip unduhan yang macet mendeteksi diri dalam 12 detik.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.87/flowgen-0.5.87.apk",
   "sha256": "53dfe0b073fa57b049bd3cb4642b2ea3923352bdd00db08f8abf372923c5eb8b",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.87",
