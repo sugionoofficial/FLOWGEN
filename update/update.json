@@ -4,8 +4,8 @@
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Perbaikan unduh video dari link YouTube: layanan unduh diganti ke y2-mate.sc (mendukung MP3 & MP4 — aplikasi otomatis memilih MP4 resolusi tertinggi). Link share Shorts (youtube.com/shorts/…?si=…) dan youtu.be kini dinormalkan dulu ke format standar watch?v=… sehingga jauh lebih jarang gagal. Galat kini ditampilkan jelas beserta status terakhir, bukan pesan umum, dan skrip unduhan yang macet mendeteksi diri dalam 12 detik.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.87/flowgen-0.5.87.apk",
-  "sha256": "53dfe0b073fa57b049bd3cb4642b2ea3923352bdd00db08f8abf372923c5eb8b",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.87",
-  "updatedAt": "2026-12-19T15:02:23Z"
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.88/flowgen-0.5.88.apk",
+  "sha256": "10073dffe991f5630ccddffcd2035e675889984b10faf06cef65dc80bc7cdebf",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.88",
+  "updatedAt": "2026-12-20T12:48:40Z"
 }
