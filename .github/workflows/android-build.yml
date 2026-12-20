@@ -122,8 +122,8 @@ jobs:
         run: node --test tools/test-google-flow-models.mjs
       - name: Test email-only account identity (offline DOM fixtures)
         run: node --test tools/test-google-flow-account-email.mjs
-      - name: Test Y2Mate YouTube MP4 selection (offline fixtures)
-        run: node --test tools/test-y2mate-youtube.mjs
+      - name: Test SnapAny YouTube MP4 selection (offline fixtures)
+        run: node --test tools/test-snapany-youtube.mjs
 
   assemble-debug:
     name: Compile debug APK

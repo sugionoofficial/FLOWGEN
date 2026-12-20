@@ -78,7 +78,7 @@ import java.net.URL
  *
  * TikTok  → ssstik.io   (tanpa watermark)
  * Facebook→ fdownloader.net (pilih 720p)
- * YouTube → y2-mate.sc (pilih MP4 resolusi tertinggi; situs juga mendukung MP3)
+ * YouTube → snapany.com/youtube-video-downloader (pilih MP4 resolusi tertinggi; situs juga mendukung MP3)
  * Halaman layanan dibuka di WebView yang TERLIHAT: link diisi & tombol unduh
  * ditekan otomatis (diinspeksi), lalu file MP4 hasilnya diunduh ke penyimpanan
  * aplikasi. Bila layanan menampilkan captcha/iklan, pengguna bisa mengetuk sendiri.
@@ -87,12 +87,16 @@ object MotionUrlSource {
     enum class Service(val label: String, val pageUrl: String) {
         TIKTOK("TikTok • ssstik.io", "https://ssstik.io/"),
         FACEBOOK("Facebook • fdownloader.net", "https://fdownloader.net/id1"),
-        YOUTUBE("YouTube • y2-mate.sc (MP3/MP4)", "https://y2-mate.sc/"),
+        YOUTUBE("YouTube • snapany.com (MP3/MP4)", "https://snapany.com/youtube-video-downloader"),
         DIRECT("Link video langsung", "")
     }
 
     private const val AUTHORITY = "com.flowgen.ai.fileprovider"
     private const val MAX_BYTES = 400L * 1024 * 1024
+
+    /** UA desktop: situs konverter sering menyajikan tabel hasil lengkap hanya ke UA desktop. */
+    const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     fun detect(raw: String): Service? {
         val url = raw.trim()
@@ -533,14 +537,14 @@ object MotionUrlSource {
     }
 
     /**
-     * Adapter YouTube (y2-mate.sc) — dibungkus try/catch agar error JS tidak diam-diam
+     * Adapter YouTube (snapany.com) — dibungkus try/catch agar error JS tidak diam-diam
      * menggagalkan unduhan (evaluateJavascript melempar → "null" → status kosong).
      * Bila objek adapter belum terpasang (belum sempat disuntik), kembalikan WAIT.
      */
     fun youtubeAutomationJs(helper: String, target: String, exclude: Collection<String> = emptyList()): String =
-        "(function(){ try {\n" + helper + "\nreturn window.FlowgenY2mate.run(" + org.json.JSONObject.quote(target) + "," +
+        "(function(){ try {\n" + helper + "\nreturn window.FlowgenSnapany.run(" + org.json.JSONObject.quote(target) + "," +
             org.json.JSONArray(exclude.toList()).toString() + ");\n" +
-            "} catch (e) { return (window.FlowgenY2mate ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
+            "} catch (e) { return (window.FlowgenSnapany ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
 
     fun blobJs(href: String): String {
         val q = org.json.JSONObject.quote(href)
@@ -580,7 +584,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     val service = remember(target) { MotionUrlSource.detect(target) }
     val youtubeHelper = remember(service) {
         if (service == MotionUrlSource.Service.YOUTUBE)
-            context.assets.open("downloaders/y2mate-youtube.js").bufferedReader().use { it.readText() }
+            context.assets.open("downloaders/snapany-youtube.js").bufferedReader().use { it.readText() }
         else ""
     }
     var status by remember { mutableStateOf("Menyiapkan…") }
@@ -865,6 +869,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                if (service == MotionUrlSource.Service.YOUTUBE) settings.userAgentString = MotionUrlSource.DESKTOP_UA
                 settings.javaScriptCanOpenWindowsAutomatically = false
                 settings.setSupportMultipleWindows(false)
                 settings.mediaPlaybackRequiresUserGesture = true

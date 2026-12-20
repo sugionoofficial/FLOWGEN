@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 class MotionUrlSourceTest {
     @Test
     fun youtubeWatchShortsAndShortLinksUseYoutubeDownloader() {
-        assertEquals("https://y2-mate.sc/", MotionUrlSource.Service.YOUTUBE.pageUrl)
+        assertEquals("https://snapany.com/youtube-video-downloader", MotionUrlSource.Service.YOUTUBE.pageUrl)
         listOf(
             "https://www.youtube.com/watch?v=abc123",
             "https://m.youtube.com/shorts/abc123",
