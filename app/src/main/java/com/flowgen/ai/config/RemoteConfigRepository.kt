@@ -15,6 +15,9 @@ data class RemoteFeatureConfig(
     val videoGenerator: Boolean = false,
     val history: Boolean = true,
     val adminCenter: Boolean = true,
+    // Tab Arena Workspace (katalog agent AI). Default OFF: menyala setelah
+    // migration Arena dijalankan dan flag `arena` di-set true staff.
+    val arena: Boolean = false,
     val announcement: String = "",
     // Fitur di halaman Generate: status aktif, informasi kartu, dan maintenance.
     val freebeat: Boolean = true,
@@ -61,6 +64,7 @@ internal fun parseFeatureFlags(flags: JSONObject): RemoteFeatureConfig {
         videoGenerator = flags.optBoolean("video_generator", false),
         history = flags.optBoolean("history", true),
         adminCenter = flags.optBoolean("admin_center", true),
+        arena = flags.optBoolean("arena", false),
         announcement = flags.optString("announcement", "").orEmpty(),
         freebeat = flags.optBoolean("freebeat", true),
         maxadz = flags.optBoolean("maxadz", true),
