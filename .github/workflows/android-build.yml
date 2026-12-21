@@ -233,11 +233,11 @@ jobs:
               print('Google Flow policy regression:', report.attrib)
           PYTHON
 
-      - name: Verify subscription admin loading and Compose regression reports
+      - name: Verify free-access contract and Compose regression reports
         run: |
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
-          for name, minimum in [('AdminListLoadStateTest', 9), ('AdminSubscriptionUiTest', 10)]:
+          for name, minimum in [('AdminListLoadStateTest', 9), ('SubscriptionAccessTest', 3)]:
               report = ET.parse(f'app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.{name}.xml').getroot()
               assert int(report.attrib['tests']) >= minimum, report.attrib
               assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
