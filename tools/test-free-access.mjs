@@ -49,6 +49,7 @@ for (const name of [
   '20261210001000_free_flow_access.sql',
   '20261210010000_admin_subscription_read_contract.sql',
   '20261221090000_free_access_no_subscription.sql',
+  '20261221091000_free_access_edge_compat.sql',
 ]) await db.exec(readFileSync(new URL(`../supabase/migrations/${name}`, import.meta.url), 'utf8'));
 await db.query('insert into auth.users(id,email) values ($1,$2),($3,$4),($5,$6)', [user, 'free@test.invalid', other, 'other@test.invalid', admin, 'admin@test.invalid']);
 await db.query("insert into user_roles values ($1,'admin')", [admin]);
@@ -100,8 +101,17 @@ for (const rpc of [
 ]) {
   await fails(user, rpc, [], `dropped RPC stays gone: ${rpc.split('(')[0].split('.').pop()}`);
 }
+// --- Kompatibilitas edge function lama: baris akses aktif otomatis. ---
+const fresh = randomUUID();
+await db.query('insert into auth.users(id,email) values ($1,$2)', [fresh, 'fresh@test.invalid']);
+const freshRow = (await db.query('select count(*)::int n from public.subscriptions where user_id=$1 and status=$2 and expires_at>now()', [fresh, 'active'])).rows[0];
+ok(freshRow.n === 1, 'new users automatically get a perpetual free-access row (edge compat)');
+const before = (await db.query('select count(*)::int n from public.subscriptions where user_id=$1', [user])).rows[0].n;
+await db.query(`insert into public.subscriptions(user_id, status, started_at, expires_at)
+  select u.id,'active',now(),'2099-12-31T00:00:00Z' from auth.users u
+   where not exists (select 1 from public.subscriptions s where s.user_id=u.id and s.status='active' and s.expires_at>now())`);
+ok((await db.query('select count(*)::int n from public.subscriptions where user_id=$1', [user])).rows[0].n === before, 'backfill rerun never duplicates access rows');
 // --- Arsip langganan lama tidak memberi hak istimewa apa pun. ---
-ok((await db.query('select count(*)::int n from public.subscriptions')).rows[0].n === 0, 'no subscription rows are created or required');
 ok((await asUser(user, 'select private.has_active_subscription() as ok'))[0].ok === true, 'legacy has_active_subscription() is permissive (defensive)');
 // --- Direktori admin (bukan fitur langganan) tetap staff-only. ---
 await fails(user, 'select * from public.admin_list_subscription_accounts()', [], 'admin account directory stays staff-only');
