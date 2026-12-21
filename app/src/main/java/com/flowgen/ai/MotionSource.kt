@@ -537,14 +537,14 @@ object MotionUrlSource {
     }
 
     /**
-     * Adapter YouTube (snapany.com) — dibungkus try/catch agar error JS tidak diam-diam
-     * menggagalkan unduhan (evaluateJavascript melempar → "null" → status kosong).
+     * Adapter YouTube (SnapAny, cadangan y2-mate.sc) — dibungkus try/catch agar error JS
+     * tidak diam-diam menggagalkan unduhan (evaluateJavascript melempar → "null" → kosong).
      * Bila objek adapter belum terpasang (belum sempat disuntik), kembalikan WAIT.
      */
     fun youtubeAutomationJs(helper: String, target: String, exclude: Collection<String> = emptyList()): String =
-        "(function(){ try {\n" + helper + "\nreturn window.FlowgenSnapany.run(" + org.json.JSONObject.quote(target) + "," +
+        "(function(){ try {\n" + helper + "\nreturn (window.FlowgenSnapany || window.FlowgenY2mate).run(" + org.json.JSONObject.quote(target) + "," +
             org.json.JSONArray(exclude.toList()).toString() + ");\n" +
-            "} catch (e) { return (window.FlowgenSnapany ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
+            "} catch (e) { return ((window.FlowgenSnapany || window.FlowgenY2mate) ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
 
     fun blobJs(href: String): String {
         val q = org.json.JSONObject.quote(href)
@@ -585,6 +585,11 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     val youtubeHelper = remember(service) {
         if (service == MotionUrlSource.Service.YOUTUBE)
             context.assets.open("downloaders/snapany-youtube.js").bufferedReader().use { it.readText() }
+        else ""
+    }
+    val youtubeFallbackHelper = remember(service) {
+        if (service == MotionUrlSource.Service.YOUTUBE)
+            context.assets.open("downloaders/y2mate-youtube.js").bufferedReader().use { it.readText() }
         else ""
     }
     var status by remember { mutableStateOf("Menyiapkan…") }
@@ -805,6 +810,15 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
         var polls = 0
         var loadedAt = 0L
         var emptyReplies = 0
+        var stage = 0 // 0 = SnapAny; 1 = y2-mate.sc (cadangan khusus YouTube)
+        var stageError: String? = null
+        fun switchToBackup(web: android.webkit.WebView) {
+            stage = 1
+            loadedAt = 0L
+            emptyReplies = 0
+            status = "SnapAny tidak memberi hasil — mencoba layanan cadangan y2-mate.sc…"
+            web.loadUrl("https://y2-mate.sc/")
+        }
         while (!finished && failed == null && polls < 180) {
             delay(1000)
             val web = webRef[0] ?: continue
@@ -816,8 +830,10 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             if (System.currentTimeMillis() - loadedAt < 1200) continue
             // Tidak ada kualitas baru 60 dtk setelah ditolak → konversi cadangan / gagal.
             if (rejectedAt > 0L && System.currentTimeMillis() - rejectedAt > 60_000L) { giveUp(); break }
+            // SnapAny buntu ~75 dtk tanpa hasil → otomatis pindah ke layanan cadangan.
+            if (service == MotionUrlSource.Service.YOUTUBE && stage == 0 && polls >= 75) { switchToBackup(web); continue }
             val automation = if (service == MotionUrlSource.Service.YOUTUBE)
-                MotionUrlSource.youtubeAutomationJs(youtubeHelper, target, tried)
+                MotionUrlSource.youtubeAutomationJs(if (stage == 0) youtubeHelper else youtubeFallbackHelper, target, tried)
             else MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK, rejectedAt > 0L)
             web.evaluateJavascript(automation) { raw ->
                 val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
@@ -837,7 +853,15 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                             web.evaluateJavascript(MotionUrlSource.blobJs(arg), null)
                         }
                     }
-                    "ERROR" -> { failed = arg.ifBlank { "Layanan unduhan tidak tersedia. Coba lagi atau pilih file dari galeri." } }
+                    "ERROR" -> {
+                        if (service == MotionUrlSource.Service.YOUTUBE && stage == 0 && !finished && !downloading) {
+                            // Layanan utama gagal → coba layanan cadangan dulu sebelum menyerah.
+                            stageError = arg.ifBlank { "Layanan tidak bisa memproses video." }
+                            switchToBackup(web)
+                        } else {
+                            failed = arg.ifBlank { "Layanan unduhan tidak tersedia. Coba lagi atau pilih file dari galeri." }
+                        }
+                    }
                     "SUBMITTED" -> { status = "Link dikirim ke " + service.label + " — menunggu link unduhan…" }
                     "CLICKED" -> { status = "Menekan tombol unduh: $arg" }
                     // Semua pilihan kualitas di layanan sudah dicoba dan AV1/VP9.
@@ -854,7 +878,8 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             val base = if (showBrowser)
                 "Layanan tidak memberikan link video dalam 3 menit. Ketuk tombol unduh di halaman secara manual atau coba link lain."
             else "Video tidak bisa diambil. Pastikan video bersifat publik lalu coba lagi, atau pilih file video dari galeri."
-            failed = base + (if (status.isNotBlank()) "\nStatus terakhir: " + status.removeSuffix("…") else "")
+            failed = base + (if (status.isNotBlank()) "\nStatus terakhir: " + status.removeSuffix("…") else "") +
+                (stageError?.let { "\nSnapAny: $it" } ?: "")
         }
     }
 
@@ -883,7 +908,10 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                         val u = request.url.toString()
                         val host = request.url.host.orEmpty()
                         val base = serviceHost.removePrefix("www.")
-                        if (host == serviceHost || host == base || host.endsWith(".$base")) return false
+                        // Layanan YouTube kini dua situs (SnapAny + cadangan y2-mate.sc).
+                        val youtubeFamily = service == MotionUrlSource.Service.YOUTUBE &&
+                            Regex("(^|\\.)(snapany\\.com|y2-mate\\.sc)$", RegexOption.IGNORE_CASE).containsMatchIn(host)
+                        if (youtubeFamily || host == serviceHost || host == base || host.endsWith(".$base")) return false
                         // Link file video (CDN) → unduh native; domain lain (iklan) diblokir.
                         if (Regex("\\.mp4|video|cdn|download|/dl|tikcdn|snapcdn|fbcdn|token", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
                             if (tried.add(u)) startDownload(u, view.url.orEmpty())

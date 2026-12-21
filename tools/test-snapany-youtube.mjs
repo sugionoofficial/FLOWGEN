@@ -1,16 +1,18 @@
-// Representative offline DOMs for the snapany.com adapter, NOT a claim that the live site works.
+// Representative offline DOMs for the YouTube download stack (SnapAny + y2-mate.sc fallback),
+// NOT a claim that the live sites work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(new URL('../.cache/browser-test-deps/package.json', import.meta.url));
 const { JSDOM } = require('jsdom');
-const helper = readFileSync(new URL('../app/src/main/assets/downloaders/snapany-youtube.js', import.meta.url), 'utf8');
+const snapHelper = readFileSync(new URL('../app/src/main/assets/downloaders/snapany-youtube.js', import.meta.url), 'utf8');
+const y2Helper = readFileSync(new URL('../app/src/main/assets/downloaders/y2mate-youtube.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../app/src/main/java/com/flowgen/ai/MotionSource.kt', import.meta.url), 'utf8');
 const target = 'https://www.youtube.com/watch?v=fixture';
 
-function page(html, url = 'https://snapany.com/youtube-video-downloader') {
-  const dom = new JSDOM(html, { url, runScripts: 'outside-only' });
+function makePage(helper, globalName, url) {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url, runScripts: 'outside-only' });
   const w = dom.window;
   w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 100, height: 30 }; };
   w.FlowGenMotionBridge = {};
@@ -19,10 +21,20 @@ function page(html, url = 'https://snapany.com/youtube-video-downloader') {
   w.eval(helper);
   return {
     w,
-    run(excluded = []) { time += 2000; return w.FlowgenSnapany.run(target, excluded); },
+    run(excluded = []) { time += 2000; return w[globalName].run(target, excluded); },
     settled(excluded = []) { this.run(excluded); return this.run(excluded); },
     advance(ms) { time += ms; },
   };
+}
+function page(html, url = 'https://snapany.com/youtube-video-downloader') {
+  const p = makePage(snapHelper, 'FlowgenSnapany', url);
+  p.w.document.body.innerHTML = html;
+  return p;
+}
+function fallbackPage(html, url = 'https://y2-mate.sc/') {
+  const p = makePage(y2Helper, 'FlowgenY2mate', url);
+  p.w.document.body.innerHTML = html;
+  return p;
 }
 
 const link = (tag, label) => `<a href="https://cdn.example.test/${tag}.mp4">Download ${label}</a>`;
@@ -46,7 +58,7 @@ test('fills the link and parses only once', () => {
 test('picks the highest resolution tier (up to 8K) and never the MP3 row', () => {
   const p = page(
     `<div id="result">${link('1080', '1080P')}${link('4k', '4K')}${link('8k', '8K')}` +
-    `<a href="https://cdn.example.test/audio.mp3">MP3 320 kbps</a></div>`
+    `<a href="https://cdn.example.test/audio.mp3">Download MP3 320 kbps</a></div>`
   );
   assert.equal(p.settled(), 'LINK|https://cdn.example.test/8k.mp4');
 });
@@ -61,10 +73,34 @@ test('quality() maps 4K/8K labels and ignores bitrate words', () => {
 });
 
 test('only-audio results fail explicitly', () => {
-  const p = page('<div id="result"><a href="https://cdn.example.test/audio.mp3">MP3 320 kbps</a></div>');
+  const p = page('<div id="result"><a href="https://cdn.example.test/audio.mp3">Download MP3 320 kbps</a></div>');
   assert.match(p.run(), /^WAIT/);
   p.w.__flowgenSnapany.startedAt = 0;
   assert.match(p.run(), /^ERROR\|SnapAny hanya menawarkan audio/);
+});
+
+test('REGRESSION: nav tabs like "Convert to MP3" never count as audio-only evidence', () => {
+  const p = page(form() + '<nav><a href="https://snapany.com/youtube-mp3-download">Convert to MP3</a>' +
+    '<a href="https://snapany.com/youtube-shorts-downloader">Shorts</a></nav>');
+  p.run();
+  assert.equal(p.run(), 'SUBMITTED|Tautan diterima. Mengekstrak resolusi…');
+  p.advance(30000);
+  for (let i = 0; i < 4; i++) {
+    const r = p.run();
+    assert.doesNotMatch(r, /^ERROR/);
+    assert.match(r, /^(WAIT|SUBMITTED|CLICKED)/);
+  }
+});
+
+test('REGRESSION: the audio-only error must never preempt a video Download button', () => {
+  let clicks = 0;
+  const p = page(form() + `<div class="result"><a href="https://cdn.example.test/audio.mp3">Download MP3 320 kbps</a>` +
+    '<button>Download</button></div>');
+  p.w.document.querySelector('.result button').addEventListener('click', () => clicks++);
+  p.run();
+  assert.match(p.run(), /^WAIT\|Memindai pilihan resolusi/);
+  assert.match(p.run(), /^CLICKED\|Mengambil MP4/);
+  assert.equal(clicks, 1);
 });
 
 test('original audio track wins quality ties; audio-only track rows are skipped', () => {
@@ -174,24 +210,68 @@ test('desktop installer and extension links never act as the parse button', () =
   const p = page(
     '<a href="https://files.feeprint.com/snapany/desktop/SnapAny-1.1.6-installer.exe">Download for Windows</a>' +
     '<a href="https://chromewebstore.google.com/detail/x">Add to Chrome</a>' +
-    '<form><input type="url" placeholder="Paste a YouTube link here.."><button type="submit">Download</button></form>'
+    form()
   );
   assert.match(p.run(), /^WAIT/);
   assert.equal(p.run(), 'SUBMITTED|Tautan diterima. Mengekstrak resolusi…');
 });
 
-test('MotionSource routes YouTube to snapany.com with the crash-safe adapter', () => {
+test('fallback adapter (y2-mate.sc): picks MP4 format, converts once and takes the best MP4', () => {
+  let mp4 = 0, mp3 = 0, submits = 0;
+  const p = fallbackPage(
+    '<form><input id="sf_url" name="sf_url"><button type="button">MP3</button><button type="button">MP4</button>' +
+    '<button type="submit">Convert</button></form><div id="result"></div>'
+  );
+  p.w.document.querySelector('form').addEventListener('submit', e => { e.preventDefault(); submits++; });
+  p.w.document.querySelectorAll('button').forEach(b => {
+    if (b.textContent === 'MP4') b.addEventListener('click', () => mp4++);
+    if (b.textContent === 'MP3') b.addEventListener('click', () => mp3++);
+  });
+  assert.match(p.run(), /^WAIT/);
+  assert.match(p.run(), /^CLICKED\|Memilih format MP4/);
+  assert.equal(p.run(), 'SUBMITTED|Tautan diterima. Mengonversi…');
+  const box = p.w.document.querySelector('#result');
+  box.insertAdjacentHTML('beforeend', link('720', 'MP4 720p') + link('1080', 'MP4 1080p') +
+    '<a href="https://cdn.example.test/audio.mp3">Download MP3 320 kbps</a>');
+  assert.match(p.run(), /^WAIT\|Memindai pilihan resolusi/);
+  assert.equal(p.run(), 'LINK|https://cdn.example.test/1080.mp4');
+  assert.equal(mp4, 1);
+  assert.equal(mp3, 0);
+  assert.equal(submits, 1);
+});
+
+test('fallback adapter: REGRESSION audio-only error never preempts its Download button', () => {
+  let clicks = 0;
+  const p = fallbackPage(
+    '<form><input type="url" placeholder="link"><button type="button">MP4</button><button type="submit">Convert</button></form>' +
+    '<div class="result"><a href="https://cdn.example.test/audio.mp3">Download MP3 320 kbps</a><button>Download</button></div>'
+  );
+  p.w.document.querySelector('.result button').addEventListener('click', () => clicks++);
+  assert.match(p.run(), /^WAIT/);
+  assert.match(p.run(), /^WAIT\|Memindai pilihan resolusi/);
+  assert.match(p.run(), /^CLICKED\|Mengambil MP4/);
+  assert.equal(clicks, 1);
+});
+
+test('MotionSource runs SnapAny first and y2-mate.sc as automatic backup', () => {
   assert.match(source, /YOUTUBE\("YouTube.*snapany\.com.*https:\/\/snapany\.com\/youtube-video-downloader"/);
   assert.match(source, /service == MotionUrlSource\.Service\.YOUTUBE\)\s*MotionUrlSource\.youtubeAutomationJs/);
   assert.match(source, /downloaders\/snapany-youtube\.js/);
-  assert.match(source, /window\.FlowgenSnapany\.run/);
+  assert.match(source, /downloaders\/y2mate-youtube\.js/);
+  assert.match(source, /window\.FlowgenSnapany \|\| window\.FlowgenY2mate/);
   assert.match(source, /fun normalizeTarget/);
   assert.match(source, /MotionUrlSource\.normalizeTarget\(MotionUrlSource\.extractUrl\(url\)\)/);
-  // Wrapper try/catch wajib ada agar error JS tidak kembali senyap.
-  assert.match(source, /catch \(e\) \{ return \(window\.FlowgenSnapany \? 'ERROR\|adapter: ' : 'WAIT\|menunggu adapter: '\) \+ e; \}/);
+  // Cadangan otomatis: perpindah tahap saat ERROR atau ~75 detik tanpa hasil.
+  assert.match(source, /var stage = 0[\s\S]*switchToBackup/);
+  assert.match(source, /stage == 0 && polls >= 75/);
+  assert.match(source, /stage == 0 && !finished && !downloading/);
+  // Allowlist WebView mengizinkan kedua situs layanan YouTube.
+  assert.match(source, /snapany.{0,4}com\|y2-mate.{0,4}sc/);
   // UA desktop dipakai untuk layanan YouTube.
   assert.match(source, /if \(service == MotionUrlSource\.Service\.YOUTUBE\) settings\.userAgentString = MotionUrlSource\.DESKTOP_UA/);
-  assert.doesNotMatch(source, /FlowgenY2mate|FlowgenSavefrom/);
+  // Wrapper try/catch wajib ada agar error JS tidak kembali senyap.
+  assert.match(source, /catch \(e\) \{ return \(\(window\.FlowgenSnapany \|\| window\.FlowgenY2mate\) \? 'ERROR\|adapter: ' : 'WAIT\|menunggu adapter: '\) \+ e; \}/);
+  assert.doesNotMatch(source, /FlowgenSavefrom/);
 });
 
 test('all shared import callers route YouTube through the adapter dialog', () => {
