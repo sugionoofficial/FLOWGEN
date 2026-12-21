@@ -1024,8 +1024,6 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
             onDismiss = { editing = null }
         )
     }
-
-    }
 }
 
 @Composable
