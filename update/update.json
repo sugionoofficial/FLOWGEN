@@ -1,11 +1,11 @@
 {
-  "versionCode": 203,
-  "versionName": "0.5.90",
+  "versionCode": 204,
+  "versionName": "0.5.91",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Akar masalah unduh YouTube ketemu dan diperbaiki: pesan \"hanya menawarkan audio (MP3)\" ternyata keliru — link tab \"Convert to MP3\" di halaman layanan ikut terbaca, sehingga unduhan gagal sebelum tombol video sempat ditekan. Kini hanya baris hasil sungguhan yang dihitung, tombol unduh video tidak pernah kalah oleh deteksi audio, dan tersedia layanan cadangan otomatis (y2-mate.sc) bila SnapAny buntu — plus UA desktop, deteksi resolusi per baris, dan pesan galat yang menyertakan status terakhir.",
+  "releaseNotes": "Unduh YouTube diperkuat tiga lapis: (1) resolusi langsung via server FLOWGEN — tanpa situs pihak ketiga, unduhan berjalan native begitu tautan video didapat; (2) blokir popup window.open yang selama ini menahan hasil unduhan dari layanan web kini dibuka (iklan tetap ditahan); (3) cadangan otomatis SnapAny → y2-mate.sc tetap berjalan bila server tidak memberi hasil. Pesan galat kini memuat sidik halaman sehingga penyebab pasti terlihat jelas.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.90/flowgen-0.5.90.apk",
-  "sha256": "8d92251fd31d2212236a323f314fd0ba7fe64485ee360bcb0e75ab7b09c1e9c2",
+  "sha256": "",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.90",
-  "updatedAt": "2026-12-21T03:46:41Z"
+  "updatedAt": "2026-12-21T00:00:00Z"
 }

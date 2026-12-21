@@ -60,6 +60,8 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/metadata-scan/access.test.ts
       - name: Test free Clip access and timestamp normalization (offline)
         run: node --experimental-strip-types --test supabase/functions/clip-discover/index.test.ts supabase/functions/clip-transcribe/index.test.ts
+      - name: Test YouTube server-side resolver (offline fixtures)
+        run: node --experimental-strip-types --test supabase/functions/youtube-resolve/index.test.ts
 
   maxadz-regression:
     name: MaxAdz generation and credit regression tests
