@@ -132,10 +132,11 @@ test("auth remains required and identifies the deployed revision without touchin
   assert.equal(fetchCount, 0);
 });
 
-test("non-subscribers cannot call generation", async () => {
+test("signed-in free users can call generation — no subscription gate", async () => {
   subscribed = false;
-  assert.equal((await call({ action: "submit", ...params, prompt: "local test" })).status, 403);
-  assert.equal(providerCalls.length, 0);
+  const result = await call({ action: "submit", ...params, prompt: "local test" });
+  assert.equal(result.status, 200);
+  assert.equal(providerCalls.length, 1);
 });
 
 test("too many references do not create a provider request", async () => {

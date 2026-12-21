@@ -90,7 +90,6 @@ import com.flowgen.ai.account.AdminUserRepository
 import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
 import com.flowgen.ai.account.DashboardVideo
-import com.flowgen.ai.account.SubscriptionAdminRepository
 import com.flowgen.ai.account.SubscriptionPlan
 import com.flowgen.ai.auth.AuthRepository
 
@@ -106,7 +105,6 @@ private val AdminWarn = Color(0xFFFFB454)
 enum class AdminSection(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Dashboard("Dashboard", Icons.Default.Build),
     User("User", Icons.Default.Person),
-    Langganan("Langganan", Icons.Default.VideoLibrary),
     Fitur("Fitur", Icons.Default.Info),
     Provider("Provider", Icons.Default.Cloud),
     Mail("Mail", Icons.Default.Email),
@@ -172,9 +170,6 @@ fun AdminCenterScreen(
                 onSubscriptionChanged = onSubscriptionChanged
             )
             AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
-            AdminSection.Langganan -> Box(Modifier.weight(1f).fillMaxWidth()) {
-                AdminSubscriptionHub(onSubscriptionChanged) { AdminLanggananSection() }
-            }
             AdminSection.Fitur -> Box(Modifier.weight(1f)) { AdminFeatureSection() }
             AdminSection.Provider -> AdminProviderSection()
             AdminSection.Mail -> AdminMailSection()
@@ -929,7 +924,6 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<AdminUserAccount?>(null) }
-    var subscriptionTarget by remember { mutableStateOf<AdminUserAccount?>(null) }
 
     fun refresh() {
         scope.launch {
@@ -1001,7 +995,7 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
                         onBan = { applyStatus(user, "banned", "banned") },
                         onSuspend = { applyStatus(user, "suspended", "suspended") },
                         onActivate = { applyStatus(user, "active", "aktif") },
-                        onManageSubscription = { subscriptionTarget = user }
+                        onManageSubscription = { }
                     )
                 }
             }
@@ -1031,26 +1025,6 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
         )
     }
 
-    subscriptionTarget?.let { user ->
-        UserSubscriptionDialog(
-            account = user,
-            onConfirm = { status, days, planId ->
-                scope.launch {
-                    busy = true
-                    message = null
-                    runCatching { SubscriptionAdminRepository.updateSubscription(user.userId, status, days, planId) }
-                        .onSuccess {
-                            message = "Langganan ${user.email} berhasil diperbarui."
-                            refresh()
-                            onSubscriptionChanged()
-                        }
-                        .onFailure { message = it.message ?: "Gagal memperbarui langganan." }
-                    busy = false
-                }
-                subscriptionTarget = null
-            },
-            onDismiss = { subscriptionTarget = null }
-        )
     }
 }
 
@@ -1069,11 +1043,6 @@ private fun UserRow(
         "banned" -> AdminWarn
         "suspended" -> AdminMuted
         else -> AdminMuted
-    }
-    val subColor = when {
-        user.subscriptionStatus == "active" -> AdminGood
-        user.subscriptionStatus == "none" -> AdminMuted
-        else -> AdminWarn
     }
     Card(
         colors = CardDefaults.cardColors(containerColor = AdminPanel),
@@ -1107,16 +1076,7 @@ private fun UserRow(
                 ) {
                     Text(user.userStatus.uppercase(), color = statusColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.weight(1f))
-                Text("Langganan", color = AdminMuted, fontSize = 10.sp)
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    Modifier.background(subColor.copy(alpha = 0.16f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(user.subscriptionStatus.uppercase(), color = subColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
             }
-            Text("${user.planName} • Berakhir: ${formatExpiry(user.expiresAt)}", color = AdminMuted, fontSize = 10.sp)
             // Tombol aksi ringkas satu baris (tidak memanjang ke bawah), jarak rapat.
             Row(
                 Modifier.fillMaxWidth(),
@@ -1129,7 +1089,6 @@ private fun UserRow(
                 AdminMiniButton("Banned", Icons.Default.Block, AdminWarn, enabled = user.userStatus != "banned", onClick = onBan)
                 AdminMiniButton("Suspend", Icons.Default.Pause, AdminMuted, enabled = user.userStatus != "suspended", onClick = onSuspend)
                 Spacer(Modifier.weight(1f))
-                AdminMiniIcon(Icons.Default.VideoLibrary, "Kelola langganan", AdminAccent, onManageSubscription)
                 AdminMiniIcon(Icons.Default.Edit, "Edit", AdminAccent, onEdit)
                 AdminMiniIcon(Icons.Default.Delete, "Hapus", AdminWarn, onDelete)
             }
@@ -1197,284 +1156,6 @@ private fun UserEditDialog(
         confirmButton = {
             TextButton(onClick = {
                 onConfirm(initial.copy(displayName = name, role = role))
-            }) { Text("Simpan", color = AdminAccent) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
-    )
-}
-
-@Composable
-private fun UserSubscriptionDialog(
-    account: AdminUserAccount,
-    onConfirm: (status: String, days: Int, planId: String?) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var status by remember(account.userId) {
-        mutableStateOf(if (account.subscriptionStatus in setOf("active", "pending", "expired", "cancelled", "failed")) account.subscriptionStatus else "pending")
-    }
-    var days by remember(account.userId) { mutableStateOf("30") }
-    var localError by remember(account.userId) { mutableStateOf<String?>(null) }
-    var plans by remember(account.userId) { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
-    var selectedPlanId by remember(account.userId) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(account.userId) {
-        plans = runCatching { DashboardRepository.loadPlans() }.getOrDefault(emptyList())
-        val current = plans.firstOrNull {
-            it.name.equals(account.planName, ignoreCase = true) ||
-                it.code.equals(account.planName, ignoreCase = true)
-        }
-        selectedPlanId = current?.id ?: plans.firstOrNull()?.id ?: null
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = AdminPanel,
-        title = { Text("Kelola langganan", color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(account.email, color = AdminMuted, fontSize = 12.sp)
-                Text("Status langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
-                listOf("active", "pending", "expired", "cancelled", "failed").forEach { option ->
-                    TextButton(onClick = { status = option }) {
-                        Text(if (status == option) "● ${option.uppercase()}" else option.uppercase(), color = if (status == option) AdminAccent else AdminMuted)
-                    }
-                }
-                Text("Paket langganan", color = Color.White, fontWeight = FontWeight.SemiBold)
-                if (plans.isEmpty()) {
-                    Text("Tidak ada paket yang tersedia.", color = AdminMuted, fontSize = 11.sp)
-                } else {
-                    plans.forEach { plan ->
-                        val selected = selectedPlanId == plan.id
-                        Surface(
-                            onClick = { selectedPlanId = plan.id },
-                            color = if (selected) AdminAccent.copy(alpha = 0.18f) else AdminPanelAlt,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(plan.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    if (selected) {
-                                        Text("● Terpilih", color = AdminAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                Text(planPriceLabel(plan), color = AdminMuted, fontSize = 10.sp)
-                                plan.description.takeIf { it.isNotBlank() }?.let {
-                                    Text(it, color = AdminMuted, fontSize = 9.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = days,
-                    onValueChange = { days = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Perpanjang (hari)") },
-                    supportingText = { Text("Isi 0 jika hanya mengubah status. Aktivasi baru minimal 1 hari.") },
-                    singleLine = true
-                )
-                localError?.let { Text(it, color = AdminWarn, fontSize = 11.sp) }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val dayCount = days.toIntOrNull()
-                    if (dayCount == null || dayCount !in 0..3650) {
-                        localError = "Masukkan jumlah hari 0 sampai 3650."
-                    } else if (status == "active" && account.subscriptionStatus == "none" && dayCount < 1) {
-                        localError = "Langganan baru yang aktif minimal 1 hari."
-                    } else {
-                        onConfirm(status, dayCount, selectedPlanId)
-                    }
-                }
-            ) { Text("Simpan", color = AdminAccent) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
-    )
-}
-
-internal fun planPriceLabel(plan: SubscriptionPlan): String {
-    val formatted = subscriptionMoney(plan.priceAmount, plan.currency)
-    val period = when (plan.billingPeriod.lowercase()) {
-        "monthly" -> "bulan"
-        "yearly", "year" -> "tahun"
-        else -> plan.billingPeriod
-    }
-    return "$formatted / $period"
-}
-
-// ---- Langganan section ----
-
-@Composable
-internal fun AdminLanggananSection(
-    loadPlans: suspend () -> List<SubscriptionPlan> = { DashboardRepository.loadAllPlans() }
-) {
-    val scope = rememberCoroutineScope()
-    val state = remember { AdminListLoadState<SubscriptionPlan>("Gagal memuat daftar paket. Coba muat ulang.") }
-    val plans = state.rows.orEmpty()
-    var message by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<SubscriptionPlan?>(null) }
-
-    fun refresh() { scope.launch { state.refresh(loadPlans) } }
-    LaunchedEffect(Unit) { state.refresh(loadPlans) }
-
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Kelola Paket Langganan", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { refresh() }, enabled = !state.loading) { Text("Muat ulang", color = AdminAccent) }
-        }
-        Text("Daftar paket untuk pelanggan. Bukti transfer ada di tab Pembayaran; rekening tujuan di tab Rekening.", color = AdminMuted, fontSize = 11.sp)
-        if (state.loaded) Text("${plans.size} paket dimuat · ${plans.count { it.isActive }} aktif", color = AdminMuted, fontSize = 11.sp)
-        if (state.loading || (!state.loaded && state.error == null)) {
-            Row(Modifier.fillMaxWidth().testTag("admin_plans_loading"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircularProgressIndicator(Modifier.size(20.dp), color = AdminAccent, strokeWidth = 2.dp)
-                Text("Memuat paket langganan…", color = AdminMuted, fontSize = 12.sp)
-            }
-        }
-        state.error?.let { error ->
-            Box(Modifier.testTag("admin_plans_error")) { MembershipError(error) { refresh() } }
-            if (state.loaded) Text("Menampilkan data terakhir; pembaruan belum berhasil.", color = AdminMuted, fontSize = 11.sp)
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("admin_plans_list"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
-            if (state.empty) item {
-                Text("Belum ada paket langganan di server. Daftar berhasil dimuat; ini bukan kesalahan koneksi.", color = AdminMuted, fontSize = 12.sp, modifier = Modifier.testTag("admin_plans_empty").padding(12.dp))
-            }
-            items(plans, key = { it.id }) { plan ->
-                PlanCard(
-                    plan = plan,
-                    onEdit = { if (!busy) editing = plan },
-                    onDelete = {
-                        if (!busy) scope.launch {
-                            busy = true
-                            message = null
-                            runCatching { DashboardRepository.deletePlan(plan.id) }
-                                .onSuccess { refresh(); message = "Paket ${plan.name} dihapus." }
-                                .onFailure { message = it.message ?: "Gagal menghapus paket." }
-                            busy = false
-                        }
-                    }
-                )
-            }
-        }
-        message?.let { Text(it, color = AdminGood, fontSize = 11.sp) }
-    }
-
-    editing?.let { plan ->
-        PlanEditDialog(
-            title = "Edit paket langganan",
-            initial = plan,
-            onConfirm = { updated ->
-                scope.launch {
-                    busy = true
-                    message = null
-                    runCatching { DashboardRepository.savePlan(updated) }
-                        .onSuccess {
-                            refresh()
-                            message = "Paket ${updated.name} disimpan."
-                        }
-                        .onFailure { message = it.message ?: "Gagal menyimpan paket." }
-                    busy = false
-                }
-                editing = null
-            },
-            onDismiss = { editing = null }
-        )
-    }
-}
-
-@Composable
-private fun PlanCard(plan: SubscriptionPlan, onEdit: () -> Unit, onDelete: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = AdminPanel),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().testTag("admin_plan_${plan.id}")
-    ) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(plan.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text(plan.code.uppercase(), color = AdminAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                if (plan.isActive) {
-                    Text("AKTIF", color = AdminGood, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Text(planPriceLabel(plan), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
-            plan.description.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = AdminMuted, fontSize = 12.sp)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AdminAccent) }
-                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = AdminWarn) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlanEditDialog(
-    title: String,
-    initial: SubscriptionPlan,
-    onConfirm: (SubscriptionPlan) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var code by remember(initial.id) { mutableStateOf(initial.code) }
-    var price by remember(initial.id) { mutableStateOf(initial.priceAmount) }
-    var active by remember(initial.id) { mutableStateOf(initial.isActive) }
-    var desc by remember(initial.id) { mutableStateOf(initial.description) }
-    var maxBulk by remember(initial.id) { mutableStateOf(initial.maxBulkAccounts.toString()) }
-    var localError by remember(initial.id) { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = AdminPanel,
-        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama paket") }, singleLine = true)
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.lowercase().replace(Regex("[^a-z0-9_]"), "_") },
-                    label = { Text("Kode (lowercase)") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = price,
-                    onValueChange = { price = it.filter(Char::isDigit) },
-                    label = { Text("Harga (nominal)") },
-                    singleLine = true
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Aktif", color = Color.White, fontSize = 12.sp)
-                    Spacer(Modifier.weight(1f))
-                    Switch(checked = active, onCheckedChange = { active = it })
-                }
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Deskripsi") })
-                OutlinedTextField(
-                    value = maxBulk,
-                    onValueChange = { maxBulk = it.filter(Char::isDigit) },
-                    label = { Text("Maks akun bulk (0 = fallback kode/nama)") },
-                    singleLine = true
-                )
-                localError?.let { Text(it, color = AdminWarn, fontSize = 11.sp) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (name.isBlank()) {
-                    localError = "Nama paket wajib diisi."
-                } else if (code.isBlank()) {
-                    localError = "Kode paket wajib diisi."
-                } else {
-                    onConfirm(initial.copy(
-                        code = code,
-                        name = name,
-                        description = desc,
-                        priceAmount = price.ifBlank { "0" },
-                        isActive = active,
-                        maxBulkAccounts = maxBulk.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                    ))
-                }
             }) { Text("Simpan", color = AdminAccent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }

@@ -298,14 +298,6 @@ fun MaxAdzScreen(
     BackHandler {
         if (tplPreview != null) { tplPreview = null; tplDetail = null } else onBack()
     }
-    if (showPremiumGate) {
-        PremiumGateDialog(
-            featureName = "MaxAdz",
-            description = "Generate video & gambar iklan AI dari prompt dan foto referensi.",
-            onDismiss = { showPremiumGate = false },
-            onOpenSubscription = { showPremiumGate = false; onRequireSubscription() }
-        )
-    }
 
     fun loadBootstrap() {
         scope.launch {

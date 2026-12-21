@@ -175,24 +175,16 @@ fun AccountHubScreen(
                 val planMax = FlowPlanLimits.currentMaxAccounts()
                 val limitLabel = if (FlowPlanLimits.isUnlimited(tier)) "tanpa batas" else "maks $planMax"
                 Text(
-                    if (tier == FlowPlanTier.NONE)
-                        "${accounts.size} akun terdaftar • Tanpa paket: maks $planMax akun Google"
-                    else
-                        "${accounts.size} akun terdaftar • Paket ${tier.label}: $limitLabel",
+                    "${accounts.size} akun terdaftar • $limitLabel",
                     color = AccountAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold
                 )
             }
             Button(
                 onClick = {
                     message = null
-                    // Batas akun sesuai paket langganan (Premium 10, Pertamax 20, Turbo tanpa batas).
                     val planMax = FlowPlanLimits.currentMaxAccounts()
                     if (accounts.size >= planMax) {
-                        val tier = FlowPlanLimits.currentTier()
-                        message = if (tier == FlowPlanTier.NONE)
-                            "Akun gratis hanya bisa menambah $planMax akun Google. Berlangganan paket untuk menambah lebih banyak akun."
-                        else
-                            "Paket ${tier.label} maksimal $planMax akun Google Flow. Upgrade paket untuk menambah akun."
+                        message = "Perangkat ini hanya mendukung maksimal $planMax akun Google Flow."
                         return@Button
                     }
                     val (account, error) = GoogleFlowAccountStore.create(context)

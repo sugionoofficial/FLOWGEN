@@ -186,10 +186,7 @@ class MainActivity : ComponentActivity() {
                             accountList.firstOrNull { it.email.equals(accountRef, ignoreCase = true) }
                         }
                         val task = runCatching { org.json.JSONObject(taskJson) }.getOrNull()
-                        val isSkillTask = !task?.optString("skill").isNullOrBlank() || !task?.optString("bulkId").isNullOrBlank()
-                        if (isSkillTask && !FlowGenSession.subscriptionActive) {
-                            android.widget.Toast.makeText(this, "Skill memerlukan langganan aktif.", android.widget.Toast.LENGTH_LONG).show()
-                        } else if (account != null) {
+                        if (account != null) {
                             val browserClass = FlowSlots.browserActivity(account.slot)
                             startActivity(
                                 Intent(this, browserClass)
@@ -911,7 +908,6 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Tools("Tools", Icons.Default.Build),
     Skill("Skill", Icons.Default.Edit),
     Akun("Akun", Icons.Default.AccountCircle),
-    Langganan("Langganan", Icons.Default.VideoLibrary),
     Bantuan("Bantuan", Icons.Default.Help),
     Profile("Profile", Icons.Default.Person)
 }
@@ -931,7 +927,7 @@ private fun FlowGenApp(
     onSignOut: () -> Unit
 ) {
     var selectedTab by remember(profile?.userId) {
-        mutableStateOf(if (profile?.subscription?.isActive == true) Tab.Dashboard else Tab.Profile)
+        mutableStateOf(Tab.Dashboard)
     }
     var metadataFromHistory by remember(profile?.userId) { mutableStateOf<HistoryMedia?>(null) }
     var showAdminCenter by remember { mutableStateOf(false) }
@@ -947,26 +943,19 @@ private fun FlowGenApp(
     }
 
     val subscription = profile?.subscription
-    val hasActiveSubscription = subscription?.isActive == true
-    // Role admin mengizinkan pengelolaan, bukan bypass paket untuk fitur premium.
-    val premiumUnlocked = hasActiveSubscription
+    // FLOWGEN kini gratis untuk semua: tanpa langganan, semua fitur terbuka.
+    val premiumUnlocked = true
 
-    val runtimeLabel = formatRemainingRuntime(
-        expiresAt = subscription?.expiresAt,
-        isActive = subscription?.isActive == true,
-        nowMillis = nowElapsed
-    )
+    val runtimeLabel = ""
 
     SideEffect {
-        FlowGenSession.planCode = subscription?.planCode
-        FlowGenSession.planName = subscription?.planName
-        FlowGenSession.maxBulkAccounts = subscription?.maxBulkAccounts
-        FlowGenSession.subscriptionActive = subscription?.isActive == true
+        FlowGenSession.planCode = null
+        FlowGenSession.planName = null
+        FlowGenSession.maxBulkAccounts = null
+        FlowGenSession.subscriptionActive = true
     }
 
-    // Floating "subscribe first" gate — shown when a user without an active
-    // subscription tries to generate content or use Chat-GPT.
-    var showSubscriptionGate by remember { mutableStateOf(false) }
+    // (Gate langganan dihapus — semua fitur terbuka untuk semua pengguna.)
 
     fun openTab(tab: Tab) {
         showAdminCenter = false
@@ -1077,7 +1066,6 @@ private fun FlowGenApp(
                             modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 6.dp)
                         )
                         FlowGenDrawerItem("Akun", Icons.Default.AccountCircle, selectedTab == Tab.Akun && !showAdminCenter) { openTab(Tab.Akun) }
-                        FlowGenDrawerItem("Langganan", Icons.Default.VideoLibrary, selectedTab == Tab.Langganan && !showAdminCenter) { openTab(Tab.Langganan) }
                         FlowGenDrawerItem("Bantuan", Icons.Default.Help, selectedTab == Tab.Bantuan && !showAdminCenter) { openTab(Tab.Bantuan) }
 
                         HorizontalDivider(color = Color(0xFF35353D), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
@@ -1108,7 +1096,7 @@ private fun FlowGenApp(
             topBar = {
                 RuntimeTopBar(
                     runtimeLabel = runtimeLabel,
-                    planName = profile?.subscription?.planName.orEmpty(),
+                    planName = "",
                     onMenuClick = { scope.launch { drawerState.open() } }
                 )
             }
@@ -1136,24 +1124,13 @@ private fun FlowGenApp(
                             remoteConfig,
                             updateAvailable = updateAvailable,
                             onUpdateClick = onUpdateClick,
-                            hasActiveSubscription = hasActiveSubscription,
+                            hasActiveSubscription = true,
                             premiumUnlocked = premiumUnlocked,
-                            onRequireSubscription = { showSubscriptionGate = true },
+                            onRequireSubscription = { },
                             onOpenHistory = { selectedTab = Tab.History }
                         )
                     }
-                    Tab.ChatAI -> if (!premiumUnlocked) {
-                        // Chat-GPT terkunci: yang tampil hanya kartu premium + daftar paket.
-                        PremiumLockedScreen(
-                            title = "Chat-GPT",
-                            featureName = "Chat-GPT",
-                            description = "Akses asisten Chat-GPT di dalam FLOWGEN (chat, upload file, dan riwayat percakapan).",
-                            modifier = Modifier.padding(padding),
-                            onOpenSubscription = { selectedTab = Tab.Langganan }
-                        )
-                    } else {
-                        ChatAiScreen(padding)
-                    }
+                    Tab.ChatAI -> ChatAiScreen(padding)
                     Tab.History -> if (remoteConfig.history) {
                         GenerationHistoryScreen(
                             padding,
@@ -1176,35 +1153,21 @@ private fun FlowGenApp(
                         planCode = subscription?.planCode,
                         planName = subscription?.planName,
                         maxBulkAccounts = subscription?.maxBulkAccounts,
-                        hasActiveSubscription = hasActiveSubscription,
+                        hasActiveSubscription = true,
                         premiumUnlocked = premiumUnlocked,
-                        onRequireSubscription = { showSubscriptionGate = true },
+                        onRequireSubscription = { },
                         onStartGoogleFlowGeneration = onStartGoogleFlowGeneration
                     )
                     Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
-                    Tab.Langganan -> SubscriptionScreen(padding, profile, runtimeLabel, onRefreshProfile)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")
                     Tab.Profile -> ProfileScreen(
                         padding, profile, accountError, runtimeLabel, update,
                         onSignOut = ::logout,
-                        onOpenSubscription = { selectedTab = Tab.Langganan }
+                        onOpenSubscription = { }
                     )
                 }
             }
         }
-    }
-
-    if (showSubscriptionGate) {
-        // Kartu premium yang sama dengan halaman fitur terkunci: daftar paket.
-        PremiumGateDialog(
-            featureName = "Fitur Premium",
-            description = "Fitur ini membutuhkan paket langganan aktif di FLOWGEN.",
-            onDismiss = { showSubscriptionGate = false },
-            onOpenSubscription = {
-                showSubscriptionGate = false
-                selectedTab = Tab.Langganan
-            }
-        )
     }
 }
 
@@ -1870,19 +1833,6 @@ private fun CreateScreen(
         )
         return
     }
-    // Tanpa paket aktif, fitur premium tidak dirender sama sekali: yang tampil
-    // hanya kartu premium berisi daftar paket langganan.
-    if (showFreebeat && !musicAllowed) {
-        BackHandler { FreebeatUiState.open = false; showFreebeat = false }
-        PremiumLockedScreen(
-            title = "Freebeat Music",
-            featureName = "Freebeat Music",
-            description = "Generate lagu AI dengan vokal, lirik, atau instrumental dari provider Freebeat.",
-            modifier = Modifier.padding(padding),
-            onOpenSubscription = onRequireSubscription
-        )
-        return
-    }
     if (showFreebeat) {
         FreebeatMusicScreen(
             padding = padding,
@@ -1903,17 +1853,6 @@ private fun CreateScreen(
             accent = listOf(Color(0xFFFF8A1F), Color(0xFFFF5E2B)),
             onBack = { MaxAdzUiState.open = false; showMaxAdz = false },
             padding = padding
-        )
-        return
-    }
-    if (showMaxAdz && !musicAllowed) {
-        BackHandler { MaxAdzUiState.open = false; showMaxAdz = false }
-        PremiumLockedScreen(
-            title = "MaxAdz",
-            featureName = "MaxAdz",
-            description = "Generate video & gambar iklan AI dari prompt dan foto referensi.",
-            modifier = Modifier.padding(padding),
-            onOpenSubscription = onRequireSubscription
         )
         return
     }
@@ -2048,44 +1987,6 @@ private fun ProfileScreen(
             }
         }
 
-        // Subscription status card — plan name, AKTIF chip, progress bar, Mulai/Berakhir
-        val subscription = profile?.subscription
-        val isActive = subscription?.isActive == true
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("LANGGANAN", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        Modifier.background(if (isActive) Accent else Color(0xFF2A2A33), CircleShape)
-                            .padding(horizontal = 11.dp, vertical = 4.dp)
-                    ) {
-                        Text(if (isActive) "AKTIF" else "TIDAK AKTIF", color = if (isActive) Accent else Color(0xFFB7B7C0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(subscription?.planName ?: "Belum berlangganan", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(12.dp))
-                if (isActive) {
-                    val progress = (subscription?.progressFraction() ?: 0f).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(5.dp),
-                        color = Accent,
-                        trackColor = Color(0xFF24242B),
-                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(runtimeLabel, color = Muted, fontSize = 10.sp)
-                } else {
-                    Text(runtimeLabel, color = Muted, fontSize = 11.sp)
-                }
-                Spacer(Modifier.height(12.dp))
-                ProfileInfoRow("Mulai", subscription?.formattedStart() ?: "—")
-                ProfileInfoRow("Berakhir", subscription?.formattedExpiry() ?: "—")
-            }
-        }
-
         // Versi aplikasi card — versi terpasang (BuildConfig) vs versi terbaru (update).
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2114,43 +2015,14 @@ private fun ProfileScreen(
             }
         }
 
-        // Plan summary card — three small columns: Periode / Tipe / Status
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
-            Row(Modifier.fillMaxWidth().padding(18.dp)) {
-                ProfileSummaryColumn("Periode", subscription?.billingPeriod?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
-                ProfileSummaryColumn("Tipe", subscription?.planName?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
-                ProfileSummaryColumn("Status", if (isActive) "AKTIF" else "TIDAK AKTIF", Modifier.weight(1f))
-            }
-        }
-
-        // Bottom actions — full-width red button + two small buttons
+        // Bottom actions — keluar dari akun
         Button(
-            onClick = onOpenSubscription,
+            onClick = onSignOut,
             colors = ButtonDefaults.buttonColors(containerColor = Accent),
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Text("Lihat paket langganan", fontWeight = FontWeight.Bold)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton(
-                onClick = onOpenSubscription,
-                modifier = Modifier.weight(1f).padding(vertical = 2.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
-            ) {
-                Text("Kelola langganan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            TextButton(
-                onClick = onSignOut,
-                modifier = Modifier.weight(1f).padding(vertical = 2.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF777D))
-            ) {
-                Text("Keluar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+            Text("Keluar", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -2169,32 +2041,17 @@ private fun ProfileSummaryColumn(label: String, value: String, modifier: Modifie
 
 @Composable
 private fun RuntimeTopBar(runtimeLabel: String, planName: String, onMenuClick: () -> Unit) {
-    // Label RUNTIME menempel tepat di atas runtime berjalan; tombol navigasi (≡),
-    // runtime, nama paket & logo sejajar satu baris. Status bar tidak menutupi bilah.
+    // Bilah atas: tombol navigasi (≡) + logo. Tanpa runtime/paket langganan.
     Column(
         Modifier.fillMaxWidth().background(Panel).statusBarsPadding()
             .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 7.dp)
     ) {
-        Text(
-            "RUNTIME", color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp,
-            lineHeight = 10.sp, modifier = Modifier.padding(start = 40.dp)
-        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onMenuClick),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Menu, contentDescription = "Buka navigasi", tint = Color.White)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(runtimeLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            if (planName.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    planName, color = Color(0xFF39FF88), fontSize = 11.sp, fontWeight = FontWeight.Black,
-                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
             }
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.width(6.dp))
