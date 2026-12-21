@@ -903,6 +903,7 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
 private enum class Tab(val label: String, val icon: ImageVector) {
     Dashboard("Dashboard", Icons.Default.Home),
     Generate("Generate", Icons.Default.Add),
+    Arena("Arena", Icons.Default.AutoAwesome),
     ChatAI("Chat-GPT", Icons.Default.Chat),
     History("History", Icons.Default.Collections),
     Tools("Tools", Icons.Default.Build),
@@ -1034,6 +1035,9 @@ private fun FlowGenApp(
 
                         FlowGenDrawerItem("Dashboard", Icons.Default.Home, selectedTab == Tab.Dashboard && !showAdminCenter) { openTab(Tab.Dashboard) }
                         FlowGenDrawerItem("Generate", Icons.Default.Add, selectedTab == Tab.Generate && !showAdminCenter) { openTab(Tab.Generate) }
+                        if (remoteConfig.arena) {
+                            FlowGenDrawerItem("Arena", Icons.Default.AutoAwesome, selectedTab == Tab.Arena && !showAdminCenter) { openTab(Tab.Arena) }
+                        }
                         FlowGenDrawerItem("Chat-GPT", Icons.Default.Chat, selectedTab == Tab.ChatAI && !showAdminCenter) { openTab(Tab.ChatAI) }
                         FlowGenDrawerItem("History", Icons.Default.Collections, selectedTab == Tab.History && !showAdminCenter) { openTab(Tab.History) }
                         FlowGenDrawerItem("Tools", Icons.Default.Build, selectedTab == Tab.Tools && !showAdminCenter) { openTab(Tab.Tools) }
@@ -1129,6 +1133,11 @@ private fun FlowGenApp(
                             onRequireSubscription = { },
                             onOpenHistory = { selectedTab = Tab.History }
                         )
+                    }
+                    Tab.Arena -> if (remoteConfig.arena) {
+                        ArenaScreen(padding, staff = profile?.isStaff == true)
+                    } else {
+                        PlaceholderScreen(padding, "Arena nonaktif", "Arena Workspace sedang dinonaktifkan oleh Admin.")
                     }
                     Tab.ChatAI -> ChatAiScreen(padding)
                     Tab.History -> if (remoteConfig.history) {

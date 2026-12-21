@@ -62,6 +62,8 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/clip-discover/index.test.ts supabase/functions/clip-transcribe/index.test.ts
       - name: Test YouTube server-side resolver (offline fixtures)
         run: node --experimental-strip-types --test supabase/functions/youtube-resolve/index.test.ts
+      - name: Test Arena Workspace edge function (offline, no provider calls)
+        run: node --experimental-strip-types --test supabase/functions/arena-agent/index.test.ts
       - name: Test update manifest points at its own release (offline)
         run: node --test tools/test-update-manifest.mjs
 
@@ -242,6 +244,16 @@ jobs:
               assert int(report.attrib['tests']) >= minimum, report.attrib
               assert all(int(report.attrib.get(k, '0')) == 0 for k in ('failures', 'errors', 'skipped')), report.attrib
               print('Subscription admin regression:', report.attrib)
+          PYTHON
+
+      - name: Verify Arena Workspace parsing regressions
+        run: |
+          python3 - <<'PYTHON'
+          import xml.etree.ElementTree as ET
+          report = ET.parse('app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.arena.ArenaParsingTest.xml').getroot()
+          assert int(report.attrib.get('tests', '0')) >= 6, report.attrib
+          assert all(int(report.attrib.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), report.attrib
+          print('Arena Workspace parsing regression:', report.attrib)
           PYTHON
 
       - name: Verify MaxAdz CSV import and provider form regressions
