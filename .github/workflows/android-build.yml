@@ -62,6 +62,8 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/clip-discover/index.test.ts supabase/functions/clip-transcribe/index.test.ts
       - name: Test YouTube server-side resolver (offline fixtures)
         run: node --experimental-strip-types --test supabase/functions/youtube-resolve/index.test.ts
+      - name: Test update manifest points at its own release (offline)
+        run: node --test tools/test-update-manifest.mjs
 
   maxadz-regression:
     name: MaxAdz generation and credit regression tests
