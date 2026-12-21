@@ -4,8 +4,8 @@
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
   "releaseNotes": "Unduh YouTube diperkuat tiga lapis: (1) resolusi langsung via server FLOWGEN — tanpa situs pihak ketiga, unduhan berjalan native begitu tautan video didapat; (2) blokir popup window.open yang selama ini menahan hasil unduhan dari layanan web kini dibuka (iklan tetap ditahan); (3) cadangan otomatis SnapAny → y2-mate.sc tetap berjalan bila server tidak memberi hasil. Pesan galat kini memuat sidik halaman sehingga penyebab pasti terlihat jelas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.90/flowgen-0.5.90.apk",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.91/flowgen-0.5.91.apk",
   "sha256": "",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.90",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.91",
   "updatedAt": "2026-12-21T00:00:00Z"
 }
