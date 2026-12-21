@@ -274,6 +274,21 @@ test('MotionSource runs SnapAny first and y2-mate.sc as automatic backup', () =>
   assert.doesNotMatch(source, /FlowgenSavefrom/);
 });
 
+test('MotionSource unblocks window.open results and resolves YouTube via server first', () => {
+  // Popup blocker lama adalah penyebab hasil tidak pernah muncul dari kedua situs.
+  assert.match(source, /settings\.javaScriptCanOpenWindowsAutomatically = true/);
+  assert.match(source, /settings\.setSupportMultipleWindows\(true\)/);
+  assert.match(source, /override fun onCreateWindow/);
+  // Resolusi server (tanpa scraping) dicoba lebih dulu; gagal → jalur web tetap ada.
+  assert.match(source, /fun resolveYoutubeMedia/);
+  assert.match(source, /functions\/v1\/youtube-resolve/);
+  assert.match(source, /Meminta tautan video dari server/);
+  assert.match(source, /Server tidak memberi hasil — memakai layanan web/);
+  // Sidik halaman untuk pesan galat diagnostik.
+  assert.match(source, /fun pageFingerprintJs/);
+  assert.match(source, /Sidik halaman: /);
+});
+
 test('all shared import callers route YouTube through the adapter dialog', () => {
   for (const file of ['AudioToolScreen.kt', 'VideoToolScreen.kt', 'ClipToolScreen.kt']) {
     assert.match(readFileSync(new URL('../app/src/main/java/com/flowgen/ai/' + file, import.meta.url), 'utf8'), /VideoUrlImportRow\(/);

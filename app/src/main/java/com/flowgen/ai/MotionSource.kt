@@ -19,6 +19,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.VideoView
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -138,6 +140,73 @@ object MotionUrlSource {
         }
         return if (id != null) "https://www.youtube.com/watch?v=$id" else url
     }
+
+    /** Format media hasil edge function `youtube-resolve`. */
+    data class ResolvedMedia(
+        val url: String,
+        val height: Int,
+        val mime: String,
+        val hasAudio: Boolean,
+        val hasVideo: Boolean,
+        val quality: String
+    )
+
+    /**
+     * Minta URL media YouTube langsung dari edge function `youtube-resolve` (tanpa scraping).
+     * Melempar Exception bila server tidak memberi hasil — pemanggil memakai jalur layanan web.
+     */
+    fun resolveYoutubeMedia(baseUrl: String, apiKey: String, token: String, videoUrl: String): List<ResolvedMedia> {
+        val connection = (URL(baseUrl.trimEnd('/') + "/functions/v1/youtube-resolve").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("apikey", apiKey)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        connection.outputStream.use {
+            it.write(org.json.JSONObject().put("url", videoUrl).toString().toByteArray(Charsets.UTF_8))
+        }
+        val code = connection.responseCode
+        val text = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val root = runCatching { org.json.JSONObject(text) }.getOrNull() ?: error("Respons server tidak valid.")
+        if (code !in 200..299 || !root.optBoolean("ok")) {
+            error(root.optString("error").ifBlank { "Server tidak memberi hasil ($code)." })
+        }
+        val arr = root.optJSONArray("formats") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val f = arr.optJSONObject(i) ?: return@mapNotNull null
+            val url = f.optString("url")
+            if (!url.startsWith("http")) null else ResolvedMedia(
+                url = url,
+                height = f.optInt("height"),
+                mime = f.optString("mime"),
+                hasAudio = f.optBoolean("has_audio"),
+                hasVideo = f.optBoolean("has_video"),
+                quality = f.optString("quality")
+            )
+        }
+    }
+
+    /** Sidik halaman untuk pesan galat: membantu diagnosis bila hasil tidak muncul. */
+    fun pageFingerprintJs(): String = """
+        (function(){
+          try {
+            var inputs = document.querySelectorAll('input, textarea');
+            var filled = 0;
+            for (var i = 0; i < inputs.length; i++) { try { if (String(inputs[i].value || '').length > 8) filled++; } catch (e) {} }
+            var alertEl = document.querySelector('[role="alert"], .error, .alert, .message');
+            var alertTxt = ((alertEl && alertEl.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            return 'INFO|' + String(location.href).slice(0, 90) + ' | input terisi: ' + filled +
+              ' | tautan hasil: ' + document.querySelectorAll('a[href*=".mp4"], a[href*="download"], a[href^="blob:"]').length +
+              ' | tombol: ' + document.querySelectorAll('button, [role=button]').length +
+              ' | pesan: ' + (alertTxt || '-');
+          } catch (e) { return 'INFO|sidik gagal: ' + e; }
+        })();
+    """.trimIndent()
 
     fun outDir(context: Context): File = File(context.filesDir, "motion").apply { mkdirs() }
 
@@ -807,6 +876,29 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     // Loop otomasi halaman layanan (inspeksi tiap 1 dtk, maks ~3 menit).
     LaunchedEffect(service, target) {
         if (service == null || service == MotionUrlSource.Service.DIRECT) return@LaunchedEffect
+        // 1) Resolusi server (YouTube) — tanpa scraping; jatuh ke layanan web bila gagal.
+        if (service == MotionUrlSource.Service.YOUTUBE) {
+            status = "Meminta tautan video dari server…"
+            val resolved = runCatching {
+                MotionUrlSource.resolveYoutubeMedia(
+                    BuildConfig.SUPABASE_URL,
+                    BuildConfig.SUPABASE_PUBLISHABLE_KEY,
+                    com.flowgen.ai.auth.AuthRepository.currentAccessToken().orEmpty(),
+                    target
+                )
+            }.getOrNull().orEmpty()
+            val pick = resolved.filter { it.hasAudio && it.hasVideo && it.mime.startsWith("video") }
+                .maxByOrNull { it.height }
+            if (pick != null) {
+                status = "Hasil server " + pick.quality + " — mengunduh…"
+                if (tried.add(pick.url)) startDownload(pick.url, "https://www.youtube.com/")
+                while (!finished && failed == null && downloading) delay(500)
+                if (finished || failed != null) return@LaunchedEffect
+                status = "Unduhan server tidak valid — memakai layanan web…"
+            } else {
+                status = "Server tidak memberi hasil — memakai layanan web…"
+            }
+        }
         var polls = 0
         var loadedAt = 0L
         var emptyReplies = 0
@@ -880,6 +972,12 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             else "Video tidak bisa diambil. Pastikan video bersifat publik lalu coba lagi, atau pilih file video dari galeri."
             failed = base + (if (status.isNotBlank()) "\nStatus terakhir: " + status.removeSuffix("…") else "") +
                 (stageError?.let { "\nSnapAny: $it" } ?: "")
+            // Sidik halaman: bantu diagnosis berikutnya bila hasil tidak muncul.
+            webRef[0]?.evaluateJavascript(MotionUrlSource.pageFingerprintJs()) { raw ->
+                val info = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }
+                    .getOrNull().orEmpty().substringAfter('|', "").trim()
+                if (info.isNotBlank()) failed = (failed ?: "") + "\nSidik halaman: " + info
+            }
         }
     }
 
@@ -895,14 +993,26 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 if (service == MotionUrlSource.Service.YOUTUBE) settings.userAgentString = MotionUrlSource.DESKTOP_UA
-                settings.javaScriptCanOpenWindowsAutomatically = false
-                settings.setSupportMultipleWindows(false)
+                // Situs unduh sering membuka hasil/unduhan lewat window.open — jangan diblokir.
+                // Iklan tetap aman: navigasi ke host non-layanan ditolak shouldOverrideUrlLoading.
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                settings.setSupportMultipleWindows(true)
                 settings.mediaPlaybackRequiresUserGesture = true
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 addJavascriptInterface(bridge, "FlowGenMotionBridge")
                 val serviceHost = Uri.parse(servicePageUrl).host.orEmpty()
-                webChromeClient = WebChromeClient()
+                webChromeClient = object : WebChromeClient() {
+                    // window.open → arahkan ke WebView yang sama (hasil/unduhan ikut terproses).
+                    override fun onCreateWindow(
+                        view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?
+                    ): Boolean {
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        transport.webView = view
+                        resultMsg.sendToTarget()
+                        return true
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val u = request.url.toString()
