@@ -59,28 +59,8 @@ fun SkillScreen(
     onRequireSubscription: () -> Unit = {},
     onStartGoogleFlowGeneration: (String, String) -> Unit = { _, _ -> }
 ) {
-    if (!hasActiveSubscription) {
-        PremiumLockedScreen(
-            title = "Skill", featureName = "Skill Studio",
-            description = "Bulk Flow dan Character Sheet tersedia untuk pelanggan aktif. Google Flow biasa dan semua Tools tetap gratis.",
-            modifier = Modifier.padding(padding), onOpenSubscription = onRequireSubscription
-        )
-        return
-    }
     var openBulk by rememberSaveable { mutableStateOf(false) }
     var openSheet by rememberSaveable { mutableStateOf(false) }
-    if (openSheet && !premiumUnlocked) {
-        // Character Sheet juga fitur premium: tampilkan kartu paket.
-        BackHandler { openSheet = false }
-        PremiumLockedScreen(
-            title = "Character Sheet 10 Sudut",
-            featureName = "Character Sheet",
-            description = "Buat character sheet 10 sudut (realistis / anime / sketsa) untuk referensi konsisten.",
-            modifier = Modifier.padding(padding),
-            onOpenSubscription = { openSheet = false; onRequireSubscription() }
-        )
-        return
-    }
     if (openSheet) {
         CharacterSheetScreen(
             padding = padding,
@@ -97,18 +77,6 @@ fun SkillScreen(
     // Column yang bisa di-scroll. Studio punya verticalScroll sendiri; menaruhnya
     // di dalam parent verticalScroll menyebabkan IllegalStateException
     // ("measured with an infinity maximum height constraints") → aplikasi keluar.
-    if (openBulk && !premiumUnlocked) {
-        // Bulk Flow khusus pelanggan paket: tampilkan kartu premium + daftar paket.
-        BackHandler { openBulk = false }
-        PremiumLockedScreen(
-            title = "Bulk Flow",
-            featureName = "Bulk Flow",
-            description = "Jalankan generate Google Flow massal dari banyak akun sekaligus dalam satu antrean.",
-            modifier = Modifier.padding(padding),
-            onOpenSubscription = { openBulk = false; onRequireSubscription() }
-        )
-        return
-    }
     if (openBulk) {
         val closeBulk: () -> Unit = {
             if (BulkFlowController.isRunning) {

@@ -42,7 +42,7 @@ jobs:
 
 
   subscriptions-regression:
-    name: Subscription checkout and access tests
+    name: Free access regression tests (subscriptions removed)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -52,8 +52,8 @@ jobs:
           node-version: '22'
       - name: Install isolated PostgreSQL test engine
         run: npm install --prefix .cache/test-deps --no-save --package-lock=false @electric-sql/pglite@0.3.14
-      - name: Test payment RPCs, proof RLS, and free Flow storage
-        run: node tools/test-subscriptions.mjs
+      - name: Test universal free access (subscriptions removed)
+        run: node tools/test-free-access.mjs
       - name: Test metadata removal eligibility and AI-only findings (offline)
         run: node --test tools/test-metadata-findings.mjs
       - name: Test free Metadata authentication (no provider calls)

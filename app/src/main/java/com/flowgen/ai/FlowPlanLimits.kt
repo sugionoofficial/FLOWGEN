@@ -35,19 +35,13 @@ object FlowPlanLimits {
     const val IMAGES_PER_ACCOUNT = 4
 
     fun tier(planCode: String?, planName: String?): FlowPlanTier {
-        val raw = listOfNotNull(planCode, planName).joinToString(" ").lowercase()
-        return when {
-            raw.contains("turbo") || raw.contains("unlimited") -> FlowPlanTier.TURBO
-            raw.contains("pertamax") -> FlowPlanTier.PERTAMAX
-            raw.contains("premium") -> FlowPlanTier.PREMIUM
-            else -> FlowPlanTier.NONE
-        }
+        // FLOWGEN kini gratis untuk semua (tanpa langganan): semua pengguna
+        // mendapat akses penuh setingkat TURBO, apa pun data paket lamanya.
+        return FlowPlanTier.TURBO
     }
 
-    /** Tier pengguna yang sedang login (paket aktif saja). */
-    fun currentTier(): FlowPlanTier =
-        if (!FlowGenSession.subscriptionActive) FlowPlanTier.NONE
-        else tier(FlowGenSession.planCode, FlowGenSession.planName)
+    /** Tier pengguna yang sedang login — selalu akses penuh (tanpa langganan). */
+    fun currentTier(): FlowPlanTier = FlowPlanTier.TURBO
 
     /** true bila paket tidak membatasi jumlah (Turbo). */
     fun isUnlimited(tier: FlowPlanTier) = tier == FlowPlanTier.TURBO
@@ -147,13 +141,9 @@ object FlowPlanLimits {
     fun maxAdzModelAllowed(modelName: String, video: Boolean): Boolean =
         maxAdzModelAllowed(currentTier(), modelName, video)
 
-    /** Ringkasan paket untuk ditampilkan di layar MaxAdz. */
-    fun maxAdzPlanSummary(tier: FlowPlanTier): String = when (tier) {
-        FlowPlanTier.TURBO -> "TURBO — semua model video & gambar terbuka."
-        FlowPlanTier.PERTAMAX -> "PERTAMAX — video MaxFlash fast & MaxFlash Ultra; gambar 5 model gpt-image."
-        FlowPlanTier.PREMIUM -> "PREMIUM — video MaxFlash fast; gambar 5 model gpt-image."
-        FlowPlanTier.NONE -> "Paket langganan diperlukan untuk memakai MaxAdz."
-    }
+    /** Ringkasan akses untuk ditampilkan di layar MaxAdz. */
+    fun maxAdzPlanSummary(tier: FlowPlanTier): String =
+        "Semua model video & gambar terbuka."
 
     /**
      * Normalkan nama model dari server: huruf kecil, spasi tunggal, tanpa

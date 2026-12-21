@@ -72,13 +72,9 @@ async function requireUser(req: Request): Promise<Caller | Response> {
   const user = await userRes.json() as { id?: string };
   if (!user?.id) return json({ error: "Sesi login tidak valid." }, 401);
   const uid = encodeURIComponent(user.id);
-  const [roles, subs] = await Promise.all([
-    restJson<Array<{ role: string }>>(`user_roles?select=role&user_id=eq.${uid}&role=in.(admin,owner)&limit=1`),
-    restJson<Array<{ id: string }>>(
-      `subscriptions?select=id&user_id=eq.${uid}&status=eq.active&expires_at=gt.${encodeURIComponent(nowIso())}&limit=1`,
-    ),
-  ]);
-  return { id: user.id, staff: (roles?.length ?? 0) > 0, subscriber: (subs?.length ?? 0) > 0 };
+  const roles = await restJson<Array<{ role: string }>>(`user_roles?select=role&user_id=eq.${uid}&role=in.(admin,owner)&limit=1`);
+  // FLOWGEN kini gratis untuk semua — tanpa gerbang langganan.
+  return { id: user.id, staff: (roles?.length ?? 0) > 0, subscriber: true };
 }
 
 // -------------------------------------------------------------- MaxAdz API --
@@ -432,7 +428,6 @@ export async function handle(req: Request): Promise<Response> {
     if (caller instanceof Response) return caller;
     const action = String(body.action ?? "");
     if (!ACTIONS.includes(action)) return json({ error: "Aksi ini bukan bagian generate MaxAdz." }, 400);
-    if (!(caller.staff || caller.subscriber)) return json({ error: "Fitur ini untuk pelanggan aktif." }, 403);
     switch (action) {
       case "submit": return json(await userSubmit(caller, body));
       case "estimate": return json(await userEstimate(body));

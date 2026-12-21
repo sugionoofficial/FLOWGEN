@@ -1,11 +1,11 @@
 {
-  "versionCode": 204,
-  "versionName": "0.5.91",
+  "versionCode": 205,
+  "versionName": "0.5.92",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Unduh YouTube diperkuat tiga lapis: (1) resolusi langsung via server FLOWGEN — tanpa situs pihak ketiga, unduhan berjalan native begitu tautan video didapat; (2) blokir popup window.open yang selama ini menahan hasil unduhan dari layanan web kini dibuka (iklan tetap ditahan); (3) cadangan otomatis SnapAny → y2-mate.sc tetap berjalan bila server tidak memberi hasil. Pesan galat kini memuat sidik halaman sehingga penyebab pasti terlihat jelas.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.91/flowgen-0.5.91.apk",
-  "sha256": "79aa22baa79572cd8189279e967d5f14a59670da43d7e8d3a8c0a2da081ef17a",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.91",
-  "updatedAt": "2026-12-21T05:08:47Z"
+  "releaseNotes": "FLOWGEN kini GRATIS untuk semua — tanpa langganan! Semua fitur kini terbuka penuh untuk setiap akun: Generate (Google Flow, Freebeat Music, MaxAdz), Skill Studio (Bulk Flow, Character Sheet), Chat-GPT, dan semua Tools. Batas paket, kartu premium, dan halaman langganan dihapus; menu Langganan hilang dari navigasi. Server juga membuka akses MaxAdz, Freebeat, dan penyimpanan hasil untuk semua pengguna.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.92/flowgen-0.5.92.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.92",
+  "updatedAt": "2026-12-21T00:00:00Z"
 }

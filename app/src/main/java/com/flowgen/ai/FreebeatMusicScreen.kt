@@ -155,14 +155,6 @@ fun FreebeatMusicScreen(
 
     DisposableEffect(Unit) { onDispose { FreebeatPlayer.stop() } }
     BackHandler { onBack() }
-    if (showPremiumGate) {
-        PremiumGateDialog(
-            featureName = "Freebeat Music",
-            description = "Generate lagu AI dengan vokal, lirik, atau instrumental dari provider Freebeat.",
-            onDismiss = { showPremiumGate = false },
-            onOpenSubscription = { showPremiumGate = false; onRequireSubscription() }
-        )
-    }
 
     fun loadConfig() {
         scope.launch {
