@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Admin Center → Provider sekarang punya kartu Arena API: isi API key Arena di aplikasi (tanpa SQL), nyalakan provider, atur saklar tiap agent, dan ubah kuota hariannya. Key hanya tersimpan di server dan tidak pernah ditampilkan lagi — kamu hanya melihat 4 karakter terakhir. Tetap gratis untuk semua pengguna.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.95/flowgen-0.5.95.apk",
-  "sha256": "",
+  "sha256": "65b0e8e0cf663d10b8614363b3ff2a77caef1ae31ae040f0a5ba191905c3a2ed",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.95",
-  "updatedAt": "2026-12-22T06:12:20Z"
+  "updatedAt": "2026-12-22T07:06:14Z"
 }
