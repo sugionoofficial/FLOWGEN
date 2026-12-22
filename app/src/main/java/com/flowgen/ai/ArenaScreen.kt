@@ -1,5 +1,7 @@
 package com.flowgen.ai
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,13 +72,15 @@ private val ArenaMuted = Color(0xFF96969F)
  *
  * Semua fitur FLOWGEN gratis (tanpa langganan), jadi tidak ada kunci plan di
  * layar ini. Yang membatasi hanya kuota harian (pengaman biaya token) dan
- * agent khusus staff. Hasil agent selalu draf: tidak ada tombol yang langsung
- * menjalankan generate Flow.
+ * agent khusus staff. Hasil agent selalu draf: pengguna menyalin/memakainya
+ * sendiri di layar Generate, Metadata, atau Clip — agent tidak pernah
+ * menekan tombol apa pun.
  */
 @Composable
 fun ArenaScreen(
     padding: PaddingValues,
-    staff: Boolean = false
+    staff: Boolean = false,
+    onOpenTool: (String) -> Unit = {}
 ) {
     var agents by remember { mutableStateOf<List<ArenaAgent>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -95,7 +100,12 @@ fun ArenaScreen(
 
     val active = opened
     if (active != null) {
-        ArenaChat(agent = active, padding = padding, onBack = { opened = null })
+        ArenaChat(
+            agent = active,
+            padding = padding,
+            onBack = { opened = null },
+            onOpenTool = onOpenTool
+        )
         return
     }
 
@@ -224,10 +234,17 @@ private fun ArenaAgentCard(
 private fun ArenaChat(
     agent: ArenaAgent,
     padding: PaddingValues,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenTool: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val messages = remember(agent.code) { mutableStateListOf<ArenaChatMessage>() }
     var input by remember(agent.code) { mutableStateOf("") }
+    var material by remember(agent.code) { mutableStateOf("") }
+    var attached by remember(agent.code) { mutableStateOf("") }
+    var showMaterial by remember(agent.code) { mutableStateOf(false) }
+    var attaching by remember(agent.code) { mutableStateOf(false) }
+    var copied by remember(agent.code) { mutableStateOf(false) }
     var sending by remember(agent.code) { mutableStateOf(false) }
     var failure by remember(agent.code) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -238,18 +255,30 @@ private fun ArenaChat(
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
 
+    fun currentContext(): String? {
+        val parts = listOf(attached, material).map { it.trim() }.filter { it.isNotEmpty() }
+        return parts.joinToString("\n\n").ifBlank { null }
+    }
+
+    fun copyResult(text: String) {
+        val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("FLOWGEN Arena", text))
+        copied = true
+    }
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty() || sending || !agent.enabled) return
         input = ""
         failure = null
         sending = true
+        copied = false
         val history = messages.toList()
         messages.add(ArenaChatMessage(fromUser = true, text = text))
         messages.add(ArenaChatMessage(fromUser = false, text = ""))
         scope.launch {
             runCatching {
-                ArenaRepository.chat(agent, text, history) { delta ->
+                ArenaRepository.chat(agent, text, history, currentContext()) { delta ->
                     val last = messages.lastOrNull()
                     if (last != null && !last.fromUser) {
                         messages[messages.lastIndex] = last.copy(text = last.text + delta)
@@ -265,6 +294,8 @@ private fun ArenaChat(
             sending = false
         }
     }
+
+    val lastAnswer = messages.lastOrNull()?.takeIf { !it.fromUser && it.text.isNotBlank() && !sending }
 
     Column(Modifier.fillMaxSize().background(ArenaBg).padding(padding)) {
         Row(
@@ -307,12 +338,103 @@ private fun ArenaChat(
             items(messages.size) { index -> ArenaBubble(messages[index]) }
         }
 
+        if (attached.isNotBlank()) {
+            Text(
+                "Bahan History terlampir (${attached.lines().size} baris).",
+                color = ArenaMuted,
+                fontSize = 9.sp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        if (lastAnswer != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { copyResult(lastAnswer.text) }) {
+                    Text(
+                        if (copied) "TERSALIN" else "SALIN HASIL",
+                        color = ArenaAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (agent.code == "metadata" || agent.code == "assets") {
+                    TextButton(onClick = { onOpenTool("metadata") }) {
+                        Text("BUKA METADATA", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (agent.code == "prompt" || agent.code == "story") {
+                    TextButton(onClick = { onOpenTool("generate") }) {
+                        Text("BUKA GENERATE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         failure?.let {
             Text(
                 it,
                 color = ArenaAccent,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { showMaterial = !showMaterial }) {
+                Text(
+                    if (showMaterial) "SEMBUNYIKAN BAHAN" else "BAHAN (OPSIONAL)",
+                    color = ArenaMuted,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    if (!attaching) {
+                        attaching = true
+                        failure = null
+                        scope.launch {
+                            runCatching { ArenaRepository.recentHistoryContext() }
+                                .onSuccess {
+                                    if (it.isBlank()) {
+                                        failure = "Belum ada riwayat yang bisa dilampirkan."
+                                    } else {
+                                        attached = it
+                                    }
+                                }
+                                .onFailure { failure = it.message ?: "Gagal membaca riwayat." }
+                            attaching = false
+                        }
+                    }
+                },
+                enabled = !attaching
+            ) {
+                Text(
+                    if (attaching) "MEMBACA…" else "LAMPIRKAN HISTORY",
+                    color = ArenaMuted,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (showMaterial) {
+            OutlinedTextField(
+                value = material,
+                onValueChange = { material = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                placeholder = {
+                    Text("Tempel transkrip / detail cerita (opsional)…", fontSize = 11.sp)
+                },
+                maxLines = 4,
+                enabled = agent.enabled
             )
         }
 
