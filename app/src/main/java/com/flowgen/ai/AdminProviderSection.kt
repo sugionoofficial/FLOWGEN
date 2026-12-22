@@ -185,6 +185,7 @@ internal fun AdminProviderSection() {
             item(key = "chatgpt_provider") { ChatGptProviderBlock() }
             item(key = "freebeat_provider") { FreebeatProviderBlock() }
             item(key = "maxadz_provider") { com.flowgen.ai.account.MaxAdzProviderBlock() }
+            item(key = "arena_provider") { com.flowgen.ai.account.ArenaProviderBlock() }
             item {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PvPanel).padding(10.dp),
