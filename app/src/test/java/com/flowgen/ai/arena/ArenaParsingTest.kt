@@ -110,6 +110,65 @@ class ArenaParsingTest {
     }
 
     @Test
+    fun historyContextKeepsOnlyCompactUserOwnedMetadata() {
+        val rows = org.json.JSONArray()
+            .put(
+                JSONObject()
+                    .put("generation_type", "video")
+                    .put("created_at", "2026-12-20T10:00:00Z")
+                    .put(
+                        "metadata",
+                        JSONObject()
+                            .put("prompt", "Kucing oranye berjalan di atap\nkota saat senja")
+                            .put("model", "veo-3")
+                            .put("signed_url", "https://storage.test/secret")
+                            .put("email", "user@test.invalid")
+                    )
+            )
+            .put(
+                JSONObject()
+                    .put("generation_type", "image")
+                    .put("metadata", JSONObject().put("title", "Poster uji"))
+            )
+        val context = historyContextFromRows(rows.toString(), 5)
+
+        assertTrue(context.startsWith("1) video · veo-3 · 2026-12-20 · prompt: Kucing oranye"))
+        assertTrue(context.contains("Poster uji"))
+        // Baris baru di prompt diratakan supaya konteks tetap satu baris per item.
+        assertTrue(context.lines().size <= 5)
+        // Tidak ada URL bertanda tangan maupun email yang ikut terkirim.
+        assertFalse(context.contains("storage.test"))
+        assertFalse(context.contains("user@test.invalid"))
+        assertEquals("", historyContextFromRows("bukan json"))
+        assertEquals("", historyContextFromRows("[]"))
+    }
+
+    @Test
+    fun chatPayloadCarriesBoundedHistoryAndOptionalContext() {
+        val history = listOf(
+            ArenaChatMessage(fromUser = true, text = "halo"),
+            ArenaChatMessage(fromUser = false, text = "hai"),
+            ArenaChatMessage(fromUser = true, text = "x".repeat(9000))
+        )
+        val withoutContext = JSONObject(buildChatPayload("metadata", "judul?", history))
+        assertEquals("metadata", withoutContext.getString("agent"))
+        assertEquals("judul?", withoutContext.getString("message"))
+        assertTrue(withoutContext.getBoolean("stream"))
+        assertFalse(withoutContext.has("context"))
+        val rows = withoutContext.getJSONArray("history")
+        assertEquals(3, rows.length())
+        assertEquals("assistant", rows.getJSONObject(1).getString("role"))
+        assertEquals(4_000, rows.getJSONObject(2).getString("content").length)
+
+        val withContext = JSONObject(
+            buildChatPayload("clip", "pilih segmen", emptyList(), context = "y".repeat(9000), stream = false)
+        )
+        assertEquals(6_000, withContext.getString("context").length)
+        assertFalse(withContext.getBoolean("stream"))
+        assertTrue(buildChatPayload("prompt", "ide", emptyList(), context = "  ").contains("\"history\":[]"))
+    }
+
+    @Test
     fun arenaFeatureFlagIsOffByDefaultAndEnabledByStaff() {
         // Default OFF: APK baru tidak menampilkan tab sebelum backend siap.
         assertFalse(parseFeatureFlags(JSONObject()).arena)

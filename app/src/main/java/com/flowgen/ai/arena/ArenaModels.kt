@@ -100,3 +100,62 @@ internal fun parseArenaError(body: String?): String {
         JSONObject(body).optString("error").trim().ifBlank { fallback }
     }.getOrDefault(fallback)
 }
+
+/**
+ * Ringkasan History milik pengguna untuk dijadikan konteks agent.
+ * Hanya tipe, model/provider, tanggal, dan potongan prompt — tanpa URL media,
+ * tanpa email, dan tanpa data pengguna lain.
+ */
+internal fun historyContextFromRows(rowsJson: String, limit: Int = 5): String {
+    val lines = ArrayList<String>()
+    runCatching {
+        val rows = JSONArray(rowsJson)
+        val max = minOf(limit.coerceAtLeast(1), rows.length())
+        for (index in 0 until max) {
+            val row = rows.optJSONObject(index) ?: continue
+            val type = row.optString("generation_type").trim().ifBlank { "media" }
+            val metadata = row.optJSONObject("metadata") ?: JSONObject()
+            val model = metadata.optString("model").trim().ifBlank {
+                metadata.optString("provider").trim().ifBlank { "google_flow" }
+            }
+            val prompt = metadata.optString("prompt").trim()
+                .ifBlank { metadata.optString("title").trim() }
+                .ifBlank { metadata.optString("file_name").trim() }
+                .replace('\n', ' ')
+                .take(120)
+            val day = row.optString("created_at").take(10)
+            val line = buildString {
+                append(index + 1).append(") ").append(type).append(" · ").append(model)
+                if (day.isNotBlank() && day != "null") append(" · ").append(day)
+                if (prompt.isNotBlank()) append(" · prompt: ").append(prompt)
+            }
+            lines.add(line)
+        }
+    }
+    return lines.joinToString("\n").take(1_800)
+}
+
+/** Body JSON untuk edge function `arena-agent` (diuji unit test). */
+internal fun buildChatPayload(
+    agentCode: String,
+    message: String,
+    history: List<ArenaChatMessage>,
+    context: String? = null,
+    stream: Boolean = true
+): String {
+    val historyJson = JSONArray()
+    history.takeLast(10).forEach { item ->
+        historyJson.put(
+            JSONObject()
+                .put("role", if (item.fromUser) "user" else "assistant")
+                .put("content", item.text.take(4_000))
+        )
+    }
+    val payload = JSONObject()
+        .put("agent", agentCode)
+        .put("message", message.take(8_000))
+        .put("stream", stream)
+        .put("history", historyJson)
+    if (!context.isNullOrBlank()) payload.put("context", context.take(6_000))
+    return payload.toString()
+}

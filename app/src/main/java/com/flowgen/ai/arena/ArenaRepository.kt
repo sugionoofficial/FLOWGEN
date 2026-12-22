@@ -120,6 +120,19 @@ object ArenaRepository {
     }
 
     /**
+     * Ringkasan 5 aktivitas History terakhir milik pengguna, dipakai sebagai
+     * konteks agent Metadata/Asset. Hanya metadata ringkas, bukan media.
+     */
+    suspend fun recentHistoryContext(limit: Int = 5): String {
+        val userId = AuthRepository.currentUserId() ?: return ""
+        val rows = get(
+            "generation_history?select=generation_type,metadata,created_at" +
+                "&user_id=eq.${encode(userId)}&order=created_at.desc&limit=${limit.coerceIn(1, 10)}"
+        )
+        return historyContextFromRows(rows, limit)
+    }
+
+    /**
      * Kirim satu pesan ke agent dan terima jawaban bertahap (SSE).
      * [onDelta] dipanggil di main thread supaya state Compose aman diperbarui.
      */
@@ -127,6 +140,7 @@ object ArenaRepository {
         agent: ArenaAgent,
         message: String,
         history: List<ArenaChatMessage>,
+        context: String? = null,
         onDelta: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val token = AuthRepository.currentAccessToken()
@@ -142,22 +156,10 @@ object ArenaRepository {
             setRequestProperty("Accept", "text/event-stream")
         }
 
-        val historyJson = JSONArray()
-        history.takeLast(10).forEach { item ->
-            historyJson.put(
-                JSONObject()
-                    .put("role", if (item.fromUser) "user" else "assistant")
-                    .put("content", item.text)
-            )
-        }
-        val payload = JSONObject()
-            .put("agent", agent.code)
-            .put("message", message)
-            .put("stream", true)
-            .put("history", historyJson)
+        val payload = buildChatPayload(agent.code, message, history, context)
 
         try {
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             if (status !in 200..299) {
                 error(parseArenaError(readBody(connection, false)))

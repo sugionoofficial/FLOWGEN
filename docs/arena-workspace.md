@@ -1,7 +1,8 @@
 # Arena Workspace — katalog agent yang bisa diaktifkan (rancangan)
 
-Status: **rancangan**, belum ada kode aplikasi, migration, atau perubahan backend.
-Dokumen ini hanya usulan desain untuk dibahas sebelum implementasi.
+Status: **sebagian sudah dikirim** — F1 di [0.5.93](arena-workspace-0.5.93.md), F2 di
+[0.5.94](arena-workspace-0.5.94.md). Sisa F3 (Admin Center → Arena, laporan pemakaian) dan
+penyimpanan transkrip masih rencana.
 
 > **Asumsi produk (revisi):** FLOWGEN **tidak lagi memakai langganan** — semua fitur
 > gratis untuk semua akun yang login. Karena itu Arena Workspace **tidak** dibatasi plan.

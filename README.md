@@ -145,12 +145,13 @@ The repository does not currently include the Gradle Wrapper. The CI workflow in
 The Android foundation includes email/password authentication, password recovery UI and deep-link handling, profile/role lookup, feature flags, update-manifest checking, subscription runtime display, and staff Subscription Control UI. The subscription administration database functions and constraints have been deployed to the FlowGen Supabase project. The Supabase project is active, and the initial Owner account and subscription have been provisioned.
 
 Build #30 compiles successfully and its debug APK artifact is available from GitHub Actions. Physical-device testing is still pending, including login, registration, password recovery redirect, password update, subscription countdown, and staff subscription management.
-## Arena Workspace (v0.5.93)
+## Arena Workspace (v0.5.94)
 
 - Tab **Arena** berisi katalog agent yang bisa diaktifkan per pengguna: Prompt Engineer, Ide & Kalender Konten, Support, Metadata, Clip & Subtitle, Character & Storyboard, Asset Librarian, dan Admin Copilot (khusus Owner/Admin).
 - Semua fitur FLOWGEN gratis, jadi tidak ada kunci langganan di sini. Yang membatasi hanya **kuota harian** per agent (pengaman biaya token, diatur di `arena_agents.daily_message_limit`) dan `staff_only`.
 - **API key Arena tidak pernah ada di APK.** Hanya tersimpan di `provider_secrets` (grant `service_role`) dan dibaca edge function `arena-agent`, yang memverifikasi sesi, flag `arena`, saklar agent, staff-only, dan kuota sebelum meneruskan permintaan ke `https://api.arena.ai/v1/chat/completions`.
+- Agent bisa diberi **bahan**: tombol *Lampirkan History* merangkum 5 aktivitas History milik pengguna (tipe, model, tanggal, potongan prompt — tanpa URL media/email) dan panel *Bahan* menerima transkrip/detail cerita yang ditempel. Hasil agent punya tombol **Salin hasil**, **Buka Metadata**, dan **Buka Generate**.
 - Agent hanya menghasilkan **draf teks**. Tidak ada scope `execute:*`, jadi agent tidak bisa menekan Generate, mengubah akun, atau mengunggah media. Konsen 30 detik / 1x pakai di layar Generate tidak berubah.
 - Migration: `supabase/migrations/20261221120000_arena_workspace.sql`. Deploy function: `supabase functions deploy arena-agent`.
 - Setup staff sekali saja: Admin Center → Provider → **Arena API**, isi API key lalu nyalakan provider. Flag `arena` di `app_settings → feature_flags` mengatur tampil/tidaknya tab tanpa rilis APK.
-- Rincian rilis dan pengujian: [`docs/arena-workspace-0.5.93.md`](docs/arena-workspace-0.5.93.md); rancangan: [`docs/arena-workspace.md`](docs/arena-workspace.md).
+- Rincian rilis dan pengujian: [`docs/arena-workspace-0.5.94.md`](docs/arena-workspace-0.5.94.md), [`docs/arena-workspace-0.5.93.md`](docs/arena-workspace-0.5.93.md); rancangan: [`docs/arena-workspace.md`](docs/arena-workspace.md).

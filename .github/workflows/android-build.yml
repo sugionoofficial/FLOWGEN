@@ -251,7 +251,7 @@ jobs:
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           report = ET.parse('app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.arena.ArenaParsingTest.xml').getroot()
-          assert int(report.attrib.get('tests', '0')) >= 6, report.attrib
+          assert int(report.attrib.get('tests', '0')) >= 8, report.attrib
           assert all(int(report.attrib.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), report.attrib
           print('Arena Workspace parsing regression:', report.attrib)
           PYTHON

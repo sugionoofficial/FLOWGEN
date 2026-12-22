@@ -931,6 +931,8 @@ private fun FlowGenApp(
         mutableStateOf(Tab.Dashboard)
     }
     var metadataFromHistory by remember(profile?.userId) { mutableStateOf<HistoryMedia?>(null) }
+    // Tool yang diminta dari Arena Workspace ("Buka Metadata"/"Buka Generate").
+    var pendingTool by remember { mutableStateOf<String?>(null) }
     var showAdminCenter by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -1135,7 +1137,14 @@ private fun FlowGenApp(
                         )
                     }
                     Tab.Arena -> if (remoteConfig.arena) {
-                        ArenaScreen(padding, staff = profile?.isStaff == true)
+                        ArenaScreen(
+                            padding = padding,
+                            staff = profile?.isStaff == true,
+                            onOpenTool = { tool ->
+                                pendingTool = if (tool == "generate") null else tool
+                                selectedTab = if (tool == "generate") Tab.Generate else Tab.Tools
+                            }
+                        )
                     } else {
                         PlaceholderScreen(padding, "Arena nonaktif", "Arena Workspace sedang dinonaktifkan oleh Admin.")
                     }
@@ -1155,7 +1164,9 @@ private fun FlowGenApp(
                     Tab.Tools -> ToolsScreen(
                         padding,
                         metadataFromHistory = metadataFromHistory,
-                        onHistoryMetadataClosed = { metadataFromHistory = null; selectedTab = Tab.History }
+                        onHistoryMetadataClosed = { metadataFromHistory = null; selectedTab = Tab.History },
+                        initialTool = pendingTool,
+                        onInitialToolConsumed = { pendingTool = null }
                     )
                     Tab.Skill -> SkillScreen(
                         padding = padding,
@@ -1223,7 +1234,9 @@ private fun FlowGenDrawerItem(
 private fun ToolsScreen(
     padding: PaddingValues,
     metadataFromHistory: HistoryMedia? = null,
-    onHistoryMetadataClosed: () -> Unit = {}
+    onHistoryMetadataClosed: () -> Unit = {},
+    initialTool: String? = null,
+    onInitialToolConsumed: () -> Unit = {}
 ) {
     if (metadataFromHistory != null) {
         BackHandler(onBack = onHistoryMetadataClosed)
@@ -1231,6 +1244,12 @@ private fun ToolsScreen(
         return
     }
     var openTool by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialTool) {
+        if (initialTool != null) {
+            openTool = initialTool
+            onInitialToolConsumed()
+        }
+    }
     if (openTool == "metadata") {
         BackHandler { openTool = null }
         MetadataToolScreen(
