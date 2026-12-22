@@ -196,7 +196,9 @@ bukan di APK. Bila biaya membengkak, turunkan lewat Admin Center.
    `arena_usage`, edge function `arena-agent` (tanpa tool), `ArenaScreen` + chat, agent `prompt`.
 3. **F2 — agent yang menyentuh data:** `metadata` dan `clip` dengan `context` ringkasan +
    tombol "Pakai hasil" ke layar Metadata/Clip.
-4. **F3 — staff & biaya:** `admin` copilot, halaman Admin Arena, laporan pemakaian harian.
+4. **F3 — staff & biaya (sebagian selesai di 0.5.95):** Admin Center → Provider → **Arena API**
+   (API key, saklar provider, saklar & kuota agent, pemakaian token hari ini). Sisa: laporan
+   7/30 hari dan `admin` copilot yang membaca metrik agregat.
 
 ## 10. Di luar cakupan
 

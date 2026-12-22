@@ -64,6 +64,8 @@ jobs:
         run: node --experimental-strip-types --test supabase/functions/youtube-resolve/index.test.ts
       - name: Test Arena Workspace edge function (offline, no provider calls)
         run: node --experimental-strip-types --test supabase/functions/arena-agent/index.test.ts
+      - name: Test Arena admin function (offline, no provider calls)
+        run: node --experimental-strip-types --test supabase/functions/arena-admin/index.test.ts
       - name: Test update manifest points at its own release (offline)
         run: node --test tools/test-update-manifest.mjs
 
@@ -251,7 +253,7 @@ jobs:
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           report = ET.parse('app/build/test-results/testDebugUnitTest/TEST-com.flowgen.ai.arena.ArenaParsingTest.xml').getroot()
-          assert int(report.attrib.get('tests', '0')) >= 8, report.attrib
+          assert int(report.attrib.get('tests', '0')) >= 10, report.attrib
           assert all(int(report.attrib.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), report.attrib
           print('Arena Workspace parsing regression:', report.attrib)
           PYTHON

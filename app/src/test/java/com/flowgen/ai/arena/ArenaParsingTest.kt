@@ -169,6 +169,76 @@ class ArenaParsingTest {
     }
 
     @Test
+    fun adminStatusParsesProviderAgentsAndUsageWithoutAnyKey() {
+        val raw = JSONObject()
+            .put("ok", true)
+            .put(
+                "provider",
+                JSONObject()
+                    .put("name", "Arena API")
+                    .put("is_active", true)
+                    .put("base_url", "https://api.arena.ai/v1")
+                    .put("token_set", true)
+                    .put("token_hint", "••••1234")
+            )
+            .put(
+                "agents",
+                org.json.JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("code", "prompt")
+                            .put("name", "Prompt Engineer")
+                            .put("is_active", true)
+                            .put("staff_only", false)
+                            .put("daily_message_limit", 30)
+                            .put("max_output_tokens", 1200)
+                            .put("model_preference", "arena-auto")
+                    )
+                    .put(JSONObject().put("code", "admin").put("staff_only", true).put("is_active", false))
+            )
+            .put(
+                "usage",
+                JSONObject()
+                    .put("today_messages", 4)
+                    .put("today_prompt_tokens", 120)
+                    .put("today_completion_tokens", 80)
+            )
+        val state = parseArenaAdminState(raw.toString())
+
+        assertEquals("Arena API", state.providerName)
+        assertTrue(state.providerActive)
+        assertTrue(state.tokenSet)
+        assertEquals("••••1234", state.tokenHint)
+        assertEquals(2, state.agents.size)
+        assertEquals("Prompt Engineer", state.agents.first().name)
+        assertEquals(30, state.agents.first().dailyLimit)
+        assertTrue(state.agents.last().staffOnly)
+        assertFalse(state.agents.last().isActive)
+        assertEquals(200, state.totalTokens)
+        assertEquals(4, state.usage.todayMessages)
+    }
+
+    @Test
+    fun adminStatusDefaultsAreSafeAndErrorsSurface() {
+        val minimal = parseArenaAdminState(JSONObject().put("provider", JSONObject()).toString())
+        assertFalse(minimal.providerActive)
+        assertFalse(minimal.tokenSet)
+        assertEquals("", minimal.tokenHint)
+        assertEquals("Arena API", minimal.providerName)
+        assertEquals("https://api.arena.ai/v1", minimal.baseUrl)
+        assertTrue(minimal.agents.isEmpty())
+        assertEquals(0, minimal.totalTokens)
+
+        val failure = org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            parseArenaAdminState(JSONObject().put("error", "Khusus Owner/Admin.").toString())
+        }
+        assertEquals("Khusus Owner/Admin.", failure.message)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            parseArenaAdminState("{}")
+        }
+    }
+
+    @Test
     fun arenaFeatureFlagIsOffByDefaultAndEnabledByStaff() {
         // Default OFF: APK baru tidak menampilkan tab sebelum backend siap.
         assertFalse(parseFeatureFlags(JSONObject()).arena)
