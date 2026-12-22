@@ -102,6 +102,13 @@ internal fun parseArenaError(body: String?): String {
 }
 
 /**
+ * Foto referensi yang dikirim bersama satu pesan (character sheet, moodboard).
+ * Hanya hidup di memori perangkat dan pada permintaan yang sedang berjalan —
+ * tidak pernah disimpan server.
+ */
+data class ArenaImage(val mime: String, val base64: String)
+
+/**
  * Ringkasan History milik pengguna untuk dijadikan konteks agent.
  * Hanya tipe, model/provider, tanggal, dan potongan prompt — tanpa URL media,
  * tanpa email, dan tanpa data pengguna lain.
@@ -141,7 +148,8 @@ internal fun buildChatPayload(
     message: String,
     history: List<ArenaChatMessage>,
     context: String? = null,
-    stream: Boolean = true
+    stream: Boolean = true,
+    images: List<ArenaImage> = emptyList()
 ): String {
     val historyJson = JSONArray()
     history.takeLast(10).forEach { item ->
@@ -157,5 +165,12 @@ internal fun buildChatPayload(
         .put("stream", stream)
         .put("history", historyJson)
     if (!context.isNullOrBlank()) payload.put("context", context.take(6_000))
+    if (images.isNotEmpty()) {
+        val array = JSONArray()
+        images.take(3).forEach { image ->
+            array.put(JSONObject().put("mime", image.mime).put("data", image.base64))
+        }
+        payload.put("images", array)
+    }
     return payload.toString()
 }

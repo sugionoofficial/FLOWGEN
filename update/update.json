@@ -1,11 +1,11 @@
 {
-  "versionCode": 208,
-  "versionName": "0.5.95",
+  "versionCode": 209,
+  "versionName": "0.5.96",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Admin Center → Provider sekarang punya kartu Arena API: isi API key Arena di aplikasi (tanpa SQL), nyalakan provider, atur saklar tiap agent, dan ubah kuota hariannya. Key hanya tersimpan di server dan tidak pernah ditampilkan lagi — kamu hanya melihat 4 karakter terakhir. Tetap gratis untuk semua pengguna.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.95/flowgen-0.5.95.apk",
-  "sha256": "65b0e8e0cf663d10b8614363b3ff2a77caef1ae31ae040f0a5ba191905c3a2ed",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.95",
-  "updatedAt": "2026-12-22T07:06:14Z"
+  "releaseNotes": "Arena Workspace tampil baru: tiap agent punya kartu premium dengan fungsi yang jelas, formulir sendiri, chip preset, dan kartu hasil dengan tombol salin/buka alat. Agent Character & Storyboard kini menerima sampai 3 foto referensi, Prompt Agent 2 foto gaya — cukup pilih dari galeri, foto dikirim sekali pakai dan tidak disimpan server. Tetap gratis untuk semua pengguna.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.96/flowgen-0.5.96.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.96",
+  "updatedAt": "2026-12-22T07:46:44Z"
 }
