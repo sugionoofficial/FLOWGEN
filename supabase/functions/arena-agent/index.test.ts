@@ -279,3 +279,80 @@ test('upstream rejects after retry without leaking the API key', async () => {
   assert.equal(response.status, 502);
   assert.doesNotMatch(JSON.stringify(await response.json()), /test-only-key/);
 });
+
+test('reference photos are sanitized, capped and turned into data URIs', () => {
+  const valid = 'A'.repeat(64);
+  const images = arena.sanitizeImages([
+    { mime: 'image/jpeg', data: valid },
+    { mime: 'image/gif', data: valid },
+    { mime: 'image/png', data: 'bukan base64!!!' },
+    { mime: 'image/webp', data: 'B'.repeat(arena.MAX_IMAGE_BASE64 + 1) },
+    { mime: 'image/png', data: 'C'.repeat(32) },
+    { mime: 'image/jpeg', data: 'D'.repeat(32) },
+    { mime: 'image/jpeg', data: 'E'.repeat(32) },
+  ]);
+  assert.equal(images.length, arena.MAX_IMAGES);
+  assert.deepEqual(images.map((i: { mime: string }) => i.mime), ['image/jpeg', 'image/png', 'image/jpeg']);
+  assert.equal(arena.sanitizeImages('bukan array').length, 0);
+  assert.equal(arena.sanitizeImages(undefined).length, 0);
+  const parts = arena.imageParts([{ mime: 'image/png', data: 'QUJD' }]);
+  assert.equal(parts.length, 1);
+  assert.equal((parts[0].image_url as { url: string }).url, 'data:image/png;base64,QUJD');
+});
+
+test('buildMessages keeps text first and appends reference photos', () => {
+  const messages = buildMessages({
+    system: 'sistem',
+    history: null,
+    message: 'buat character sheet',
+    context: null,
+    images: [{ mime: 'image/jpeg', data: 'QUJD' }],
+  });
+  const last = messages.at(-1)!;
+  assert.ok(Array.isArray(last.content));
+  const parts = last.content as Array<Record<string, unknown>>;
+  assert.deepEqual(parts[0], { type: 'text', text: 'buat character sheet' });
+  assert.equal((parts[1].image_url as { url: string }).url, 'data:image/jpeg;base64,QUJD');
+
+  const plain = buildMessages({ system: '', history: null, message: 'halo', context: null, images: [] });
+  assert.equal(plain.at(-1)!.content, 'halo');
+});
+
+test('invalid photos never reach the provider and valid ones arrive as content parts', async () => {
+  const mock = mockSupabase();
+  const rejected = await handler(request({
+    agent: 'story',
+    message: 'pakai foto ini',
+    images: [{ mime: 'image/gif', data: 'QUJD' }],
+  }));
+  assert.equal(rejected.status, 400);
+  assert.equal(mock.upstreamCalls(), 0);
+
+  let captured: any = null;
+  mockSupabase({
+    upstream: () => {
+      captured = null;
+      return Response.json({ choices: [{ message: { content: 'sheet' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+    },
+  });
+  // Ambil body yang benar-benar dikirim ke Arena.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    if (new URL(String(input)).hostname === 'api.arena.ai') {
+      captured = JSON.parse(init.body);
+      return Response.json({ choices: [{ message: { content: 'sheet' } }], usage: { prompt_tokens: 2, completion_tokens: 3 } });
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  const ok = await handler(request({
+    agent: 'story',
+    message: 'pakai foto ini',
+    stream: false,
+    images: [{ mime: 'image/png', data: 'QUJD' }],
+  }));
+  assert.equal(ok.status, 200);
+  const lastMessage = captured.messages.at(-1);
+  assert.ok(Array.isArray(lastMessage.content));
+  assert.equal(lastMessage.content[0].text, 'pakai foto ini');
+  assert.match(lastMessage.content[1].image_url.url, /^data:image\/png;base64,/);
+});

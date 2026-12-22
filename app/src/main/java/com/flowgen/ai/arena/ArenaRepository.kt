@@ -141,6 +141,7 @@ object ArenaRepository {
         message: String,
         history: List<ArenaChatMessage>,
         context: String? = null,
+        images: List<ArenaImage> = emptyList(),
         onDelta: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val token = AuthRepository.currentAccessToken()
@@ -156,7 +157,7 @@ object ArenaRepository {
             setRequestProperty("Accept", "text/event-stream")
         }
 
-        val payload = buildChatPayload(agent.code, message, history, context)
+        val payload = buildChatPayload(agent.code, message, history, context, images = images)
 
         try {
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }

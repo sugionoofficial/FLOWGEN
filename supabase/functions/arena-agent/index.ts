@@ -62,13 +62,49 @@ export function contextBlock(value: unknown): string {
   ].join("\n");
 }
 
-export type AgentMessage = { role: "system" | "user" | "assistant"; content: string };
+export type AgentMessage = {
+  role: "system" | "user" | "assistant";
+  content: string | Array<Record<string, unknown>>;
+};
+
+export const MAX_IMAGES = 3;
+export const MAX_IMAGE_BASE64 = 1_600_000;
+export type ArenaImage = { mime: string; data: string };
+
+/**
+ * Foto referensi dari aplikasi (character sheet, moodboard) divalidasi ketat:
+ * hanya JPEG/PNG/WebP, base64 wajar, maksimal 3 gambar. Tidak ada yang disimpan
+ * di server — gambar hanya diteruskan pada permintaan yang sedang berjalan.
+ */
+export function sanitizeImages(value: unknown): ArenaImage[] {
+  if (!Array.isArray(value)) return [];
+  const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
+  const out: ArenaImage[] = [];
+  for (const raw of value) {
+    const item = raw as Record<string, unknown>;
+    const mime = String(item?.mime ?? "").toLowerCase();
+    const data = String(item?.data ?? "").replace(/\s+/g, "");
+    if (!allowed.has(mime) || !data || data.length > MAX_IMAGE_BASE64) continue;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue;
+    out.push({ mime, data });
+    if (out.length >= MAX_IMAGES) break;
+  }
+  return out;
+}
+
+export function imageParts(images: ArenaImage[]): Array<Record<string, unknown>> {
+  return images.map((image) => ({
+    type: "image_url",
+    image_url: { url: `data:${image.mime};base64,${image.data}` },
+  }));
+}
 
 export function buildMessages(input: {
   system: string;
   history: unknown;
   message: string;
   context: unknown;
+  images?: unknown;
 }): AgentMessage[] {
   const out: AgentMessage[] = [];
   const system = String(input.system ?? "").trim().slice(0, MAX_CONTEXT);
@@ -83,7 +119,12 @@ export function buildMessages(input: {
       if (content) out.push({ role, content } as AgentMessage);
     }
   }
-  out.push({ role: "user", content: input.message });
+  const images = sanitizeImages(input.images);
+  out.push(
+    images.length
+      ? { role: "user", content: [{ type: "text", text: input.message }, ...imageParts(images)] }
+      : { role: "user", content: input.message },
+  );
   return out;
 }
 
@@ -145,8 +186,8 @@ Deno.serve(async (req: Request) => {
   try {
     const auth = req.headers.get("authorization") ?? "";
     if (!auth.startsWith("Bearer ")) return json({ error: "Login diperlukan." }, 401);
-    if (Number(req.headers.get("content-length") ?? 0) > 32_000) {
-      return json({ error: "Permintaan terlalu besar." }, 413);
+    if (Number(req.headers.get("content-length") ?? 0) > 6_000_000) {
+      return json({ error: "Permintaan terlalu besar (maksimal 3 foto ~1,5 MB)." }, 413);
     }
 
     const session = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
@@ -163,6 +204,10 @@ Deno.serve(async (req: Request) => {
     if (!AGENT_CODE_RE.test(agentCode)) return json({ error: "Agent tidak dikenal." }, 400);
     const message = sanitizeMessage(body.message);
     if (!message) return json({ error: "Pesan tidak boleh kosong." }, 400);
+    const images = sanitizeImages(body.images);
+    if (body.images !== undefined && images.length === 0) {
+      return json({ error: "Foto referensi harus JPEG/PNG/WebP, maksimal 3 gambar." }, 400);
+    }
 
     const rest = async (path: string) => {
       const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
@@ -312,6 +357,7 @@ Deno.serve(async (req: Request) => {
       history: body.history,
       message,
       context: body.context,
+      images,
     });
 
     const upstreamBody: Record<string, unknown> = { model, messages, max_tokens: maxTokens, stream };

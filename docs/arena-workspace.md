@@ -1,8 +1,9 @@
 # Arena Workspace — katalog agent yang bisa diaktifkan (rancangan)
 
-Status: **sebagian sudah dikirim** — F1 di [0.5.93](arena-workspace-0.5.93.md), F2 di
-[0.5.94](arena-workspace-0.5.94.md). Sisa F3 (Admin Center → Arena, laporan pemakaian) dan
-penyimpanan transkrip masih rencana.
+Status: **sudah dikirim** — F1 di [0.5.93](arena-workspace-0.5.93.md), F2 di
+[0.5.94](arena-workspace-0.5.94.md), kartu admin Arena (API key + saklar + kuota) di
+[0.5.95](arena-admin-0.5.95.md), dan tampilan premium per agent + foto referensi di
+[0.5.96](arena-workspace-0.5.96.md). Penyimpanan transkrip percakapan masih rencana.
 
 > **Asumsi produk (revisi):** FLOWGEN **tidak lagi memakai langganan** — semua fitur
 > gratis untuk semua akun yang login. Karena itu Arena Workspace **tidak** dibatasi plan.
