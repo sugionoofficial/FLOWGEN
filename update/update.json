@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Arena Workspace lebih nyambung: agent Metadata bisa langsung membaca 5 aktivitas History terakhirmu (ringkas, tanpa media) dan agent Clip/Story bisa memakai transkrip atau cerita yang kamu tempel. Setiap hasil punya tombol SALIN HASIL, BUKA METADATA, dan BUKA GENERATE supaya draf langsung bisa dipakai — tetap tanpa langganan.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.94/flowgen-0.5.94.apk",
-  "sha256": "",
+  "sha256": "6ae058d28eb26796e5fbd8d9df6d8405b072869f56db444836b4bf1b984c0236",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.94",
-  "updatedAt": "2026-12-22T02:30:46Z"
+  "updatedAt": "2026-12-22T03:28:01Z"
 }
