@@ -245,4 +245,31 @@ class ArenaParsingTest {
         assertTrue(parseFeatureFlags(JSONObject().put("arena", true)).arena)
         assertFalse(parseFeatureFlags(JSONObject().put("arena", false)).arena)
     }
+
+    @Test
+    fun motionAgentBedsVideoFramesIntoPrompt() {
+        val spec = arenaSpec("motion")
+        assertEquals("motion", spec.code)
+        assertTrue(spec.videoFrames == 6)
+        assertTrue(spec.imageLabel == null)
+        assertTrue(spec.fields.any { it.key == "fokus" && it.required })
+        assertFalse(arenaFormReady(spec, mapOf("detail" to "Ringkas")))
+        assertTrue(arenaFormReady(spec, mapOf("fokus" to "gerakan tangan penari")))
+
+        val message = composeAgentMessage(
+            spec,
+            mapOf("fokus" to "gerakan tangan penari", "durasi" to "6s")
+        )
+        assertTrue(message.contains("contact sheet", ignoreCase = true))
+        assertTrue(message.contains("Yang disorot: gerakan tangan penari"))
+        assertTrue(message.contains("Durasi target: 6s"))
+
+        // Agent tanpa video tidak boleh mengaku punya lampiran contact sheet.
+        val promptSpec = arenaSpec("prompt")
+        assertTrue(promptSpec.videoFrames == 0)
+        assertFalse(
+            composeAgentMessage(promptSpec, mapOf("ide" to "iklan parfum"))
+                .contains("contact sheet", ignoreCase = true)
+        )
+    }
 }

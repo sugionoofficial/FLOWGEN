@@ -1,11 +1,11 @@
 {
-  "versionCode": 209,
-  "versionName": "0.5.96",
+  "versionCode": 210,
+  "versionName": "0.5.97",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Arena Workspace tampil baru: tiap agent punya kartu premium dengan fungsi yang jelas, formulir sendiri, chip preset, dan kartu hasil dengan tombol salin/buka alat. Agent Character & Storyboard kini menerima sampai 3 foto referensi, Prompt Agent 2 foto gaya — cukup pilih dari galeri, foto dikirim sekali pakai dan tidak disimpan server. Tetap gratis untuk semua pengguna.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.96/flowgen-0.5.96.apk",
-  "sha256": "6ef634917c766b4165e80098e8570a6bb1d3a7d4f34f1ebc45d4a9c3ddb33a20",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.96",
-  "updatedAt": "2026-12-22T08:28:47Z"
+  "releaseNotes": "Agent baru di tab Arena: Bedah Video → Prompt. Pilih satu video, aplikasi mengambil 6 frame berurutan menjadi satu contact sheet, lalu agent membedah arah gerak, tempo, dan gerak kamera lalu menulis prompt video bahasa Inggris + negative prompt + saran Motion Control. Ada chip preset, dan hasilnya bisa disalin atau langsung dibuka di Generate. Gratis untuk semua pengguna.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.97/flowgen-0.5.97.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.97",
+  "updatedAt": "2026-12-23T03:44:26Z"
 }
