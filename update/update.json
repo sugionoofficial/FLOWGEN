@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Agent baru di tab Arena: Bedah Video → Prompt. Pilih satu video, aplikasi mengambil 6 frame berurutan menjadi satu contact sheet, lalu agent membedah arah gerak, tempo, dan gerak kamera lalu menulis prompt video bahasa Inggris + negative prompt + saran Motion Control. Ada chip preset, dan hasilnya bisa disalin atau langsung dibuka di Generate. Gratis untuk semua pengguna.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.97/flowgen-0.5.97.apk",
-  "sha256": "",
+  "sha256": "738eea884a9539b6da960fdc2bd9f6b85bf80bc7f1b636e5d38d126049ad3edf",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.97",
-  "updatedAt": "2026-12-23T03:44:26Z"
+  "updatedAt": "2026-12-23T05:03:26Z"
 }
