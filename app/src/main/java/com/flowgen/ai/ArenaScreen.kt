@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,9 +76,11 @@ import com.flowgen.ai.arena.ArenaChatMessage
 import com.flowgen.ai.arena.ArenaImage
 import com.flowgen.ai.arena.ArenaRepository
 import com.flowgen.ai.arena.ArenaSpec
+import com.flowgen.ai.arena.ArenaVideoSheet
 import com.flowgen.ai.arena.arenaFormReady
 import com.flowgen.ai.arena.arenaSpec
 import com.flowgen.ai.arena.arenaThumbnail
+import com.flowgen.ai.arena.arenaVideoContactSheet
 import com.flowgen.ai.arena.composeAgentMessage
 import com.flowgen.ai.arena.loadArenaImage
 import kotlinx.coroutines.Dispatchers
@@ -309,6 +312,8 @@ private fun ArenaWorkspace(
     val scope = rememberCoroutineScope()
     val values = remember(agent.code) { mutableStateMapOf<String, String>() }
     val photos = remember(agent.code) { mutableStateListOf<PendingPhoto>() }
+    var videoSheet by remember(agent.code) { mutableStateOf<ArenaVideoSheet?>(null) }
+    var readingVideo by remember(agent.code) { mutableStateOf(false) }
     val messages = remember(agent.code) { mutableStateListOf<ArenaChatMessage>() }
     var attachedHistory by remember(agent.code) { mutableStateOf("") }
     var attaching by remember(agent.code) { mutableStateOf(false) }
@@ -345,12 +350,31 @@ private fun ArenaWorkspace(
         }
     }
 
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            readingVideo = true
+            failure = null
+            val sheet = withContext(Dispatchers.IO) { arenaVideoContactSheet(context, uri, spec.videoFrames) }
+            readingVideo = false
+            if (sheet == null) {
+                failure = "Video tidak bisa dibaca. Pakai video minimal 1 detik (MP4/MOV/MKV)."
+            } else {
+                videoSheet = sheet
+            }
+        }
+    }
+
     fun run() {
         if (!agent.enabled) {
             failure = "Agent masih OFF. Nyalakan dulu di katalog Arena."
             return
         }
         if (running) return
+        if (spec.videoFrames > 0 && videoSheet == null) {
+            failure = "Pilih video yang mau dibedah dulu."
+            return
+        }
         if (!arenaFormReady(spec, values)) {
             failure = "Lengkapi kolom wajib dulu."
             return
@@ -360,7 +384,7 @@ private fun ArenaWorkspace(
             failure = "Isi minimal satu kolom."
             return
         }
-        val outgoing = photos.map { it.image }
+        val outgoing = (listOfNotNull(videoSheet?.image) + photos.map { it.image }).take(3)
         val history = messages.toList()
         failure = null
         copied = false
@@ -390,6 +414,7 @@ private fun ArenaWorkspace(
             }
             running = false
             photos.clear()
+            videoSheet = null
         }
     }
 
@@ -524,6 +549,86 @@ private fun ArenaWorkspace(
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+                    }
+
+                    if (spec.videoFrames > 0) {
+                        Text(
+                            (spec.videoLabel ?: "Video yang dibedah").uppercase(),
+                            color = Color(0xFFBFBFC9),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val sheet = videoSheet
+                        if (sheet == null) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ArenaPanelAlt)
+                                    .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                    .clickable(enabled = !running && !readingVideo) { videoPicker.launch(arrayOf("video/*")) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = "Pilih video",
+                                        tint = accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        if (readingVideo) "MEMBACA FRAME…" else "PILIH VIDEO · ${spec.videoFrames} FRAME OTOMATIS",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ArenaPanelAlt)
+                                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(72.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.Black)
+                                ) {
+                                    Image(
+                                        bitmap = sheet.thumb.asImageBitmap(),
+                                        contentDescription = "Contact sheet video",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "${sheet.frameCount} frame · ${sheet.durationLabel}",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "dikirim sebagai satu contact sheet",
+                                        color = ArenaMuted,
+                                        fontSize = 8.sp
+                                    )
+                                }
+                                TextButton(onClick = { videoSheet = null }, enabled = !running) {
+                                    Text("GANTI", color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -763,6 +868,7 @@ private fun ArenaActionChip(label: String, accent: Color, onClick: () -> Unit) {
 
 private fun arenaIcon(icon: String): ImageVector = when (icon) {
     "movie" -> Icons.Default.Movie
+    "play" -> Icons.Default.PlayArrow
     "lightbulb" -> Icons.Default.Lightbulb
     "help" -> Icons.Default.HelpOutline
     "content_cut" -> Icons.Default.ContentCut

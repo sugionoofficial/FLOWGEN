@@ -31,7 +31,7 @@ internal fun loadArenaImage(
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         } ?: return null
 
-        val scaled = scaleDown(decoded, maxSide)
+        val scaled = arenaScaleDown(decoded, maxSide)
         val buffer = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, quality, buffer)
         val base64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP)
@@ -50,11 +50,12 @@ internal fun arenaThumbnail(context: Context, uri: Uri, size: Int = 160): Bitmap
         while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= size) sample *= 2
         context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        }?.let { scaleDown(it, size) }
+        }?.let { arenaScaleDown(it, size) }
     }.getOrNull()
 }
 
-private fun scaleDown(bitmap: Bitmap, maxSide: Int): Bitmap {
+/** Perkecil bitmap ke sisi terpanjang [maxSide] (dipakai juga oleh contact sheet video). */
+internal fun arenaScaleDown(bitmap: Bitmap, maxSide: Int): Bitmap {
     val longest = maxOf(bitmap.width, bitmap.height)
     if (longest <= maxSide) return bitmap
     val ratio = maxSide.toFloat() / longest

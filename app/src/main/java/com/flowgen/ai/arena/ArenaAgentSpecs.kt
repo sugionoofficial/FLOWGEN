@@ -27,6 +27,9 @@ data class ArenaSpec(
     val fields: List<ArenaFieldSpec>,
     val imageLabel: String? = null,
     val maxImages: Int = 0,
+    /** >0 = agent ini membedah video: sejumlah frame diambil sebagai contact sheet. */
+    val videoFrames: Int = 0,
+    val videoLabel: String? = null,
     val historyContext: Boolean = false,
     val toolId: String? = null,
     val toolLabel: String? = null,
@@ -83,6 +86,29 @@ fun arenaSpec(code: String): ArenaSpec = when (code) {
         toolId = "generate",
         toolLabel = "BUKA GENERATE",
         accent = 0xFFFF7A1F
+    )
+
+    "motion" -> ArenaSpec(
+        code = code,
+        tagline = "Bedah gerakan video → prompt siap tempel",
+        intro = "Pilih video referensi. Agent mengambil 6 frame berurutan, membaca arah gerak, tempo, dan gerak kamera, lalu menuliskan prompt video + saran Motion Control.",
+        primaryAction = "BEDAH GERAKAN",
+        fields = listOf(
+            ArenaFieldSpec(
+                key = "fokus",
+                label = "Yang disorot",
+                hint = "mis. gerakan tangan penari, kamera ikut bergerak",
+                multiline = true,
+                presets = listOf("Gerakan tubuh", "Gerakan kamera", "Keduanya", "Tempo & irama")
+            ),
+            ArenaFieldSpec("detail", "Kedalaman", "Ringkas · Per fase", required = false, presets = listOf("Ringkas", "Per fase")),
+            ArenaFieldSpec("durasi", "Durasi target", "4s · 6s · 8s · 10s", required = false, presets = listOf("4s", "6s", "8s", "10s"))
+        ),
+        videoFrames = 6,
+        videoLabel = "Video yang dibedah (1 video → 6 frame)",
+        toolId = "generate",
+        toolLabel = "BUKA GENERATE",
+        accent = 0xFF7B61FF
     )
 
     "metadata" -> ArenaSpec(
@@ -224,6 +250,13 @@ internal fun composeAgentMessage(spec: ArenaSpec, values: Map<String, String>): 
         lines.add("${field.label}: $value")
     }
     if (lines.isEmpty()) return ""
+    if (spec.videoFrames > 0) {
+        lines.add(
+            0,
+            "Lampiran: contact sheet ${spec.videoFrames} frame video berurutan " +
+                "(kiri→kanan lalu atas→bawah, tiap frame bernomor + timestamp)."
+        )
+    }
     return lines.joinToString("\n")
 }
 

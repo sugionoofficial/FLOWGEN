@@ -3,7 +3,8 @@
 Status: **sudah dikirim** — F1 di [0.5.93](arena-workspace-0.5.93.md), F2 di
 [0.5.94](arena-workspace-0.5.94.md), kartu admin Arena (API key + saklar + kuota) di
 [0.5.95](arena-admin-0.5.95.md), dan tampilan premium per agent + foto referensi di
-[0.5.96](arena-workspace-0.5.96.md). Penyimpanan transkrip percakapan masih rencana.
+[0.5.96](arena-workspace-0.5.96.md), dan agent bedah video di
+[0.5.97](arena-motion-0.5.97.md). Penyimpanan transkrip percakapan masih rencana.
 
 > **Asumsi produk (revisi):** FLOWGEN **tidak lagi memakai langganan** — semua fitur
 > gratis untuk semua akun yang login. Karena itu Arena Workspace **tidak** dibatasi plan.
@@ -29,6 +30,7 @@ Semua agent terbuka untuk semua user login, kecuali `admin` (staff-only).
 | Agent | Kode | Fungsi | Scope yang dibutuhkan | Akses |
 |---|---|---|---|---|
 | Prompt Engineer | `prompt` | Ubah ide bahasa alami → prompt Google Flow + varian negatif/ID-EN | `read:flow_params` | Semua |
+| Bedah Video → Prompt | `motion` | Bedah gerakan video (6 frame → contact sheet) → prompt video EN + negative + saran Motion Control | `read:video_frames` | Semua (sejak [0.5.97](arena-motion-0.5.97.md)) |
 | Ide & Kalender Konten | `ideas` | Rencana konten 7/30 hari, angle per niche | — | Semua |
 | Support Agent | `support` | Jawab "kenapa fitur X OFF", update, durasi Flow 9s vs 10s | `read:feature_flags` | Semua |
 | Metadata Agent | `metadata` | Judul, deskripsi, hashtag, SEO ID/EN dari media di History | `read:history`, `read:media_thumb` | Semua |
