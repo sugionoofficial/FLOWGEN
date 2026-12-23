@@ -2,6 +2,7 @@ package com.flowgen.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -62,5 +63,27 @@ class MotionUrlSourceTest {
         assertEquals(MotionUrlSource.Service.FACEBOOK, MotionUrlSource.detect("https://fb.watch/abc123/"))
         assertEquals(MotionUrlSource.Service.DIRECT, MotionUrlSource.detect("https://cdn.example.com/video.mp4"))
         assertNotNull(MotionUrlSource.detect("https://youtube.com/watch?v=abc123")?.pageUrl)
+    }
+
+    @Test
+    fun tiktokAndFacebookLinksRouteToTheirDownloaders() {
+        // Arena > Bedah Video memakai jalur yang sama dengan Tools.
+        listOf(
+            "https://www.tiktok.com/@user/video/7300000000000000000",
+            "https://vt.tiktok.com/ZSabc123/",
+            "https://m.tiktok.com/v/7300000000000000000.html"
+        ).forEach { url ->
+            assertEquals(url, MotionUrlSource.Service.TIKTOK, MotionUrlSource.detect(url))
+        }
+        listOf(
+            "https://www.facebook.com/watch/?v=1234567890",
+            "https://fb.watch/abcDEF123/",
+            "https://web.facebook.com/reel/1234567890"
+        ).forEach { url ->
+            assertEquals(url, MotionUrlSource.Service.FACEBOOK, MotionUrlSource.detect(url))
+        }
+        // Host lain tetap bisa diunduh sebagai link langsung, teks tanpa URL tidak.
+        assertEquals(MotionUrlSource.Service.DIRECT, MotionUrlSource.detect("https://cdn.example.com/video.mp4"))
+        assertTrue(MotionUrlSource.detect("bukan sebuah link") == null)
     }
 }
