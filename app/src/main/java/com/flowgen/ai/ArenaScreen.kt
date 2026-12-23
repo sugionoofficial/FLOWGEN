@@ -314,6 +314,7 @@ private fun ArenaWorkspace(
     val photos = remember(agent.code) { mutableStateListOf<PendingPhoto>() }
     var videoSheet by remember(agent.code) { mutableStateOf<ArenaVideoSheet?>(null) }
     var readingVideo by remember(agent.code) { mutableStateOf(false) }
+    var showVideoLink by remember(agent.code) { mutableStateOf(false) }
     val messages = remember(agent.code) { mutableStateListOf<ArenaChatMessage>() }
     var attachedHistory by remember(agent.code) { mutableStateOf("") }
     var attaching by remember(agent.code) { mutableStateOf(false) }
@@ -350,8 +351,7 @@ private fun ArenaWorkspace(
         }
     }
 
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun loadVideoSheet(uri: Uri) {
         scope.launch {
             readingVideo = true
             failure = null
@@ -361,8 +361,14 @@ private fun ArenaWorkspace(
                 failure = "Video tidak bisa dibaca. Pakai video minimal 1 detik (MP4/MOV/MKV)."
             } else {
                 videoSheet = sheet
+                showVideoLink = false
             }
         }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        loadVideoSheet(uri)
     }
 
     fun run() {
@@ -588,6 +594,26 @@ private fun ArenaWorkspace(
                                         letterSpacing = 0.6.sp
                                     )
                                 }
+                            }
+                            Text(
+                                if (showVideoLink) "TUTUP IMPORT LINK" else "…ATAU TEMPEL LINK TIKTOK / FB / YOUTUBE",
+                                color = accent,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !running && !readingVideo) {
+                                        showVideoLink = !showVideoLink
+                                    }
+                                    .padding(vertical = 6.dp)
+                            )
+                            if (showVideoLink) {
+                                VideoUrlImportRow(
+                                    enabled = !running && !readingVideo,
+                                    accent = accent,
+                                    muted = ArenaMuted,
+                                    onDownloaded = { uri, _ -> loadVideoSheet(uri) }
+                                )
                             }
                         } else {
                             Row(
