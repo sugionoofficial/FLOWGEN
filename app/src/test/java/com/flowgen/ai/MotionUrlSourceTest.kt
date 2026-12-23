@@ -82,6 +82,8 @@ class MotionUrlSourceTest {
         ).forEach { url ->
             assertEquals(url, MotionUrlSource.Service.FACEBOOK, MotionUrlSource.detect(url))
         }
-        assertTrue(MotionUrlSource.detect("https://example.com/video") == null)
+        // Host lain tetap bisa diunduh sebagai link langsung, teks tanpa URL tidak.
+        assertEquals(MotionUrlSource.Service.DIRECT, MotionUrlSource.detect("https://cdn.example.com/video.mp4"))
+        assertTrue(MotionUrlSource.detect("bukan sebuah link") == null)
     }
 }
