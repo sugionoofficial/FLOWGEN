@@ -1,5 +1,7 @@
 // Staff-only MaxAdz balance refresh. A balance check must never clear a held
 // submit or overwrite its warning; only the explicit recovery action may do so.
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -47,6 +49,8 @@ async function staff(req: Request): Promise<Response | null> {
   if (!userRes.ok) return json({ error: "Sesi login tidak valid. Silakan login kembali." }, 401);
   const user = await userRes.json() as { id?: string };
   if (!user?.id) return json({ error: "Sesi login tidak valid. Silakan login kembali." }, 401);
+  const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, user.id, json);
+  if (blocked) return blocked;
   const roles = await rest<Array<{ role: string }>>(`user_roles?select=role&user_id=eq.${encodeURIComponent(user.id)}&role=in.(admin,owner)&limit=1`);
   return roles?.length ? null : json({ error: "Hanya admin." }, 403);
 }
