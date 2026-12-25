@@ -85,6 +85,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 
 import com.flowgen.ai.BuildConfig
+import com.flowgen.ai.account.AccountAccessPolicy
 import com.flowgen.ai.account.AdminUserAccount
 import com.flowgen.ai.account.AdminUserRepository
 import com.flowgen.ai.account.DashboardAccountStats
@@ -125,6 +126,8 @@ data class AdminVideoItem(
 @Composable
 fun AdminCenterScreen(
     padding: PaddingValues,
+    currentUserId: String?,
+    currentRole: String,
     onBack: () -> Unit,
     onSubscriptionChanged: () -> Unit
 ) {
@@ -169,7 +172,11 @@ fun AdminCenterScreen(
             AdminSection.Dashboard -> AdminDashboardSection(
                 onSubscriptionChanged = onSubscriptionChanged
             )
-            AdminSection.User -> AdminUserSection(onSubscriptionChanged = onSubscriptionChanged)
+            AdminSection.User -> AdminUserSection(
+                currentUserId = currentUserId,
+                currentRole = currentRole,
+                onSubscriptionChanged = onSubscriptionChanged
+            )
             AdminSection.Fitur -> Box(Modifier.weight(1f)) { AdminFeatureSection() }
             AdminSection.Provider -> AdminProviderSection()
             AdminSection.Mail -> AdminMailSection()
@@ -915,7 +922,11 @@ private fun VideoEditDialog(
 // ---- User section ----
 
 @Composable
-private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
+private fun AdminUserSection(
+    currentUserId: String?,
+    currentRole: String,
+    onSubscriptionChanged: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     var users by remember { mutableStateOf<List<AdminUserAccount>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -939,6 +950,12 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
     LaunchedEffect(Unit) { refresh() }
 
     fun applyStatus(user: AdminUserAccount, status: String, label: String) {
+        // Jaga ulang di handler (selain tombol yang dinonaktifkan): akun
+        // sendiri dan akun Owner (bagi non-Owner) tidak boleh diubah.
+        if (!AccountAccessPolicy.canAdminModify(currentUserId, currentRole, user.userId, user.role)) {
+            message = "Anda tidak berhak mengubah akun ini."
+            return
+        }
         if (user.userStatus == status) return
         scope.launch {
             busy = true
@@ -988,9 +1005,23 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.userId }) { user ->
+                    val canModify = AccountAccessPolicy.canAdminModify(
+                        currentUserId, currentRole, user.userId, user.role
+                    )
+                    val modifyHint = when {
+                        canModify -> null
+                        !currentUserId.isNullOrBlank() &&
+                            currentUserId.trim() == user.userId.trim() ->
+                            "Akun Anda sendiri — tidak bisa diubah dari sini"
+                        AccountAccessPolicy.isOwnerRole(user.role) ->
+                            "Owner — hanya Owner lain yang bisa mengubah"
+                        else -> "Anda tidak berhak mengubah akun ini"
+                    }
                     UserRow(
                         user = user,
-                        onEdit = { editing = user },
+                        canModify = canModify,
+                        modifyHint = modifyHint,
+                        onEdit = { if (canModify) editing = user },
                         onDelete = { applyStatus(user, "deleted", "dihapus") },
                         onBan = { applyStatus(user, "banned", "banned") },
                         onSuspend = { applyStatus(user, "suspended", "suspended") },
@@ -1007,17 +1038,40 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
         UserEditDialog(
             title = "Edit user",
             initial = user,
+            actorRole = currentRole,
             onConfirm = { updated ->
-                scope.launch {
-                    busy = true
-                    message = null
-                    runCatching { AdminUserRepository.updateUser(user.userId, updated.displayName, updated.role) }
-                        .onSuccess {
-                            users = users.map { if (it.userId == user.userId) it.copy(displayName = updated.displayName, role = updated.role) else it }
-                            message = "User ${user.email} berhasil diperbarui."
+                val normalizedRole = AccountAccessPolicy.normalizeRole(updated.role)
+                // Jaga ulang di handler: hanya Owner yang boleh memberi role
+                // Owner, dan akun sendiri/Owner lain tidak boleh diubah.
+                if (!AccountAccessPolicy.canAssignRole(
+                        currentUserId, currentRole, user.userId, user.role, normalizedRole
+                    )
+                ) {
+                    message = if (normalizedRole == "owner" &&
+                        !AccountAccessPolicy.isOwnerRole(currentRole)
+                    ) {
+                        "Hanya Owner yang bisa memberi role Owner."
+                    } else {
+                        "Anda tidak berhak mengubah akun ini."
+                    }
+                } else {
+                    scope.launch {
+                        busy = true
+                        message = null
+                        runCatching {
+                            AdminUserRepository.updateUser(user.userId, updated.displayName, normalizedRole)
                         }
-                        .onFailure { message = it.message ?: "Gagal memperbarui user." }
-                    busy = false
+                            .onSuccess {
+                                users = users.map {
+                                    if (it.userId == user.userId) {
+                                        it.copy(displayName = updated.displayName, role = normalizedRole)
+                                    } else it
+                                }
+                                message = "User ${user.email} berhasil diperbarui."
+                            }
+                            .onFailure { message = it.message ?: "Gagal memperbarui user." }
+                        busy = false
+                    }
                 }
                 editing = null
             },
@@ -1029,6 +1083,8 @@ private fun AdminUserSection(onSubscriptionChanged: () -> Unit) {
 @Composable
 private fun UserRow(
     user: AdminUserAccount,
+    canModify: Boolean,
+    modifyHint: String?,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onBan: () -> Unit,
@@ -1082,13 +1138,16 @@ private fun UserRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (user.userStatus != "active") {
-                    AdminMiniButton("Aktifkan", null, AdminGood, enabled = true, onClick = onActivate)
+                    AdminMiniButton("Aktifkan", null, AdminGood, enabled = canModify, onClick = onActivate)
                 }
-                AdminMiniButton("Banned", Icons.Default.Block, AdminWarn, enabled = user.userStatus != "banned", onClick = onBan)
-                AdminMiniButton("Suspend", Icons.Default.Pause, AdminMuted, enabled = user.userStatus != "suspended", onClick = onSuspend)
+                AdminMiniButton("Banned", Icons.Default.Block, AdminWarn, enabled = canModify && user.userStatus != "banned", onClick = onBan)
+                AdminMiniButton("Suspend", Icons.Default.Pause, AdminMuted, enabled = canModify && user.userStatus != "suspended", onClick = onSuspend)
                 Spacer(Modifier.weight(1f))
-                AdminMiniIcon(Icons.Default.Edit, "Edit", AdminAccent, onEdit)
-                AdminMiniIcon(Icons.Default.Delete, "Hapus", AdminWarn, onDelete)
+                AdminMiniIcon(Icons.Default.Edit, "Edit", AdminAccent, enabled = canModify, onClick = onEdit)
+                AdminMiniIcon(Icons.Default.Delete, "Hapus", AdminWarn, enabled = canModify, onClick = onDelete)
+            }
+            if (!canModify && !modifyHint.isNullOrBlank()) {
+                Text(modifyHint, color = AdminMuted, fontSize = 10.sp)
             }
         }
     }
@@ -1122,12 +1181,23 @@ private fun AdminMiniButton(
 
 /** Tombol ikon kecil 30dp (jarak antar ikon rapat). */
 @Composable
-private fun AdminMiniIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+private fun AdminMiniIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    tint: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
     Box(
-        Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onClick),
+        Modifier.size(30.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(18.dp))
+        Icon(
+            icon,
+            contentDescription = desc,
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -1135,11 +1205,20 @@ private fun AdminMiniIcon(icon: androidx.compose.ui.graphics.vector.ImageVector,
 private fun UserEditDialog(
     title: String,
     initial: AdminUserAccount,
+    actorRole: String,
     onConfirm: (AdminUserAccount) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember(initial.userId) { mutableStateOf(initial.displayName) }
-    var role by remember(initial.userId) { mutableStateOf(initial.role) }
+    // Role dipilih dari daftar tetap (bukan free-text); pilihan Owner hanya
+    // muncul untuk aktor Owner. Nilai awal dinormalisasi ke pilihan yang ada.
+    val roleOptions = AccountAccessPolicy.assignableRoles(actorRole)
+    var role by remember(initial.userId) {
+        mutableStateOf(
+            AccountAccessPolicy.normalizeRole(initial.role)
+                .takeIf { it in roleOptions } ?: "user"
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AdminPanel,
@@ -1148,12 +1227,42 @@ private fun UserEditDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(initial.email, color = AdminMuted, fontSize = 11.sp)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama tampil") }, singleLine = true)
-                OutlinedTextField(value = role, onValueChange = { role = it }, label = { Text("Role (user/admin/owner)") }, singleLine = true)
+                Text("Role", color = AdminMuted, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    roleOptions.forEach { option ->
+                        val selected = role == option
+                        Surface(
+                            onClick = { role = option },
+                            color = if (selected) AdminAccent else AdminPanelAlt,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                option.replaceFirstChar { it.uppercase() },
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                if (!AccountAccessPolicy.isOwnerRole(actorRole)) {
+                    Text(
+                        "Role Owner hanya bisa diberikan oleh Owner.",
+                        color = AdminMuted,
+                        fontSize = 10.sp
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onConfirm(initial.copy(displayName = name, role = role))
+                onConfirm(
+                    initial.copy(
+                        displayName = name.trim(),
+                        role = AccountAccessPolicy.normalizeRole(role)
+                    )
+                )
             }) { Text("Simpan", color = AdminAccent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = AdminMuted) } }
