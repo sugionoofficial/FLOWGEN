@@ -5,6 +5,12 @@
 // JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
 // bersih lebih dulu, atau deploy persis seperti ini setelah review.
 // verify_jwt produksi: false (lihat supabase/config.toml).
+// Cek ban/suspend (2026-12-25): tidak berlaku di sini. Function ini jalur
+// sistem berticket: handler hanya menerima POST {ticket} 64 hex lalu
+// menukarnya via RPC claim_tiktok_worker_ticket (service-role) menjadi
+// user_id/connection_id; tidak ada Authorization/JWT user yang dibaca.
+// Ban ditegakkan di function user-facing yang memicu pekerjaan ini,
+// bukan di worker.
 var k = (e) => Deno.env.get(e) ?? "",
   Y = k("SUPABASE_URL").replace(/\/+$/, ""),
   F =
