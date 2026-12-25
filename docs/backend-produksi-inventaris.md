@@ -133,14 +133,17 @@ begitu saja kecuali callback OAuth yang memang publik:
   wajib staff atau subscriber aktif. Kredensial MaxAdz dari tabel
   `maxadz_accounts` (password plaintext + token), tidak dikembalikan ke
   caller. Cek banned/suspended kini terpasang (lihat pembaruan di atas).
-  - Jalur proxy: `action` tak dikenal di `maxadz-admin` diteruskan ke
-    function `maxadz` hanya dengan syarat login — user biasa bisa
-    mencapai `maxadz` lewat pintu ini; aman tidaknya bergantung otorisasi
-    di dalam `maxadz` sendiri.
+  - Jalur proxy: sejak 2026-12-25 fail-closed. Hanya aksi pengguna
+    bersama yang dikenal (submit/status/records/estimate/options/points/
+    list/upload/video_info/video_frames/template_*) yang diteruskan ke
+    function `maxadz`; `action` tak dikenal ditolak 403 untuk user biasa
+    dan 400 untuk staff. Aksi pengelola pool (accounts/create/send_code/
+    save_session/set_active/delete/balance) tetap staff aktif saja.
   - `maxadz-tools` aksi `list` mengembalikan riwayat kreasi **semua akun
-    pool bersama** (prompt + URL hasil) ke subscriber mana pun: kebocoran
-    privasi antar-user. Upload/ffmpeg atas nama akun bersama tanpa kuota
-    atau rate-limit per user di lapisan ini.
+    pool bersama** (prompt + URL hasil): ini model akun bersama yang
+    memang dipilih pemilik (2026-12-25), bukan kebocoran yang ditutup.
+    Upload/ffmpeg atas nama akun bersama tanpa kuota atau rate-limit per
+    user di lapisan ini.
 - TikTok (7): pola rapi — auth manual, validasi input ketat, state/token
   hanya lewat RPC `tiktok_runtime` yang terverifikasi **hanya bisa
   dieksekusi `service_role`** (begitu juga `claim_tiktok_worker_ticket`
