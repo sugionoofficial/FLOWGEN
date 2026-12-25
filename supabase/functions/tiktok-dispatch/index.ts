@@ -5,6 +5,11 @@
 // JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
 // bersih lebih dulu, atau deploy persis seperti ini setelah review.
 // verify_jwt produksi: false (lihat supabase/config.toml).
+// Cek ban/suspend ditambahkan 2026-12-25: handler ini ber-JWT user
+// (Authorization Bearer divalidasi ke /auth/v1/user), jadi
+// assertAccountActive dipanggil setelah autentikasi user, sebelum aksi
+// generate/send/reconcile. Deploy menyertakan _shared/account-status.ts.
+import { assertAccountActive } from "../_shared/account-status.ts";
 var m = (e) => Deno.env.get(e) ?? "",
   N = m("SUPABASE_URL").replace(/\/+$/, ""),
   U =
@@ -522,8 +527,10 @@ async function q(e) {
   if (e.method === "OPTIONS") return new Response("ok", { headers: y });
   if (e.method !== "POST") return p({ error: "Method not allowed" }, 405);
   try {
-    let a = await h(e),
-      n = await w(e);
+    let a = await h(e);
+    const blocked = await assertAccountActive(N, U, a, p);
+    if (blocked) return blocked;
+    let n = await w(e);
     if (
       !j(n.job_id) ||
       !["generate", "send", "reconcile"].includes(String(n.action))
