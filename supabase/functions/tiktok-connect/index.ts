@@ -1,10 +1,16 @@
 // Ditarik dari produksi Supabase (project FlowGen) pada 2026-12-25.
 // Sumber asli function ini sebelumnya tidak ada di repo; yang ter-deploy adalah
 // bundle hasil build, jadi file ini adalah bundle tersebut yang dirapikan
-// formatnya (prettier) tanpa perubahan perilaku. Nama variabel ter-minify.
-// JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
-// bersih lebih dulu, atau deploy persis seperti ini setelah review.
+// formatnya (prettier). Nama variabel ter-minify.
+// 2026-12-25: cek ban/suspend ditambahkan setelah autentikasi user
+// (assertAccountActive dari ../_shared/account-status.ts); perilaku lain
+// tidak berubah. File ini kini sumber yang di-deploy, bukan sekadar bundle
+// tarikan: deploy dari file ini menyertakan _shared/account-status.ts
+// (import relatif di bawah ikut ter-bundle).
 // verify_jwt produksi: false (lihat supabase/config.toml).
+
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 var l = (e) => Deno.env.get(e) ?? "",
   N = l("SUPABASE_URL").replace(/\/+$/, ""),
   v =
@@ -508,8 +514,10 @@ async function G(e) {
   try {
     if (!p) throw new o(503, "not_configured", "Layanan belum dikonfigurasi.");
     if (e.method !== "POST") return u({ error: "Method not allowed" }, 405);
-    let n = await A(e),
-      a = await S(e);
+    let n = await A(e);
+    const blocked = await assertAccountActive(N, v, n, u);
+    if (blocked) return blocked;
+    let a = await S(e);
     switch (a.action) {
       case "status":
         return u({ ok: !0, ...(await c("status", n)) });
