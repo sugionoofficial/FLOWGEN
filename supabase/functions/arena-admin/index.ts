@@ -8,6 +8,8 @@
 // API key hanya ditulis ke `provider_secrets` (service role) dan TIDAK pernah
 // dikembalikan ke aplikasi — respons hanya memuat status + 4 karakter terakhir.
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publicKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -95,6 +97,8 @@ Deno.serve(async (req: Request) => {
     const user = await userRes.json().catch(() => ({})) as Record<string, unknown>;
     const userId = String(user?.id ?? "");
     if (!userId) return json({ error: "Sesi login tidak valid." }, 401);
+    const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, userId, json);
+    if (blocked) return blocked;
 
     const rest = async (path: string, init: RequestInit = {}) => {
       const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
