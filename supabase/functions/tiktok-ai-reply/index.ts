@@ -1,10 +1,16 @@
 // Ditarik dari produksi Supabase (project FlowGen) pada 2026-12-25.
 // Sumber asli function ini sebelumnya tidak ada di repo; yang ter-deploy adalah
 // bundle hasil build, jadi file ini adalah bundle tersebut yang dirapikan
-// formatnya (prettier) tanpa perubahan perilaku. Nama variabel ter-minify.
-// JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
-// bersih lebih dulu, atau deploy persis seperti ini setelah review.
+// formatnya (prettier). Nama variabel ter-minify.
+// 2026-12-25: cek ban/suspend ditambahkan setelah autentikasi user
+// (assertAccountActive dari ../_shared/account-status.ts); perilaku lain
+// tidak berubah. File ini kini sumber yang di-deploy, bukan sekadar bundle
+// tarikan: deploy dari file ini menyertakan _shared/account-status.ts
+// (import relatif di bawah ikut ter-bundle).
 // verify_jwt produksi: false (lihat supabase/config.toml).
+
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 var p = (e) => Deno.env.get(e) ?? "",
   b = p("SUPABASE_URL").replace(/\/+$/, ""),
   k =
@@ -387,8 +393,10 @@ async function P(e) {
       )
     )
       throw new r(503, "not_configured", "Layanan draf belum dikonfigurasi.");
-    let a = await S(e),
-      n = await j(e),
+    let a = await S(e);
+    const blocked = await assertAccountActive(b, k, a, l);
+    if (blocked) return blocked;
+    let n = await j(e),
       t = n.action === "browser_draft";
     if (!["models", "draft", "browser_draft"].includes(String(n.action)))
       throw new r(
