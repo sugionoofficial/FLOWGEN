@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Keamanan akun: penegakan suspend/ban kini berlaku di aplikasi — akun yang ditangguhkan, diblokir, atau dihapus admin akan melihat layar pembatasan sampai diaktifkan kembali. Perlindungan Owner juga diperkuat: akun Owner hanya bisa diubah oleh Owner lain, dan hanya Owner yang bisa memberi role Owner. Pengguna biasa tidak perlu melakukan tindakan apa pun selain memperbarui aplikasi seperti biasa.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.100/flowgen-0.5.100.apk",
-  "sha256": "",
+  "sha256": "180fbf1e6d4a9614bfd60fdbb493091665932b6c0cee1c0a75a22261c20a9692",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.100",
-  "updatedAt": "2026-12-25T06:49:23Z"
+  "updatedAt": "2026-12-25T09:28:08Z"
 }
