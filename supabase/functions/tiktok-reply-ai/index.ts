@@ -5,6 +5,12 @@
 // JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
 // bersih lebih dulu, atau deploy persis seperti ini setelah review.
 // verify_jwt produksi: false (lihat supabase/config.toml).
+// Cek ban/suspend (2026-12-25): tidak berlaku di sini. Function ini jalur
+// internal sistem: satu-satunya gerbang adalah header x-flowgen-internal
+// yang hash SHA-256-nya dibandingkan dengan service-role key; user_id
+// datang dari body pemanggil internal (tiktok-dispatch/tiktok-worker),
+// bukan dari JWT user, dan Authorization user tidak dibaca. Ban
+// ditegakkan di function user-facing yang memicu pekerjaan ini.
 var l = (e) => Deno.env.get(e) ?? "",
   B = l("SUPABASE_URL").replace(/\/+$/, ""),
   b =
