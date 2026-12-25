@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Help
@@ -327,6 +328,28 @@ private fun FlowGenRoot(
         }
     }
 
+    // Refresh profil manual (dipakai FlowGenApp dan layar akun dibatasi).
+    // Gagal refresh mempertahankan profil lama; accountError hanya dicatat.
+    fun refreshProfile() {
+        rootScope.launch {
+            runCatching { ProfileRepository.load() }
+                .onSuccess { profile = it; accountError = null }
+                .onFailure { accountError = it.message }
+        }
+    }
+
+    // Keluar dari layar akun dibatasi: sign out lalu reset state root,
+    // meniru logout FlowGenApp + reset onSignOut di bawah.
+    fun signOutAndReset() {
+        rootScope.launch {
+            runCatching { AuthRepository.signOut() }
+            signedIn = false
+            profile = null
+            accountError = null
+        }
+    }
+
+    val currentProfile = profile
     Box(Modifier.fillMaxSize()) {
         if (!recoveryAccessToken.isNullOrBlank()) {
             ResetPasswordScreen(
@@ -337,6 +360,16 @@ private fun FlowGenRoot(
             Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
             }
+        } else if (signedIn && currentProfile != null && currentProfile.isBlocked) {
+            // Gerbang suspend/ban/deleted. Sesi TIDAK di-sign-out otomatis:
+            // polling profil 30 detik tetap berjalan, jadi gerbang terbuka
+            // sendiri begitu admin mengaktifkan kembali akun ini.
+            BlockedAccountScreen(
+                profile = currentProfile,
+                accountError = accountError,
+                onRefreshStatus = { refreshProfile() },
+                onSignOut = { signOutAndReset() }
+            )
         } else if (signedIn) {
                 FlowGenApp(
                     profile = profile,
@@ -348,13 +381,7 @@ private fun FlowGenRoot(
                     onUpdateClick = { showUpdateDialog = true },
                     onOpenGoogleFlow = onOpenGoogleFlow,
                     onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
-                    onRefreshProfile = {
-                        rootScope.launch {
-                            runCatching { ProfileRepository.load() }
-                                .onSuccess { profile = it; accountError = null }
-                                .onFailure { accountError = it.message }
-                        }
-                    },
+                    onRefreshProfile = { refreshProfile() },
                     onSignOut = {
                         signedIn = false
                         profile = null
@@ -612,6 +639,114 @@ private fun ResetPasswordScreen(accessToken: String, onComplete: () -> Unit) {
                     else Text("Simpan password baru", fontWeight = FontWeight.Bold)
                 }
                 Text("Jika tautan sudah kedaluwarsa, kembali ke login dan kirim ulang permintaan pemulihan.", color = Muted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+/**
+ * Layar gerbang untuk akun suspended/banned/deleted. Sesi sengaja dipertahankan
+ * (tidak auto-sign-out) agar polling profil di root membuka gerbang otomatis
+ * saat admin mengaktifkan kembali akun; pengguna tetap bisa keluar manual.
+ */
+@Composable
+private fun BlockedAccountScreen(
+    profile: UserProfile,
+    accountError: String?,
+    onRefreshStatus: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val status = profile.userStatus.trim().lowercase()
+    val explanation = when (status) {
+        "suspended" ->
+            "Akun Anda sedang ditangguhkan sementara (suspended) oleh admin. " +
+                "Anda belum bisa menggunakan FLOWGEN sampai penangguhan ini dicabut."
+        "banned" ->
+            "Akun Anda telah diblokir (banned) oleh admin dan tidak dapat " +
+                "digunakan sampai blokir ini dicabut."
+        "deleted" ->
+            "Akun Anda telah dihapus atau dinonaktifkan (deleted) oleh admin " +
+                "dan tidak dapat digunakan lagi."
+        else ->
+            "Akses akun Anda sedang dibatasi oleh admin dan belum dapat digunakan."
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(Bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 30.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(24.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    Modifier.size(52.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Block,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Text(
+                    "Akun dibatasi",
+                    color = Color.White,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (profile.email.isNotBlank()) {
+                    Text(profile.email, color = Muted, fontSize = 12.sp)
+                }
+                Text(explanation, color = Color(0xFFB8B8C2), fontSize = 13.sp, lineHeight = 19.sp)
+                Text(
+                    "Data akun dan langganan Anda tetap aman tersimpan di server. " +
+                        "Jika menurut Anda ini keliru, silakan hubungi admin FLOWGEN " +
+                        "untuk meminta peninjauan. Layar ini akan terbuka otomatis " +
+                        "begitu akun Anda diaktifkan kembali.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+                if (!accountError.isNullOrBlank()) {
+                    Text(
+                        "Gagal memeriksa status terbaru: $accountError",
+                        color = Color(0xFFFFC46B),
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                Button(
+                    onClick = onRefreshStatus,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    Text("Muat ulang status", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Logout,
+                        contentDescription = null,
+                        tint = Color(0xFFFF646B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Keluar", color = Color(0xFFFF646B), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -1110,6 +1245,8 @@ private fun FlowGenApp(
             if (showAdminCenter && profile?.isStaff == true && remoteConfig.adminCenter) {
                 AdminCenterScreen(
                     padding = padding,
+                    currentUserId = profile?.userId ?: AuthRepository.currentUserId(),
+                    currentRole = profile?.role ?: "user",
                     onBack = { showAdminCenter = false },
                     onSubscriptionChanged = onRefreshProfile
                 )
