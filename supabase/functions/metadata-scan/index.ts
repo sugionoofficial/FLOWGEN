@@ -9,6 +9,8 @@
 // Body: { filename, mime_type, media_kind, file_size, binary_scan, frames[] }
 // Balasan: { ok, ai_skipped, ai_skip_reason?, ai_attempts?, ai?, parsed?, frames_analyzed }
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -240,6 +242,8 @@ Deno.serve(async (req: Request) => {
   try {
     const user = await requireUser(req);
     if (user instanceof Response) return user;
+    const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, user.id, json);
+    if (blocked) return blocked;
 
     // deno-lint-ignore no-explicit-any
     const body = await req.json().catch(() => ({})) as any;
