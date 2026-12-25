@@ -1,10 +1,16 @@
 // Ditarik dari produksi Supabase (project FlowGen) pada 2026-12-25.
 // Sumber asli function ini sebelumnya tidak ada di repo; yang ter-deploy adalah
 // bundle hasil build, jadi file ini adalah bundle tersebut yang dirapikan
-// formatnya (prettier) tanpa perubahan perilaku. Nama variabel ter-minify.
-// JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
-// bersih lebih dulu, atau deploy persis seperti ini setelah review.
+// formatnya (prettier). Nama variabel ter-minify.
+// 2026-12-25: cek ban/suspend ditambahkan setelah autentikasi user
+// (assertAccountActive dari ../_shared/account-status.ts); perilaku lain
+// tidak berubah. File ini kini sumber yang di-deploy, bukan sekadar bundle
+// tarikan: deploy dari file ini menyertakan _shared/account-status.ts
+// (import relatif di bawah ikut ter-bundle).
 // verify_jwt produksi: false (lihat supabase/config.toml).
+
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 var R = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, ""),
   U = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"),
   j = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}"),
@@ -80,6 +86,8 @@ async function J(n) {
     return m({ error: "Sesi login tidak valid. Silakan login kembali." }, 401);
   let s = await t.json();
   if (!s?.id) return m({ error: "Sesi login tidak valid." }, 401);
+  const blocked = await assertAccountActive(R, x, s.id, m);
+  if (blocked) return blocked;
   let r = encodeURIComponent(s.id),
     [c, a] = await Promise.all([
       d(`user_roles?select=role&user_id=eq.${r}&role=in.(admin,owner)&limit=1`),
