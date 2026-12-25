@@ -77,26 +77,48 @@ di skema `private` (tidak terjangkau PostgREST). RPC internal
 - `site_url` masih `http://localhost:3000`; redirect allow-list hanya
   `flowgen://auth` (custom scheme).
 
+## Pembaruan 2026-12-25: cek ban dipasang + ter-deploy
+
+FLOWGEN gratis tanpa langganan (keputusan pemilik); model free-access
+tidak diubah dan cookie ChatGPT tetap dikirim ke pengguna aktif seperti
+sebelumnya. Yang ditutup hanya celah ban/suspend:
+
+- Migrasi `20261225180000_ban_check_chatgpt_googleflow_rpc.sql` menambah
+  `private.assert_account_active()` ke RPC user biasa
+  `chatgpt_session_acquire`, `chatgpt_session_report`,
+  `google_flow_account_add/list/remove` — sudah dijalankan di produksi
+  dan terverifikasi lewat introspeksi definisi fungsi. User
+  banned/suspended kini ditolak `account_not_active`; user aktif dan
+  akun legacy tanpa baris `profiles` tidak berubah perilakunya.
+- Cek `_shared/account-status.ts` (403 `account_not_active`) dipasang
+  setelah autentikasi user di `maxadz-admin`, `maxadz-tools`,
+  `tiktok-admin`, `tiktok-ai-reply`, `tiktok-connect`, dan
+  `tiktok-dispatch` (yang ternyata user-facing, bukan internal), lalu
+  kesembilan function yang ditarik di-deploy ulang dari repo ini
+  (versi baru ACTIVE, `verify_jwt` dipertahankan).
+- Dikecualikan dengan alasan: `tiktok-oauth` (callback OAuth publik
+  tanpa JWT user; ban ditegakkan di function pembuat state),
+  `tiktok-reply-ai` (internal, header `x-flowgen-internal`), dan
+  `tiktok-worker` (tiket sekali klaim dari sistem). Ketiganya tetap
+  di-deploy ulang dari sumber repo ini agar sumber = produksi.
+
 ## Temuan keamanan terpenting
 
 1. **`chatgpt_session_acquire` mengembalikan cookie sesi ChatGPT mentah ke
    caller**, dan syaratnya `has_active_subscription() or has_staff_role()`.
-   Sejak free-access, `has_active_subscription()` selalu `true`, dan fungsi
-   ini tidak memeriksa status ban/suspend. Artinya **setiap pengguna
-   terdaftar yang login — termasuk yang ter-ban — bisa memanggil RPC ini
-   langsung dan mengambil cookie akun ChatGPT bersama** untuk dipakai di
-   luar aplikasi. Ini jalur yang sama dengan temuan audit "cookie bersama
-   dikirim ke HP", sekarang terbukti dari definisi produksinya.
-   Perbaikan otorisasi = PR terpisah (cek status aktif minimal; idealnya
-   cookie tidak pernah keluar server).
-2. RPC admin ChatGPT (`create/delete/list/save_session/set_active`) dan
-   `chatgpt_session_report` memeriksa `has_staff_role()` — yang sejak
-   v0.5.100 juga mensyaratkan akun aktif. `chatgpt_account_list` tidak
-   mengembalikan cookie, hanya flag `has_session`. Bagus.
+   Sejak free-access, `has_active_subscription()` selalu `true` — itu
+   model gratis yang disengaja, bukan bug. Celah ban-nya sudah ditutup
+   (lihat pembaruan di atas); risiko tersisa yang diterima pemilik:
+   pengguna aktif bisa mengambil cookie akun bersama untuk dipakai di
+   luar aplikasi.
+2. RPC admin ChatGPT (`create/delete/list/save_session/set_active`)
+   memeriksa `has_staff_role()` — yang sejak v0.5.100 juga mensyaratkan
+   akun aktif. `chatgpt_account_list` tidak mengembalikan cookie, hanya
+   flag `has_session`. Bagus. (`chatgpt_session_report` bukan staff-only;
+   ia user biasa dan kini ikut cek ban.)
 3. 19 dari 22 edge function `verify_jwt = false`; keamanan bergantung pada
-   cek manual di tiap function, dan function yang ditarik di PR ini belum
-   memiliki cek ban/suspend (`_shared/account-status.ts` belum dipasang di
-   sana). Detail per function ada di badan PR.
+   cek manual di tiap function. Cek ban kini terpasang di semua function
+   user-facing yang ditarik (lihat pembaruan di atas).
 4. Konfirmasi email mati + captcha mati memudahkan pembuatan akun massal,
    yang memperbesar dampak temuan 1.
 
@@ -110,9 +132,9 @@ begitu saja kecuali callback OAuth yang memang publik:
   MaxAdz wajib staff (admin = owner, tidak ada owner-only); aksi tools
   wajib staff atau subscriber aktif. Kredensial MaxAdz dari tabel
   `maxadz_accounts` (password plaintext + token), tidak dikembalikan ke
-  caller. **Tidak ada cek banned/suspended.**
+  caller. Cek banned/suspended kini terpasang (lihat pembaruan di atas).
   - Jalur proxy: `action` tak dikenal di `maxadz-admin` diteruskan ke
-    function `maxadz` hanya dengan syarat login — user biasa/ter-ban bisa
+    function `maxadz` hanya dengan syarat login — user biasa bisa
     mencapai `maxadz` lewat pintu ini; aman tidaknya bergantung otorisasi
     di dalam `maxadz` sendiri.
   - `maxadz-tools` aksi `list` mengembalikan riwayat kreasi **semua akun
@@ -128,8 +150,8 @@ begitu saja kecuali callback OAuth yang memang publik:
   memakai tiket bearer 64 hex sekali klaim. `tiktok-reply-ai` internal
   dengan header `x-flowgen-internal` yang isinya **service-role key itu
   sendiri** (sebaiknya secret khusus terpisah). `tiktok-ai-reply` bisa
-  dipakai semua user login, dibatasi kuota RPC. **Tidak ada cek
-  banned/suspended di ketujuhnya** — penegakan ban untuk fitur TikTok
-  bergantung pada RPC di database.
+  dipakai semua user login, dibatasi kuota RPC. Cek banned/suspended kini terpasang di function TikTok user-facing
+  (admin/ai-reply/connect/dispatch); oauth/reply-ai/worker jalur sistem
+  dikecualikan dengan alasan di pembaruan di atas.
 - `provider_secrets`/`maxadz_accounts`/`chatgpt_accounts`: RLS aktif dan
   tanpa grant client sama sekali (hanya service_role/RPC definer).
