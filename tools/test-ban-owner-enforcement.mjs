@@ -5,7 +5,11 @@
 //   * Owner bisa mempromosikan & menurunkan Owner lain, Owner aktif
 //     terakhir terlindungi, target wajib ada, semua tercatat di audit_logs;
 //   * akun banned/suspended ditolak can_create_generation, has_staff_role,
-//     dan policy arena; self-unban lewat UPDATE profiles ditolak grant kolom.
+//     dan policy arena; self-unban lewat UPDATE profiles ditolak grant kolom;
+//   * RPC user biasa ChatGPT/Google Flow (baseline produksi 20261225170000
+//     + cek ban 20261225180000): user aktif & legacy tanpa profiles tetap
+//     bisa (gratis, tanpa langganan), banned/suspended ditolak
+//     'account_not_active' di kelima RPC, pesan belum-login tidak berubah.
 // Stub hanya tabel/fungsi minimal; RPC admin lama (20261202073000) dan
 // can_*_generation (20261221090000) dijalankan apa adanya sebelum migrasi
 // baru, jadi yang diuji adalah transisi nyatanya.
@@ -172,5 +176,78 @@ await db.exec('set role anon');
 await assert.rejects(db.query('select * from public.profiles'), /permission denied/);
 await db.exec('reset role');
 ok(true, 'anon select on core tables revoked');
+// --- RPC user biasa ChatGPT/Google Flow: cek ban (20261225180000). ---
+// Harness di atas belum memuat baseline produksi; lengkapi stub yang
+// dirujuk RPC baseline (kolom google_flow_accounts & subscription_plans.code
+// sesuai skema produksi), lalu muat baseline DULU baru migrasi cek ban,
+// urutan yang sama seperti produksi. has_active_subscription (true, gratis)
+// dan google_flow_account_limit (null) sudah dibuat migrasi free-access di
+// atas, jadi tidak perlu stub tambahan.
+await db.exec(`
+  alter table public.google_flow_accounts
+    add column user_id uuid, add column email text,
+    add column created_at timestamptz not null default now();
+  alter table public.google_flow_accounts alter column id set default gen_random_uuid();
+  alter table public.subscription_plans add column code text;
+`);
+await db.exec(readFileSync(new URL('../supabase/migrations/20261225170000_production_backend_baseline.sql', import.meta.url), 'utf8'));
+// Seed: satu akun ChatGPT aktif (cookie dummy jelas, bukan sesi asli),
+// user suspended, dan user legacy TANPA baris profiles (legacy di atas
+// sudah punya baris profiles setelah uji ban/unban).
+const chatgptId = randomUUID();
+const suspendedUser = randomUUID();
+const legacyRpc = randomUUID();
+await db.query(
+  `insert into public.chatgpt_accounts(id,label,email,session_cookies,status,is_active)
+   values ($1,'dummy','dummy@test.invalid','dummy-cookie-for-test','active',true)`, [chatgptId]);
+await db.query('insert into auth.users(id,email) values ($1,$2)', [suspendedUser, 'suspended@test.invalid']);
+await db.query("insert into public.profiles(id,display_name,status) values ($1,'Suspended','suspended')", [suspendedUser]);
+await db.query('insert into public.user_roles(user_id,role) values ($1,$2)', [suspendedUser, 'user']);
+await db.query('insert into auth.users(id,email) values ($1,$2)', [legacyRpc, 'legacy-rpc@test.invalid']);
+// Celah baseline: sebelum migrasi cek ban, user banned masih bisa acquire.
+ok((await rows(bannedUser, 'select public.chatgpt_session_acquire() as r'))[0].r?.id === chatgptId,
+  'baseline gap: banned user could still acquire ChatGPT session');
+// Migrasi cek ban harus idempoten: jalankan dua kali tanpa error.
+for (let i = 0; i < 2; i++)
+  await db.exec(readFileSync(new URL('../supabase/migrations/20261225180000_ban_check_chatgpt_googleflow_rpc.sql', import.meta.url), 'utf8'));
+ok(true, 'ban-check RPC migration applies twice (idempotent)');
+// User aktif & legacy tetap bisa acquire (gratis, tanpa langganan).
+const acquired = (await rows(user1, 'select public.chatgpt_session_acquire() as r'))[0].r;
+ok(acquired?.id === chatgptId && acquired?.cookies === 'dummy-cookie-for-test',
+  'active user can chatgpt_session_acquire');
+ok((await rows(legacyRpc, 'select public.chatgpt_session_acquire() as r'))[0].r?.id === chatgptId,
+  'legacy user without profiles row can still chatgpt_session_acquire');
+// Google Flow user aktif: add -> list -> remove -> list kosong.
+const added = (await rows(user1, 'select public.google_flow_account_add($1) as r', ['Flow.Dummy@Test.Invalid']))[0].r;
+ok(added?.success === true && added?.email === 'flow.dummy@test.invalid' && added?.unlimited === true,
+  'active user can google_flow_account_add (unlimited, free)');
+const listed = (await rows(user1, 'select public.google_flow_account_list() as r'))[0].r;
+ok(listed?.count === 1 && listed?.accounts?.[0]?.id === added.id, 'active user can google_flow_account_list');
+ok((await rows(user1, 'select public.google_flow_account_remove($1) as r', [added.id]))[0].r?.success === true,
+  'active user can google_flow_account_remove');
+ok((await rows(user1, 'select public.google_flow_account_list() as r'))[0].r?.count === 0,
+  'google_flow_account_remove actually removed the account');
+// Banned & suspended ditolak 'account_not_active' di kelima RPC.
+const bannedFlowId = (await db.query(
+  'insert into public.google_flow_accounts(user_id,email) values ($1,$2) returning id',
+  [bannedUser, 'banned-flow@test.invalid'])).rows[0].id;
+for (const [uid, label, flowId] of [[bannedUser, 'banned', bannedFlowId], [suspendedUser, 'suspended', randomUUID()]]) {
+  await fails(uid, 'select public.chatgpt_session_acquire()', [], `${label} user rejected by chatgpt_session_acquire`, /account_not_active/);
+  await fails(uid, 'select public.chatgpt_session_report($1,$2,$3)', [chatgptId, 'expired', 'dummy'], `${label} user rejected by chatgpt_session_report`, /account_not_active/);
+  await fails(uid, 'select public.google_flow_account_add($1)', [`${label}-flow@test.invalid`], `${label} user rejected by google_flow_account_add`, /account_not_active/);
+  await fails(uid, 'select public.google_flow_account_list()', [], `${label} user rejected by google_flow_account_list`, /account_not_active/);
+  await fails(uid, 'select public.google_flow_account_remove($1)', [flowId], `${label} user rejected by google_flow_account_remove`, /account_not_active/);
+}
+ok((await db.query('select status from public.chatgpt_accounts where id=$1', [chatgptId])).rows[0].status === 'active',
+  'rejected reports did not expire the shared ChatGPT account');
+ok((await db.query('select count(*)::int as n from public.google_flow_accounts where id=$1', [bannedFlowId])).rows[0].n === 1,
+  'rejected remove left the google flow account in place');
+// Report user aktif tetap bekerja seperti baseline.
+await rows(user1, 'select public.chatgpt_session_report($1,$2,$3)', [chatgptId, 'limited', 'dummy test']);
+ok((await db.query('select limited_until from public.chatgpt_accounts where id=$1', [chatgptId])).rows[0].limited_until !== null,
+  'active user can chatgpt_session_report');
+// Pesan error belum-login lama tidak berubah oleh assert.
+await fails(null, 'select public.chatgpt_session_acquire()', [], 'logged-out acquire keeps old error message', /Belum login\./);
+await fails(null, 'select public.google_flow_account_list()', [], 'logged-out google flow list keeps old error message', /AUTH_REQUIRED/);
 console.log(`\n${checks} ban/owner SQL checks passed; all fixtures local.`);
 await db.close();
