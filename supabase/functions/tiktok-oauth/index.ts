@@ -5,6 +5,12 @@
 // JANGAN deploy ulang file ini membabi buta: tulis ulang dari sumber yang
 // bersih lebih dulu, atau deploy persis seperti ini setelah review.
 // verify_jwt produksi: false (lihat supabase/config.toml).
+// Cek ban/suspend (2026-12-25): tidak berlaku di sini. Function ini jalur
+// publik callback OAuth (GET /start/ dan /callback/) tanpa JWT user:
+// otorisasi memakai state + cookie HttpOnly __Host-flowgen-tiktok yang
+// dicocokkan via RPC oauth_consume (state_hash/browser_hash), dan tidak
+// ada header Authorization yang dibaca. Ban ditegakkan di function
+// user-facing yang memicu alur ini (pembuatan state), bukan di callback.
 var m = (e) => Deno.env.get(e) ?? "",
   L = m("SUPABASE_URL").replace(/\/+$/, ""),
   $ =
