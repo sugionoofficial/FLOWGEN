@@ -12,15 +12,14 @@ val localSecrets = Properties().apply {
 val supabaseUrl = localSecrets.getProperty("FLOWGEN_SUPABASE_URL", "")
 val supabasePublishableKey = localSecrets.getProperty("FLOWGEN_SUPABASE_PUBLISHABLE_KEY", "")
 
-// Release signing: keystore.properties at the repo root (CI writes it from
-// repository secrets when available) or the committed .github/signing files.
+// Release signing: ONLY from keystore.properties at the repo root, which CI
+// writes from repository secrets (FLOWGEN_KEYSTORE_*). There is deliberately
+// no committed fallback key — the previously committed key was public and
+// was rotated at v0.5.99. Release packaging tasks fail closed below when no
+// signing config is present; debug builds and unit tests are unaffected.
 val releaseSigningProps = Properties().apply {
-    val candidates = listOf(
-        rootProject.file("keystore.properties"),
-        rootProject.file(".github/signing/keystore.properties")
-    )
-    val propsFile = candidates.firstOrNull { it.exists() }
-    if (propsFile != null) propsFile.inputStream().use { load(it) }
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) propsFile.inputStream().use { load(it) }
 }
 val releaseStoreFile: String? = releaseSigningProps.getProperty("storeFile")
     ?.takeIf { rootProject.file(it).exists() }
@@ -33,8 +32,8 @@ android {
         applicationId = "com.flowgen.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 211
-        versionName = "0.5.98"
+        versionCode = 212
+        versionName = "0.5.99"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // APK rilis hanya ABI ARM agar ukuran ONNX Runtime tetap kecil.
         ndk {
@@ -67,8 +66,10 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            // Never fall back to the debug key: without a release signing
+            // config the packaging guard below fails the build instead of
+            // silently producing a debug-signed (or unsigned) release.
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -96,6 +97,34 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             // JavaMail Android (Admin Center → Mail): file lisensi ganda.
             excludes += "/META-INF/{LICENSE.md,NOTICE.md,LICENSE.txt,NOTICE.txt}"
+        }
+    }
+}
+
+// Fail closed: packaging a release without the secret signing config must
+// error out, never fall back to the debug key or ship unsigned. Only the
+// release packaging tasks are guarded, so assembleDebug, unit tests and
+// lint keep working without any signing material.
+val releasePackagingTasks = setOf(
+    "assembleRelease",
+    "bundleRelease",
+    "packageRelease",
+    "signReleaseBundle",
+    "installRelease",
+)
+tasks.configureEach {
+    if (name in releasePackagingTasks) {
+        doFirst {
+            val missing = listOf("storePassword", "keyAlias", "keyPassword")
+                .filter { releaseSigningProps.getProperty(it).isNullOrBlank() }
+            if (releaseStoreFile == null || missing.isNotEmpty()) {
+                throw GradleException(
+                    "Release signing is not configured (keystore.properties / " +
+                        "FLOWGEN_KEYSTORE_* secrets missing" +
+                        (if (missing.isNotEmpty()) "; missing: ${missing.joinToString()}" else "") +
+                        "). Refusing to build a release without the release key."
+                )
+            }
         }
     }
 }
