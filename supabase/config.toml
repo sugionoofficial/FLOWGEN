@@ -1,0 +1,73 @@
+# Konfigurasi Supabase FLOWGEN — dibuat 2026-12-25 dari inventaris produksi.
+# Tujuan file ini: mem-versioning verify_jwt tiap edge function agar tidak
+# berubah diam-diam saat deploy. Nilai di bawah = keadaan produksi saat itu.
+# Catatan: folder repo supabase/functions/maxadz-shim ter-deploy sebagai
+# slug `maxadz`. Folder maxadz-legacy-source tidak ter-deploy (arsip).
+
+project_id = "oipycbtmsvundgkxqmuk"
+
+[functions.ai-provider-admin]
+verify_jwt = false
+
+[functions.arena-admin]
+verify_jwt = true
+
+[functions.arena-agent]
+verify_jwt = true
+
+[functions.cleanup-generation-results]
+verify_jwt = false
+
+[functions.clip-discover]
+verify_jwt = false
+
+[functions.clip-transcribe]
+verify_jwt = false
+
+[functions.freebeat-music]
+verify_jwt = false
+
+[functions.maxadz]
+verify_jwt = true
+
+[functions.maxadz-admin]
+verify_jwt = false
+
+[functions.maxadz-balance]
+verify_jwt = false
+
+[functions.maxadz-gen]
+verify_jwt = false
+
+[functions.maxadz-import-worker]
+verify_jwt = false
+
+[functions.maxadz-tools]
+verify_jwt = false
+
+[functions.metadata-scan]
+verify_jwt = false
+
+[functions.tiktok-admin]
+verify_jwt = false
+
+[functions.tiktok-ai-reply]
+verify_jwt = false
+
+[functions.tiktok-connect]
+verify_jwt = false
+
+[functions.tiktok-dispatch]
+verify_jwt = false
+
+[functions.tiktok-oauth]
+verify_jwt = false
+
+[functions.tiktok-reply-ai]
+verify_jwt = false
+
+[functions.tiktok-worker]
+verify_jwt = false
+
+[functions.youtube-resolve]
+verify_jwt = false
