@@ -21,6 +21,8 @@
 //
 // Token Freebeat hanya ada di tabel freebeat_accounts (RLS tertutup, service role).
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -124,6 +126,10 @@ async function requireUser(req: Request): Promise<Caller | Response> {
   if (!userRes.ok) return json({ error: "Sesi login tidak valid. Silakan login kembali." }, 401);
   const user = await userRes.json() as { id?: string };
   if (!user?.id) return json({ error: "Sesi login tidak valid." }, 401);
+  // requireUser hanya dipanggil jalur POST; callback OAuth (GET) tidak
+  // melewati sini dan tidak boleh diblokir status akun.
+  const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, user.id, json);
+  if (blocked) return blocked;
   const uid = encodeURIComponent(user.id);
   const roles = await restJson<Array<{ role: string }>>(`user_roles?select=role&user_id=eq.${uid}&role=in.(admin,owner)&limit=1`);
   // FLOWGEN kini gratis untuk semua — tanpa gerbang langganan.
