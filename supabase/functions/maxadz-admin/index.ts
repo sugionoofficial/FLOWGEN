@@ -4,7 +4,14 @@
 // formatnya (prettier). Nama variabel ter-minify.
 // 2026-12-25: cek ban/suspend ditambahkan setelah autentikasi user
 // (assertAccountActive dari ../_shared/account-status.ts); perilaku lain
-// tidak berubah. File ini kini sumber yang di-deploy, bukan sekadar bundle
+// tidak berubah.
+// 2026-12-25 (lanjutan): aksi pengelola pool memang sudah staff-only, tapi
+// action tak dikenal sebelumnya di-proxy ke function `maxadz` hanya dengan
+// syarat login+aktif. Sekarang fail-closed: hanya aksi pengguna bersama
+// yang dikenal (generate/list/points/dll, MaxAdz memang akun bersama) yang
+// diteruskan; sisanya 403 untuk user biasa dan 400 untuk staff (proxy
+// action tak dikenal hanya akan berputar maxadz-admin -> maxadz -> sini).
+// File ini kini sumber yang di-deploy, bukan sekadar bundle
 // tarikan: deploy dari file ini menyertakan _shared/account-status.ts
 // (import relatif di bawah ikut ter-bundle).
 // verify_jwt produksi: false (lihat supabase/config.toml).
@@ -296,7 +303,7 @@ async function L(n, e, t, s) {
     u = e[c];
   if (!u)
     return s
-      ? await s(n, r)
+      ? await s(n, r, a)
       : m({ error: `Aksi tidak dikenal: ${c || "(kosong)"}` }, 400);
   if (t.includes(c) && !o)
     return m({ error: "Fitur ini untuk pelanggan aktif." }, 403);
@@ -510,6 +517,25 @@ var te = [
   "delete",
   "balance",
 ];
+// Aksi pengguna bersama yang boleh diteruskan ke function `maxadz` bila
+// masuk langsung ke sini (jalur normal aplikasi lewat shim `maxadz` tidak
+// pernah sampai ke fallback ini). Daftar sama dengan GEN_ACTIONS +
+// TOOLS_ACTIONS di maxadz-shim. Di luar daftar ini fail-closed.
+var ue = [
+  "submit",
+  "status",
+  "records",
+  "estimate",
+  "options",
+  "points",
+  "list",
+  "upload",
+  "video_info",
+  "video_frames",
+  "template_categories",
+  "templates",
+  "template_detail",
+];
 Deno.serve(
   async (n) =>
     await L(
@@ -524,10 +550,11 @@ Deno.serve(
         balance: (t, s) => (p(t), Q(s.id != null ? Number(s.id) : void 0)),
       },
       [],
-      async (t, s) => {
-        if (te.includes(String(s.action ?? "")))
-          throw new i("Hanya admin.", 403);
-        return await $(t, "maxadz", s);
+      async (t, s, a) => {
+        let c = String(s.action ?? "");
+        if (ue.includes(c)) return await $(t, "maxadz", s);
+        if (!a.staff) return m({ error: "Hanya admin." }, 403);
+        return m({ error: `Aksi tidak dikenal: ${c || "(kosong)"}` }, 400);
       },
     ),
 );
