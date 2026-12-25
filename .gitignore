@@ -19,11 +19,9 @@ keystore.properties
 .env
 .env.*
 !.env.example
-# Stable release signing material is intentionally committed so CI can
-# produce updatable release APKs. Prefer repository secrets when available
-# (the workflow checks secrets first and only falls back to these files).
-!/.github/signing/*.p12
-!/.github/signing/keystore.properties
+# Release signing material must NEVER be committed: the key lives only in
+# GitHub Actions secrets (FLOWGEN_KEYSTORE_*). The previously committed key
+# was public and was rotated at v0.5.99.
 .secrets/
 
 # OS
