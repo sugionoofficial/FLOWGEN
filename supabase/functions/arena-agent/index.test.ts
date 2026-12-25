@@ -157,7 +157,8 @@ test('invalid agent code and empty message are rejected before anything else', a
   const mock = mockSupabase();
   assert.equal((await handler(request({ agent: 'Prompt!', message: 'halo' }))).status, 400);
   assert.equal((await handler(request({ agent: 'prompt', message: '   ' }))).status, 400);
-  assert.equal(mock.calls.length, 2, 'hanya panggilan auth yang boleh terjadi');
+  assert.equal(mock.calls.length, 4, 'hanya auth + cek status akun yang boleh terjadi');
+  assert.ok(mock.calls.every((call) => call.includes('/auth/v1/user') || call.includes('/rest/v1/profiles')));
 });
 
 test('feature flag, unknown agent, disabled toggle and staff-only gate', async () => {

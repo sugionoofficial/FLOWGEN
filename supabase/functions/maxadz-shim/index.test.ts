@@ -23,6 +23,7 @@ assert.ok(handler, "Deno.serve harus terpanggil saat modul dimuat");
 let fetchCount: number;
 let upstream: () => Response;
 let lastTarget = "";
+let accountStatus = "active";
 const RATE_MSG = "MaxAdz sedang membatasi permintaan (rate limit). Tunggu ±1 menit, lalu coba lagi.";
 
 const call = (body: Record<string, unknown>): Promise<Response> =>
@@ -39,10 +40,16 @@ const rateLimited = (status = 429) =>
 
 beforeEach(() => {
   fetchCount = 0;
+  accountStatus = "active";
   upstream = () => payload({ ok: true });
   globalThis.fetch = (async (input: any) => {
+    const path = new URL(String(input)).pathname;
+    // Shim kini memverifikasi JWT + status akun sebelum cache/forward;
+    // panggilan auth/status itu tidak dihitung sebagai panggilan upstream.
+    if (path === "/auth/v1/user") return Response.json({ id: "user-1" });
+    if (path === "/rest/v1/profiles") return Response.json([{ status: accountStatus }]);
     fetchCount++;
-    lastTarget = new URL(String(input)).pathname;
+    lastTarget = path;
     return upstream();
   }) as any;
 });
@@ -195,4 +202,28 @@ test("account list and other admin actions still route to existing admin functio
   assert.equal(lastTarget, "/functions/v1/maxadz-admin");
   await call({ action: "set_active", id: 803, active: true });
   assert.equal(lastTarget, "/functions/v1/maxadz-admin");
+});
+
+test("tanpa token valid ditolak 401 sebelum cache/forward", async () => {
+  const res = await handler!(
+    new Request("https://database.test/functions/v1/maxadz", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "options" }),
+    }),
+  );
+  assert.equal(res.status, 401);
+  assert.equal(fetchCount, 0, "tidak boleh menyentuh fungsi tujuan");
+});
+
+test("akun banned ditolak 403 account_not_active, cache tidak disajikan", async () => {
+  // Isi cache dulu sebagai user aktif.
+  const warm = await call({ action: "template_categories" });
+  assert.equal(warm.status, 200);
+  assert.equal(fetchCount, 1);
+  accountStatus = "banned";
+  const res = await call({ action: "template_categories" });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "account_not_active");
+  assert.equal(fetchCount, 1, "cache segar tidak boleh disajikan ke akun banned");
 });

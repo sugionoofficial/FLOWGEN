@@ -70,7 +70,7 @@ data class UserProfile(
         get() = role.lowercase() in setOf("owner", "admin")
 
     val isBlocked: Boolean
-        get() = userStatus == "suspended" || userStatus == "banned"
+        get() = AccountAccessPolicy.isBlockedStatus(userStatus)
 }
 
 object ProfileRepository {

@@ -25,7 +25,7 @@ test('missing/expired sessions never reach provider secrets', async () => {
  assert.equal((await handler(request({}))).status, 401);
 });
 test('rejects oversized and invalid chunks before provider calls', async () => {
- globalThis.fetch = (async (input: any) => { assert.equal(new URL(String(input)).pathname, '/auth/v1/user'); return Response.json({ id: 'free-user' }); }) as typeof fetch;
+ globalThis.fetch = (async (input: any) => { const path = new URL(String(input)).pathname; assert.ok(path === '/auth/v1/user' || path === '/rest/v1/profiles'); return path === '/auth/v1/user' ? Response.json({ id: 'free-user' }) : Response.json([{ status: 'active' }]); }) as typeof fetch;
  for (const body of [{ audio: 'YQ==', duration_ms: 30001 }, { audio: 'https://evil.test', duration_ms: 1000 }, { audio: 'a'.repeat(2000001), duration_ms: 1000 }]) {
   assert.equal((await handler(request(body))).status, 400);
  }
@@ -35,6 +35,7 @@ function mockProvider(result: unknown, active = true, status = 200) {
  globalThis.fetch = (async (input: any, init: any) => {
   const u = new URL(String(input)); paths.push(u.pathname);
   if (u.pathname === '/auth/v1/user') return Response.json({ id: 'free-user' });
+  if (u.pathname === '/rest/v1/profiles') return Response.json([{ status: 'active' }]);
   if (u.pathname === '/rest/v1/providers') return Response.json([{ id: 'provider', is_active: active, config: { account_id: 'test-account' } }]);
   if (u.pathname === '/rest/v1/provider_secrets') return Response.json([{ api_token: 'test-only' }]);
   assert.equal(u.hostname, 'api.cloudflare.com');
@@ -49,12 +50,12 @@ test('signed-in free user transcribes supplied audio, no subscription or storage
  const response = await handler(request({ audio: 'YQ==', duration_ms: 2000 }));
  assert.equal(response.status, 200);
  assert.deepEqual((await response.json()).subtitles, [{ start_ms: 100, end_ms: 1200, text: 'Ucapan asli' }]);
- assert.equal(paths.length, 4);
+ assert.equal(paths.length, 5); // auth + status akun + providers + secrets + ASR
 });
 test('provider OFF stops before secrets/ASR', async () => {
  const paths = mockProvider({}, false);
  assert.equal((await handler(request({ audio: 'YQ==', duration_ms: 1000 }))).status, 503);
- assert.equal(paths.length, 2);
+ assert.equal(paths.length, 3); // auth + status akun + providers
 });
 test('silence yields empty cues; text without timestamps is never invented into subtitles', async () => {
  mockProvider({ text: '', segments: [] });

@@ -1,11 +1,11 @@
 {
-  "versionCode": 212,
-  "versionName": "0.5.99",
+  "versionCode": 213,
+  "versionName": "0.5.100",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "PENTING — kunci keamanan baru: versi 0.5.99 memakai kunci penandatangan baru demi keamanan, jadi update langsung dari versi lama TIDAK bisa terpasang. Pengguna lama WAJIB uninstall FLOWGEN versi lama dulu, lalu unduh dan install APK terbaru dari https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.99 . Data akun dan langganan aman tersimpan di server — setelah install, cukup login ulang.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.99/flowgen-0.5.99.apk",
-  "sha256": "faeff6a87e696c4dce0dd6ec102cee87da6a4ad4069193a3ac6d0ece2aacc2f0",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.99",
+  "releaseNotes": "Keamanan akun: penegakan suspend/ban kini berlaku di aplikasi — akun yang ditangguhkan, diblokir, atau dihapus admin akan melihat layar pembatasan sampai diaktifkan kembali. Perlindungan Owner juga diperkuat: akun Owner hanya bisa diubah oleh Owner lain, dan hanya Owner yang bisa memberi role Owner. Pengguna biasa tidak perlu melakukan tindakan apa pun selain memperbarui aplikasi seperti biasa.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.100/flowgen-0.5.100.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.100",
   "updatedAt": "2026-12-25T06:49:23Z"
 }

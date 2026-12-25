@@ -1,4 +1,5 @@
 // Spoken subtitles only: never manufacture speech from visual captions.
+import { assertAccountActive } from "../_shared/account-status.ts";
 const url = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secrets = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publicKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -71,7 +72,10 @@ Deno.serve(async (req: Request) => {
     const auth = req.headers.get("authorization") ?? "";
     if (!auth.startsWith("Bearer ")) return json({ error: "Login diperlukan." }, 401);
     const user = await fetch(`${url}/auth/v1/user`, { headers: { apikey: anon || key, Authorization: auth } });
-    if (!user.ok || !(await user.json())?.id) return json({ error: "Sesi login tidak valid." }, 401);
+    const userId = user.ok ? String((await user.json().catch(() => null))?.id ?? "") : "";
+    if (!userId) return json({ error: "Sesi login tidak valid." }, 401);
+    const blocked = await assertAccountActive(url, key, userId, json);
+    if (blocked) return blocked;
     // Each request contains at most one 30-second MP3 chunk. No audio is persisted.
     if (Number(req.headers.get("content-length")) > 2_100_000) return json({ error: "Audio terlalu besar." }, 413);
     const body = await req.json();

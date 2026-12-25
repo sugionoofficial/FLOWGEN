@@ -7,6 +7,8 @@
 // Format TANPA url langsung (signature cipher) dilewati — klien ANDROID/IOS InnerTube
 // yang dipakai di sini menerbitkan URL langsung untuk sebagian besar video publik.
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -126,8 +128,13 @@ Deno.serve(async (req: Request) => {
     const supa = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
     const keys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
     const anon = keys.default ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+    const serviceKey: string = secretKeys.default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const user = await fetch(`${supa}/auth/v1/user`, { headers: { apikey: anon, Authorization: auth } });
-    if (!user.ok || !(await user.json())?.id) return json({ error: "Sesi login tidak valid." }, 401);
+    const userId = user.ok ? String((await user.json().catch(() => null))?.id ?? "") : "";
+    if (!userId) return json({ error: "Sesi login tidak valid." }, 401);
+    const blocked = await assertAccountActive(supa, serviceKey, userId, json);
+    if (blocked) return blocked;
 
     const body = await req.json().catch(() => null);
     const videoId = extractVideoId((body ?? {}).url);

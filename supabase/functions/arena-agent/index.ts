@@ -10,6 +10,8 @@
 //   * agent tidak pernah mengeksekusi apa pun: hasilnya teks/draf yang dipakai
 //     pengguna dari layar aslinya.
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publicKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -197,6 +199,8 @@ Deno.serve(async (req: Request) => {
     const user = await session.json().catch(() => ({}));
     const userId = String((user as Record<string, unknown>)?.id ?? "");
     if (!userId) return json({ error: "Sesi login tidak valid." }, 401);
+    const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, userId, json);
+    if (blocked) return blocked;
 
     const body = await req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return json({ error: "Body JSON tidak valid." }, 400);

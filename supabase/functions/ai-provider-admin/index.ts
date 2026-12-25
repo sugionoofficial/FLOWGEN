@@ -9,6 +9,8 @@
 // API token hanya disimpan di public.provider_secrets (tanpa akses klien) dan
 // hanya dibaca di sini / di fungsi metadata-scan memakai service role.
 
+import { assertAccountActive } from "../_shared/account-status.ts";
+
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
 const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
@@ -75,6 +77,8 @@ async function requireStaff(req: Request): Promise<{ id: string } | Response> {
   if (!userRes.ok) return json({ error: "Sesi login tidak valid." }, 401);
   const user = await userRes.json() as { id?: string };
   if (!user?.id) return json({ error: "Sesi login tidak valid." }, 401);
+  const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, user.id, json);
+  if (blocked) return blocked;
   const roles = await restJson<Array<{ role: string }>>(
     `user_roles?select=role&user_id=eq.${encodeURIComponent(user.id)}&role=in.(admin,owner)&limit=1`,
   );

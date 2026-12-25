@@ -8,6 +8,8 @@
 // App (versi rilis) memanggil satu URL `functions/v1/maxadz`; pemisahan fungsi
 // di server tidak boleh mengubah kontrak itu. Body + header Authorization
 // diteruskan apa adanya supaya verifikasi JWT tetap dilakukan fungsi tujuan.
+// Shim sendiri juga memverifikasi JWT + status akun sebelum menyajikan
+// cache atau meneruskan, supaya akun banned tidak menerima data cache.
 //
 // Anti-rate-limit — menanggapi keluhan "terlalu banyak permintaan" dari MaxAdz:
 //   • action `list` (riwayat History) di-cache60 detik per kunci, `options` &
@@ -18,6 +20,8 @@
 //   • action ber-cache menyajikan cache terakhir selama cooldown
 //   • action gen (submit/status/records/estimate) selalu diteruskan apa
 //     adanya — polling status tidak boleh ditahan cache
+
+import { assertAccountActive } from "../_shared/account-status.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -92,8 +96,9 @@ function isRateLimited(status: number, text: string): boolean {
   );
 }
 
-function cacheKey(action: string, body: Record<string, unknown>): string {
-  return action + "\n" + JSON.stringify(body);
+function cacheKey(userId: string, action: string, body: Record<string, unknown>): string {
+  // Per user: respons cache (mis. list/points) tidak boleh bocor ke akun lain.
+  return userId + "\n" + action + "\n" + JSON.stringify(body);
 }
 
 function readCache(
@@ -139,11 +144,26 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Body JSON tidak valid." }, 400);
   }
 
+  // Verifikasi JWT + status akun SEBELUM cache/forward: shim tidak boleh
+  // menyajikan data apa pun ke sesi tidak valid atau akun non-aktif,
+  // termasuk dari cache. Fungsi tujuan tetap memverifikasi ulang.
+  const auth = req.headers.get("authorization") ?? "";
+  if (!auth.toLowerCase().startsWith("bearer ")) return json({ error: "Login diperlukan." }, 401);
+  const session = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: anonKey || serviceKey, Authorization: auth },
+  }).catch(() => null);
+  if (!session?.ok) return json({ error: "Sesi login tidak valid." }, 401);
+  const user = await session.json().catch(() => null) as { id?: string } | null;
+  const userId = String(user?.id ?? "");
+  if (!userId) return json({ error: "Sesi login tidak valid." }, 401);
+  const blocked = await assertAccountActive(SUPABASE_URL, serviceKey, userId, json);
+  if (blocked) return blocked;
+
   const action = String(body?.action ?? "");
   const target = targetFor(action);
   const handlesProviderRateLimit = RATE_LIMIT_ACTIONS.has(action);
   const policy = CACHE_POLICY[action];
-  const key = policy ? cacheKey(action, body) : "";
+  const key = policy ? cacheKey(userId, action, body) : "";
   const cooldownKey = action === "balance" ? `balance:${body.id ?? "all"}` : action;
 
   if (handlesProviderRateLimit) {
