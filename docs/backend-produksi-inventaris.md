@@ -74,8 +74,15 @@ di skema `private` (tidak terjangkau PostgREST). RPC internal
 - Email signup aktif, **konfirmasi email mati** (`mailer_autoconfirm = true`):
   siapa pun bisa daftar dengan email apa pun tanpa membuktikan kepemilikan.
 - Anonymous sign-in mati. JWT 3600 detik. Captcha mati.
-- `site_url` masih `http://localhost:3000`; redirect allow-list hanya
-  `flowgen://auth` (custom scheme).
+- `site_url` = `https://github.com/sugionoofficial/FLOWGEN` (sejak
+  2026-12-26; sebelumnya `http://localhost:3000`); redirect allow-list
+  hanya `flowgen://auth` (custom scheme), yang dipakai eksplisit oleh
+  alur reset password aplikasi.
+- Password minimum 6 (selaras validasi aplikasi); proteksi password
+  bocor (HIBP) tidak tersedia di plan saat ini (butuh Pro).
+- Konfirmasi email/captcha tetap mati per 2026-12-26: aplikasi belum
+  menangani email belum terkonfirmasi/kirim ulang/captcha token, jadi
+  menyalakannya butuh rilis aplikasi lebih dulu (keputusan pemilik).
 
 ## Pembaruan 2026-12-25: cek ban dipasang + ter-deploy
 
