@@ -412,9 +412,9 @@ jobs:
           FLOWGEN_SUPABASE_PUBLISHABLE_KEY=sb_publishable_IItLu3syRLUL_PAGapdt2A_mT6N4_7l
           EOF
 
-      # Repository secrets take precedence when present; otherwise the
-      # committed .github/signing material is used so release APKs always
-      # share one stable signing key (required for in-app OTA updates).
+      # Release signing is fail-closed: the repository secrets are the
+      # only signing material. The previously committed keystore was
+      # leaked and rotated out; never reintroduce a committed fallback.
       - name: Configure release signing
         shell: bash
         env:
@@ -423,21 +423,18 @@ jobs:
           KS_ALIAS: ${{ secrets.FLOWGEN_KEY_ALIAS }}
           KS_KEY_PASSWORD: ${{ secrets.FLOWGEN_KEY_PASSWORD }}
         run: |
-          if [ -n "$KS_B64" ]; then
-            printf '%s' "$KS_B64" | base64 -d > flowgen-release.p12
-            cat > keystore.properties <<EOF
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASSWORD" ] || [ -z "$KS_ALIAS" ] || [ -z "$KS_KEY_PASSWORD" ]; then
+            echo "::error::FLOWGEN signing secrets are missing; refusing to build a release APK."
+            exit 1
+          fi
+          printf '%s' "$KS_B64" | base64 -d > flowgen-release.p12
+          cat > keystore.properties <<EOF
           storeFile=flowgen-release.p12
           storePassword=$KS_PASSWORD
           keyAlias=$KS_ALIAS
           keyPassword=$KS_KEY_PASSWORD
           EOF
-            echo "Using repository-secret signing key."
-          else
-            cp .github/signing/flowgen-release.p12 flowgen-release.p12
-            sed 's|storeFile=.github/signing/flowgen-release.p12|storeFile=flowgen-release.p12|' \
-              .github/signing/keystore.properties > keystore.properties
-            echo "Using committed fallback signing key."
-          fi
+          echo "Using repository-secret signing key."
           cat keystore.properties | sed 's/Password=.*/Password=***/'
 
       - name: Compile release APK
