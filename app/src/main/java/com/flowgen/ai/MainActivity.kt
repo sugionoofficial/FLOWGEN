@@ -144,6 +144,7 @@ private val Muted = Color(0xFF96969F)
 
 class MainActivity : ComponentActivity() {
     private var recoveryAccessToken by mutableStateOf<String?>(null)
+    private var authNotice by mutableStateOf<String?>(null)
     /** True while the app is in the foreground — drives the in-app update check. */
     private var appResumed by mutableStateOf(false)
 
@@ -159,7 +160,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        recoveryAccessToken = extractRecoveryToken(intent)
+        handleAuthIntent(intent)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
                 FlowGenRoot(
                     appResumed = appResumed,
                     recoveryAccessToken = recoveryAccessToken,
+                    authNotice = authNotice,
                     onRecoveryComplete = { recoveryAccessToken = null },
                     onOpenGoogleFlow = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://flow.google.com/")))
@@ -219,16 +221,27 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractRecoveryToken(intent)?.let { recoveryAccessToken = it }
+        handleAuthIntent(intent)
     }
 
-    private fun extractRecoveryToken(intent: Intent?): String? {
-        val uri = intent?.data ?: return null
-        if (uri.scheme != "flowgen" || uri.host != "auth") return null
-        val fragment = uri.fragment.orEmpty()
-        val fragmentUri = Uri.parse("https://flowgen.invalid/?$fragment")
-        return fragmentUri.getQueryParameter("access_token")
+    /**
+     * Tautan email Supabase mendarat di flowgen://auth#access_token=...&type=...
+     * type=recovery membuka layar reset password; type=signup/email berarti
+     * email baru saja terkonfirmasi — arahkan ke login dengan pesan jelas.
+     */
+    private fun handleAuthIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "flowgen" || uri.host != "auth") return
+        val fragmentUri = Uri.parse("https://flowgen.invalid/?${uri.fragment.orEmpty()}")
+        val type = fragmentUri.getQueryParameter("type") ?: uri.getQueryParameter("type")
+        val token = fragmentUri.getQueryParameter("access_token")
             ?: uri.getQueryParameter("access_token")
+        when (type) {
+            "recovery" -> if (!token.isNullOrBlank()) recoveryAccessToken = token
+            "signup", "email", "email_change" ->
+                authNotice = "Email berhasil terkonfirmasi. Silakan login dengan akun Anda."
+            else -> if (!token.isNullOrBlank()) recoveryAccessToken = token
+        }
     }
 }
 
@@ -236,6 +249,7 @@ class MainActivity : ComponentActivity() {
 private fun FlowGenRoot(
     appResumed: Boolean,
     recoveryAccessToken: String?,
+    authNotice: String?,
     onRecoveryComplete: () -> Unit,
     onOpenGoogleFlow: () -> Unit,
     onStartGoogleFlowGeneration: (String, String) -> Unit,
@@ -390,6 +404,7 @@ private fun FlowGenRoot(
                 )
         } else {
             AuthScreen(
+                initialMessage = authNotice.orEmpty(),
                 onAuthenticated = {
                     runCatching { ProfileRepository.load() }
                         .onSuccess { profile = it; accountError = null }
@@ -610,7 +625,7 @@ private fun ResetPasswordScreen(accessToken: String, onComplete: () -> Unit) {
                 Button(
                     onClick = {
                         when {
-                            password.length < 6 -> { message = "Password minimal 6 karakter."; isError = true }
+                            password.length < AuthRepository.MIN_PASSWORD_LENGTH -> { message = "Password minimal ${AuthRepository.MIN_PASSWORD_LENGTH} karakter."; isError = true }
                             password != confirmation -> { message = "Konfirmasi password tidak sama."; isError = true }
                             else -> scope.launch {
                                 busy = true
@@ -753,7 +768,7 @@ private fun BlockedAccountScreen(
 }
 
 @Composable
-private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
+private fun AuthScreen(initialMessage: String = "", onAuthenticated: suspend () -> Unit) {
     var isRegister by remember { mutableStateOf(false) }
     var isForgotPassword by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
@@ -762,7 +777,8 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
     var passwordVisible by remember { mutableStateOf(false) }
     var confirmPasswordVisible by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf(initialMessage) }
+    var pendingConfirmationEmail by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -830,7 +846,7 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                 Text(
                     when {
                         isForgotPassword -> "Masukkan email akun Anda. Kami akan mengirim tautan pemulihan."
-                        isRegister -> "Daftar langsung aktif — tanpa verifikasi email. Akun gratis dibatasi: 1 akun Google dan fitur premium terkunci."
+                        isRegister -> "Buat akun gratis. Bila diminta, konfirmasi email lewat tautan yang kami kirim ke inbox Anda."
                         else -> "Login untuk melanjutkan ke workspace FLOWGEN."
                     },
                     color = Color(0xFFB8B8C2),
@@ -857,7 +873,7 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                         onValueChange = { password = it; message = "" },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Password") },
-                        placeholder = { Text("Minimal 6 karakter") },
+                        placeholder = { Text(if (isRegister) "Minimal 8 karakter" else "Password Anda") },
                         singleLine = true,
                         enabled = !busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -931,8 +947,8 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                                     busy = false
                                 }
                             }
-                        } else if (password.length < 6) {
-                            message = "Password minimal 6 karakter."
+                        } else if (isRegister && password.length < AuthRepository.MIN_PASSWORD_LENGTH) {
+                            message = "Password minimal ${AuthRepository.MIN_PASSWORD_LENGTH} karakter."
                             messageIsError = true
                         } else if (isRegister && password != confirmPassword) {
                             message = "Konfirmasi password tidak sama."
@@ -942,10 +958,18 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                                 busy = true
                                 try {
                                     if (isRegister) {
-                                        AuthRepository.signUp(cleanEmail, password)
-                                        // Konfirmasi email dimatikan di server (mailer_autoconfirm),
-                                        // jadi akun langsung aktif setelah daftar — tanpa cek inbox.
-                                        message = "Registrasi berhasil. Akun langsung aktif — silakan login."
+                                        val needsConfirmation =
+                                            AuthRepository.signUp(cleanEmail, password)
+                                        if (needsConfirmation) {
+                                            // Konfirmasi email aktif di server: belum ada sesi
+                                            // sampai tautan di inbox diklik.
+                                            pendingConfirmationEmail = cleanEmail
+                                            message = "Registrasi berhasil. Periksa inbox (atau folder spam) " +
+                                                "$cleanEmail dan klik tautan konfirmasi, lalu login."
+                                        } else {
+                                            pendingConfirmationEmail = null
+                                            message = "Registrasi berhasil. Akun langsung aktif — silakan login."
+                                        }
                                         messageIsError = false
                                         isRegister = false
                                         password = ""
@@ -955,7 +979,13 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                                         onAuthenticated()
                                     }
                                 } catch (error: Throwable) {
-                                    message = error.message ?: "Autentikasi gagal. Periksa email dan password."
+                                    if (!isRegister && AuthRepository.isEmailNotConfirmed(error)) {
+                                        pendingConfirmationEmail = cleanEmail
+                                        message = "Email Anda belum terkonfirmasi. Klik tautan konfirmasi " +
+                                            "di inbox $cleanEmail, atau kirim ulang email konfirmasi di bawah."
+                                    } else {
+                                        message = error.message ?: "Autentikasi gagal. Periksa email dan password."
+                                    }
                                     messageIsError = true
                                 } finally {
                                     busy = false
@@ -993,6 +1023,31 @@ private fun AuthScreen(onAuthenticated: suspend () -> Unit) {
                         fontSize = 12.sp,
                         lineHeight = 18.sp
                     )
+                }
+
+                pendingConfirmationEmail?.let { pendingEmail ->
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    AuthRepository.resendConfirmationEmail(pendingEmail)
+                                    message = "Email konfirmasi dikirim ulang ke $pendingEmail. " +
+                                        "Periksa inbox atau folder spam."
+                                    messageIsError = false
+                                } catch (error: Throwable) {
+                                    message = error.message ?: "Tidak dapat mengirim ulang email konfirmasi."
+                                    messageIsError = true
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text("Kirim ulang email konfirmasi", color = Accent, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
                 if (!AuthRepository.isConfigured()) {
