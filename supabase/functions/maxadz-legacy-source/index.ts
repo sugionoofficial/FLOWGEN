@@ -72,6 +72,10 @@
 // service role) dan tidak pernah dikirim ke HP.
 
 import { fitParams } from "../_shared/maxadz-params.ts";
+import {
+  encryptedMaxAdzPasswordFields,
+  resolveMaxAdzPassword,
+} from "../_shared/maxadz-password.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -155,7 +159,8 @@ async function requireUser(req: Request): Promise<Caller | Response> {
 
 // -------------------------------------------------------------- MaxAdz API --
 type MxAccount = {
-  id: number; label: string; email: string; password: string;
+  id: number; label: string; email: string; password?: string | null;
+  password_encrypted?: string | null;
   access_token: string | null; refresh_token: string | null;
   token_expires_at: string | null;
   points: number | null; status: string; is_active: boolean;
@@ -271,7 +276,7 @@ async function ensureToken(acc: MxAccount, forceRefresh = false): Promise<string
       }
     } catch { /* jatuh ke login email di bawah */ }
   }
-  const login = await mxLogin(fresh.email, fresh.password);
+  const login = await mxLogin(fresh.email, await resolveMaxAdzPassword(fresh));
   await saveTokens(fresh.id, login);
   return String(login.accessToken);
 }
@@ -365,7 +370,7 @@ async function adminCreate(body: Record<string, unknown>): Promise<unknown> {
   }
   const expiresIn = typeof login.expiresIn === "number" ? login.expiresIn : 0;
   const rows = await insert<MxAccount>("maxadz_accounts", {
-    label, email, password, status: "active", is_active: true,
+    label, email, ...(await encryptedMaxAdzPasswordFields(password)), status: "active", is_active: true,
     access_token: String(login.accessToken ?? ""),
     refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
     token_expires_at: new Date(Date.now() + (expiresIn > 0 ? expiresIn * 1000 : 20 * 60 * 1000)).toISOString(),
@@ -431,7 +436,7 @@ async function adminSaveSession(body: Record<string, unknown>): Promise<unknown>
     return { id, points: validPoints ?? null, updated: true };
   }
   const rows = await insert<MxAccount>("maxadz_accounts", {
-    label, email, password: "",
+    label, email, password_encrypted: "", password_fingerprint: "",
     access_token: accessToken, refresh_token: refreshToken,
     token_expires_at: tokenExpires,
     ...(validPoints !== undefined ? { points: validPoints } : {}),

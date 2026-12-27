@@ -3,6 +3,7 @@
 import { generationParams } from "../_shared/maxadz-params.ts";
 
 import { assertAccountActive } from "../_shared/account-status.ts";
+import { resolveMaxAdzPassword } from "../_shared/maxadz-password.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -81,7 +82,8 @@ async function requireUser(req: Request): Promise<Caller | Response> {
 
 // -------------------------------------------------------------- MaxAdz API --
 type MxAccount = {
-  id: number; label: string; email: string; password: string;
+  id: number; label: string; email: string; password?: string | null;
+  password_encrypted?: string | null;
   access_token: string | null; refresh_token: string | null;
   token_expires_at: string | null;
   points: number | null; status: string; is_active: boolean;
@@ -200,7 +202,7 @@ async function ensureToken(acc: MxAccount, forceRefresh = false): Promise<string
       }
     } catch { /* jatuh ke login email di bawah */ }
   }
-  const login = await mxLogin(fresh.email, fresh.password);
+  const login = await mxLogin(fresh.email, await resolveMaxAdzPassword(fresh));
   await saveTokens(fresh.id, login);
   return String(login.accessToken);
 }

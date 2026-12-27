@@ -1,6 +1,7 @@
 // Staff-only MaxAdz balance refresh. A balance check must never clear a held
 // submit or overwrite its warning; only the explicit recovery action may do so.
 import { assertAccountActive } from "../_shared/account-status.ts";
+import { resolveMaxAdzPassword } from "../_shared/maxadz-password.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -8,7 +9,7 @@ const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? 
 const serviceKey = secretKeys.default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const anonKey = publishableKeys.default ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const MX = "https://maxadz.com/api";
-const ACCOUNT_FIELDS = "id,label,email,password,access_token,refresh_token,token_expires_at,status,is_active";
+const ACCOUNT_FIELDS = "id,label,email,password_encrypted,access_token,refresh_token,token_expires_at,status,is_active";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -20,7 +21,7 @@ class HttpError extends Error {
   constructor(message: string, status = 502) { super(message); this.status = status; }
 }
 type Account = {
-  id: number; label: string; email: string; password: string | null;
+  id: number; label: string; email: string; password_encrypted: string | null;
   access_token: string | null; refresh_token: string | null; token_expires_at: string | null;
   status: string; is_active: boolean;
 };
@@ -93,16 +94,17 @@ async function saveTokens(id: number, data: Record<string, unknown>, previousRef
 async function token(acc: Account, force = false): Promise<string> {
   const fresh = (await rest<Account[]>(`maxadz_accounts?select=${ACCOUNT_FIELDS}&id=eq.${acc.id}&limit=1`))?.[0] ?? acc;
   const expiry = Date.parse(fresh.token_expires_at ?? "") || 0;
-  if (!force && fresh.access_token && (expiry > Date.now() + 60_000 || !expiry || (!fresh.refresh_token && !fresh.password))) return fresh.access_token;
+  if (!force && fresh.access_token && (expiry > Date.now() + 60_000 || !expiry || (!fresh.refresh_token && !fresh.password_encrypted))) return fresh.access_token;
   if (fresh.refresh_token) {
     try {
       const data = await mx("/auth/refresh", { method: "POST", body: { refreshToken: fresh.refresh_token }, timeout: 30_000 }) as Record<string, unknown> | null;
       if (data && typeof data.accessToken === "string" && data.accessToken) { await saveTokens(fresh.id, data, fresh.refresh_token); return data.accessToken; }
     } catch (e) { if (e instanceof HttpError && e.status === 429) throw e; }
   }
-  if (!fresh.password) throw new HttpError("Sesi MaxAdz kedaluwarsa. Login ulang akun ini di situs MaxAdz.", 401);
+  const password = await resolveMaxAdzPassword(fresh);
+  if (!password) throw new HttpError("Sesi MaxAdz kedaluwarsa. Login ulang akun ini di situs MaxAdz.", 401);
   try {
-    const data = await mx("/auth/email/login", { method: "POST", body: { email: fresh.email, password: fresh.password }, timeout: 30_000 }) as Record<string, unknown> | null;
+    const data = await mx("/auth/email/login", { method: "POST", body: { email: fresh.email, password }, timeout: 30_000 }) as Record<string, unknown> | null;
     if (!data || typeof data.accessToken !== "string" || !data.accessToken) throw new HttpError("Login MaxAdz gagal. Periksa email dan password akun.", 401);
     await saveTokens(fresh.id, data, fresh.refresh_token);
     return data.accessToken;

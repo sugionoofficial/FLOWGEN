@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 type Handler = (req: Request) => Promise<Response>;
 let handler: Handler | null = null;
 const proxyCalls: Array<Record<string, unknown>> = [];
+const accountInserts: Array<Record<string, unknown>> = [];
 
 (globalThis as any).Deno = {
   env: {
@@ -24,6 +25,9 @@ const proxyCalls: Array<Record<string, unknown>> = [];
         SUPABASE_URL: "https://db.test",
         SUPABASE_SECRET_KEYS: JSON.stringify({ default: "svc" }),
         SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: "anon" }),
+        MAXADZ_PASSWORD_ENCRYPTION_KEY: btoa(
+          String.fromCharCode(...new Uint8Array(32).fill(7)),
+        ),
       })[name],
   },
   serve: (h: Handler) => {
@@ -51,7 +55,20 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return Response.json(staff ? [{ role: "admin" }] : []);
   }
   if (url.pathname === "/rest/v1/subscriptions") return Response.json([]);
-  if (url.pathname === "/rest/v1/maxadz_accounts") return Response.json([]);
+  if (url.pathname === "/rest/v1/maxadz_accounts") {
+    if (init.method === "POST") {
+      accountInserts.push(JSON.parse(String(init.body ?? "{}")));
+      return Response.json([{ id: 1 }]);
+    }
+    if (init.method === "PATCH") return new Response(null, { status: 204 });
+    return Response.json([]);
+  }
+  if (url.hostname === "maxadz.com" && url.pathname === "/api/auth/email/login") {
+    return Response.json({ code: 0, data: { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", expiresIn: 3600 } });
+  }
+  if (url.hostname === "maxadz.com" && url.pathname === "/api/points/balance") {
+    return Response.json({ code: 0, data: { balance: 100 } });
+  }
   if (url.pathname === "/functions/v1/maxadz") {
     proxyCalls.push(JSON.parse(String(init.body ?? "{}")));
     return Response.json({ proxied: true });
@@ -140,4 +157,20 @@ test("akun banned tetap ditolak sebelum gerbang staff", async () => {
   const res = await call("banned-token", { action: "accounts" });
   assert.equal(res.status, 403);
   assert.deepEqual(res.body, { error: "account_not_active" });
+});
+
+test("create menyimpan password terenkripsi, bukan plaintext", async () => {
+  const res = await call("staff-token", {
+    action: "create",
+    label: "Pool 1",
+    email: "pool1@example.test",
+    password: "synthetic-pool-password",
+  });
+  assert.equal(res.status, 200);
+  assert.equal(accountInserts.length, 1);
+  const row = accountInserts[0];
+  assert.equal("password" in row, false);
+  assert.match(String(row.password_encrypted), /^enc:v1:/);
+  assert.ok(!String(row.password_encrypted).includes("synthetic-pool-password"));
+  assert.match(String(row.password_fingerprint), /^[0-9a-f]{64}$/);
 });
