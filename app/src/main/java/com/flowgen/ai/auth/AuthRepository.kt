@@ -24,6 +24,10 @@ import org.json.JSONObject
  * Never place the service_role key in this project.
  */
 object AuthRepository {
+    /** Selaras rencana server: password baru minimal 8 karakter. */
+    const val MIN_PASSWORD_LENGTH = 8
+    const val AUTH_REDIRECT = "flowgen://auth"
+
     private val configured: Boolean
         get() = BuildConfig.SUPABASE_URL.isNotBlank() &&
             BuildConfig.SUPABASE_PUBLISHABLE_KEY.isNotBlank()
@@ -62,12 +66,47 @@ object AuthRepository {
         }
     }
 
-    suspend fun signUp(email: String, password: String) {
+    /**
+     * Daftar akun baru. Mengembalikan true bila akun menunggu konfirmasi
+     * email (server autoconfirm mati, belum ada sesi), false bila akun
+     * langsung aktif dan sesi sudah terbentuk (autoconfirm masih menyala).
+     */
+    suspend fun signUp(email: String, password: String): Boolean {
         requireConfigured()
-        client.auth.signUpWith(Email) {
+        require(password.length >= MIN_PASSWORD_LENGTH) {
+            "Password minimal $MIN_PASSWORD_LENGTH karakter."
+        }
+        val user = client.auth.signUpWith(Email, redirectUrl = AUTH_REDIRECT) {
             this.email = email.trim()
             this.password = password
         }
+        return user != null
+    }
+
+    /** Kirim ulang email konfirmasi pendaftaran. */
+    suspend fun resendConfirmationEmail(email: String) {
+        requireConfigured()
+        require(email.isNotBlank()) { "Alamat email wajib diisi." }
+        val response = recoveryHttpClient.post(
+            "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/resend?redirect_to=${android.net.Uri.encode(AUTH_REDIRECT)}"
+        ) {
+            header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            contentType(ContentType.Application.Json)
+            setBody("""{"type":"signup","email":${JSONObject.quote(email.trim())}}""")
+        }
+        check(response.status.isSuccess()) {
+            val detail = response.bodyAsText().take(300)
+            "Kirim ulang email konfirmasi gagal (${response.status.value}): $detail"
+        }
+    }
+
+    /** True bila error login disebabkan email yang belum terkonfirmasi. */
+    fun isEmailNotConfirmed(error: Throwable): Boolean {
+        val text = generateSequence(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+            .lowercase()
+        return "email not confirmed" in text || "email_not_confirmed" in text
     }
 
     private val recoveryHttpClient by lazy { HttpClient(Android) }
@@ -94,7 +133,7 @@ object AuthRepository {
     suspend fun updatePassword(accessToken: String, newPassword: String) {
         requireConfigured()
         require(accessToken.isNotBlank()) { "Token pemulihan tidak valid atau sudah kedaluwarsa." }
-        require(newPassword.length >= 6) { "Password minimal 6 karakter." }
+        require(newPassword.length >= MIN_PASSWORD_LENGTH) { "Password minimal $MIN_PASSWORD_LENGTH karakter." }
 
         val response = recoveryHttpClient.put(
             "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/user"
