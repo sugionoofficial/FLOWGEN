@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Keamanan akun: aplikasi kini mendukung konfirmasi email saat pendaftaran — pendaftar baru mungkin diminta mengklik tautan konfirmasi di inbox sebelum login, dan tersedia tombol kirim ulang email konfirmasi. Password baru minimal 8 karakter. Pengguna lama tidak terpengaruh dan tetap bisa login seperti biasa.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.101/flowgen-0.5.101.apk",
-  "sha256": "",
+  "sha256": "c2ecdc2ba8ee449cba29ff552e1cfbec244c30d25e79431a331695cd3e424253",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.101",
-  "updatedAt": "2026-12-25T09:28:08Z"
+  "updatedAt": "2026-12-27T12:13:52Z"
 }
