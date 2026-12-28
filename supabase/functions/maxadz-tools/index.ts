@@ -11,6 +11,11 @@
 
 import { assertAccountActive } from "../_shared/account-status.ts";
 import { resolveMaxAdzPassword } from "../_shared/maxadz-password.ts";
+import {
+  encryptedMaxAdzTokenFields,
+  resolveMaxAdzAccessToken,
+  resolveMaxAdzRefreshToken,
+} from "../_shared/maxadz-token.ts";
 
 var M = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, ""),
   j = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"),
@@ -175,8 +180,10 @@ async function H(e, t) {
 async function B(e, t) {
   let n = typeof t.expiresIn == "number" ? t.expiresIn : 0;
   await A("maxadz_accounts", `id=eq.${e}`, {
-    access_token: String(t.accessToken ?? ""),
-    refresh_token: typeof t.refreshToken == "string" ? t.refreshToken : null,
+    ...(await encryptedMaxAdzTokenFields(
+      String(t.accessToken ?? ""),
+      typeof t.refreshToken == "string" ? t.refreshToken : null,
+    )),
     token_expires_at: new Date(
       Date.now() + (n > 0 ? n * 1e3 : 20 * 60 * 1e3),
     ).toISOString(),
@@ -189,17 +196,19 @@ async function R(e, t = !1) {
   let n = await k(`maxadz_accounts?select=*&id=eq.${e.id}&limit=1`).then(
     (a) => a?.[0] ?? e,
   );
+  let storedAccess = await resolveMaxAdzAccessToken(n),
+    storedRefresh = await resolveMaxAdzRefreshToken(n);
   if (
     !t &&
-    n.access_token &&
+    storedAccess &&
     (Date.parse(n.token_expires_at ?? "") || 0) > Date.now() + 6e4
   )
-    return n.access_token;
-  if (n.refresh_token)
+    return storedAccess;
+  if (storedRefresh)
     try {
       let a = await f("/auth/refresh", {
         method: "POST",
-        body: { refreshToken: n.refresh_token },
+        body: { refreshToken: storedRefresh },
         timeoutMs: 3e4,
       });
       if (a && typeof a.accessToken == "string")

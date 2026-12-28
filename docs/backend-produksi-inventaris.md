@@ -142,7 +142,7 @@ begitu saja kecuali callback OAuth yang memang publik:
   pool tersimpan terenkripsi AES-256-GCM di `password_encrypted` (kunci hanya
   di secret edge function `MAXADZ_PASSWORD_ENCRYPTION_KEY`, dekripsi hanya di
   server; `password_fingerprint` HMAC untuk cek kesamaan di jalur import);
-  kolom plaintext dihapus. Token sesi masih plaintext. Cek banned/suspended
+  kolom plaintext dihapus. Sejak 2026-12-28 token sesi juga terenkripsi AES-256-GCM di `access_token_encrypted`/`refresh_token_encrypted` dengan kunci terpisah `MAXADZ_TOKEN_ENCRYPTION_KEY`; kolom token plaintext dihapus. Cek banned/suspended
   kini terpasang (lihat pembaruan di atas).
   - Jalur proxy: sejak 2026-12-25 fail-closed. Hanya aksi pengguna
     bersama yang dikenal (submit/status/records/estimate/options/points/

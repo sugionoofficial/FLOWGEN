@@ -28,6 +28,9 @@ const accountInserts: Array<Record<string, unknown>> = [];
         MAXADZ_PASSWORD_ENCRYPTION_KEY: btoa(
           String.fromCharCode(...new Uint8Array(32).fill(7)),
         ),
+        MAXADZ_TOKEN_ENCRYPTION_KEY: btoa(
+          String.fromCharCode(...new Uint8Array(32).fill(11)),
+        ),
       })[name],
   },
   serve: (h: Handler) => {
@@ -173,4 +176,9 @@ test("create menyimpan password terenkripsi, bukan plaintext", async () => {
   assert.match(String(row.password_encrypted), /^enc:v1:/);
   assert.ok(!String(row.password_encrypted).includes("synthetic-pool-password"));
   assert.match(String(row.password_fingerprint), /^[0-9a-f]{64}$/);
+  assert.equal("access_token" in row, false);
+  assert.equal("refresh_token" in row, false);
+  assert.match(String(row.access_token_encrypted), /^enc:v1:/);
+  assert.match(String(row.refresh_token_encrypted), /^enc:v1:/);
+  assert.ok(!String(row.access_token_encrypted).includes("synthetic-access"));
 });
