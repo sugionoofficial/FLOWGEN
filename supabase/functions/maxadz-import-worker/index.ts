@@ -6,7 +6,9 @@ type IO = {
   fetch: typeof fetch;
   delay: (milliseconds: number) => Promise<void>;
 };
-type Claim = { job_id: string; lease: string; ordinal: number; email: string; password: string };
+import { decryptMaxAdzPassword } from '../_shared/maxadz-password.ts';
+
+type Claim = { job_id: string; lease: string; ordinal: number; email: string; password_encrypted: string };
 type ResultCode = 'auth_rejected' | 'challenge_required' | 'rate_limited' | 'upstream_error' | 'invalid_response' | 'network_error';
 class ImportFailure extends Error {
   code: ResultCode;
@@ -52,6 +54,7 @@ export function createImportHandler(io: IO): (req: Request) => Promise<Response>
       const keys = JSON.parse(io.env('SUPABASE_SECRET_KEYS') || '{}');
       key = keys.default || io.env('SUPABASE_SERVICE_ROLE_KEY') || '';
       if (typeof key !== 'string' || !key) throw new Error();
+      if (!io.env('MAXADZ_PASSWORD_ENCRYPTION_KEY')) throw new Error();
     } catch { return reply(503, { error: 'worker_configuration' }); }
     const rpc = async (name: string, args: object): Promise<unknown> => {
       const response = await io.fetch(base + '/rest/v1/rpc/' + name, {
@@ -90,7 +93,7 @@ export function createImportHandler(io: IO): (req: Request) => Promise<Response>
       const record = object(await rpc('maxadz_import_claim', { p_ticket: body.ticket }));
       if (!record) return reply(401, { error: 'invalid_or_expired_ticket' });
       if (typeof record.job_id !== 'string' || typeof record.lease !== 'string' || !Number.isInteger(record.ordinal)
-        || typeof record.email !== 'string' || !record.email || typeof record.password !== 'string' || !record.password) {
+        || typeof record.email !== 'string' || !record.email || typeof record.password_encrypted !== 'string' || !record.password_encrypted) {
         return reply(503, { error: 'invalid_claim' });
       }
       claim = record as unknown as Claim;
@@ -99,7 +102,9 @@ export function createImportHandler(io: IO): (req: Request) => Promise<Response>
     try {
       // A single password attempt for this frozen account. Never try variations,
       // reuse another account's session, bypass a challenge, or retry a login.
-      const login = await provider('/auth/email/login', 'POST', { email: claim.email, password: claim.password });
+      const password = await decryptMaxAdzPassword(claim.password_encrypted, io.env('MAXADZ_PASSWORD_ENCRYPTION_KEY'));
+      if (!password) throw new ImportFailure('invalid_response');
+      const login = await provider('/auth/email/login', 'POST', { email: claim.email, password });
       const access = login.accessToken, refresh = login.refreshToken;
       const identifiedEmail = login.email ?? object(login.user)?.email;
       if (typeof access !== 'string' || !access || access.length > 8192 || /[\r\n]/.test(access)

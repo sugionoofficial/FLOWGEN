@@ -3,14 +3,17 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const env: Record<string,string> = { SUPABASE_URL: "https://database.test", SUPABASE_SERVICE_ROLE_KEY: "local-service", SUPABASE_ANON_KEY: "local-anon" };
+const TEST_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+const env: Record<string,string> = { SUPABASE_URL: "https://database.test", SUPABASE_SERVICE_ROLE_KEY: "local-service", SUPABASE_ANON_KEY: "local-anon", MAXADZ_PASSWORD_ENCRYPTION_KEY: TEST_KEY };
+const { encryptMaxAdzPassword } = await import("../_shared/maxadz-password.ts");
+const ENC_PASSWORD = await encryptMaxAdzPassword("synthetic-password", TEST_KEY);
 (globalThis as any).Deno = { env: { get: (key: string) => env[key] }, serve: () => {} };
 const entry = process.env.MAXADZ_BALANCE_BUNDLE ? pathToFileURL(process.env.MAXADZ_BALANCE_BUNDLE).href : "./index.ts";
 const { handle } = await import(entry);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const provider = (data: unknown) => json({ code: 0, data });
 let accounts: any[], patches: Array<{ id: string; filter: string; body: any }>, calls: string[], balanceValue: unknown, providerStatus: number, refreshStatus: number, loginStatus: number, staff: boolean, patchFails: boolean;
-const base = (id: number, extra: Record<string,unknown> = {}) => ({ id, label: `Account ${id}`, email: `account${id}@example.test`, password: "synthetic-password", access_token: "synthetic-access", refresh_token: "synthetic-refresh", token_expires_at: new Date(Date.now()+600_000).toISOString(), status: "active", is_active: true, last_error: null, ...extra });
+const base = (id: number, extra: Record<string,unknown> = {}) => ({ id, label: `Account ${id}`, email: `account${id}@example.test`, password_encrypted: ENC_PASSWORD, access_token: "synthetic-access", refresh_token: "synthetic-refresh", token_expires_at: new Date(Date.now()+600_000).toISOString(), status: "active", is_active: true, last_error: null, ...extra });
 
 beforeEach(() => {
   accounts = [base(1)]; patches = []; calls = []; balanceValue = 255; providerStatus = 200; refreshStatus = 200; loginStatus = 200; staff = true; patchFails = false;
@@ -84,7 +87,7 @@ test("refresh failure falls back to stored password and still preserves held sta
   assert.equal(patches.some(p=>Object.hasOwn(p.body,"status")||Object.hasOwn(p.body,"last_error")),false);
 });
 test("session-only account tries stored token, then reports actionable login when provider rejects", async () => {
-  accounts=[base(1,{password:"",refresh_token:"",token_expires_at:new Date(Date.now()-600_000).toISOString()})]; providerStatus=401;
+  accounts=[base(1,{password_encrypted:"",refresh_token:"",token_expires_at:new Date(Date.now()-600_000).toISOString()})]; providerStatus=401;
   const result=await call(); assert.equal(result.status,401); assert.match((await result.json()).error,/Login ulang/);
   assert.deepEqual(calls,["/api/points/balance"]);
 });

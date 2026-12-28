@@ -138,8 +138,12 @@ begitu saja kecuali callback OAuth yang memang publik:
   lalu cek `user_roles`/`subscriptions` segar tiap request. Aksi admin
   MaxAdz wajib staff (admin = owner, tidak ada owner-only); aksi tools
   wajib staff atau subscriber aktif. Kredensial MaxAdz dari tabel
-  `maxadz_accounts` (password plaintext + token), tidak dikembalikan ke
-  caller. Cek banned/suspended kini terpasang (lihat pembaruan di atas).
+  `maxadz_accounts`, tidak dikembalikan ke caller. Sejak 2026-12-27 password
+  pool tersimpan terenkripsi AES-256-GCM di `password_encrypted` (kunci hanya
+  di secret edge function `MAXADZ_PASSWORD_ENCRYPTION_KEY`, dekripsi hanya di
+  server; `password_fingerprint` HMAC untuk cek kesamaan di jalur import);
+  kolom plaintext dihapus. Token sesi masih plaintext. Cek banned/suspended
+  kini terpasang (lihat pembaruan di atas).
   - Jalur proxy: sejak 2026-12-25 fail-closed. Hanya aksi pengguna
     bersama yang dikenal (submit/status/records/estimate/options/points/
     list/upload/video_info/video_frames/template_*) yang diteruskan ke

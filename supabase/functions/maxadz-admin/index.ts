@@ -17,6 +17,10 @@
 // verify_jwt produksi: false (lihat supabase/config.toml).
 
 import { assertAccountActive } from "../_shared/account-status.ts";
+import {
+  encryptedMaxAdzPasswordFields,
+  resolveMaxAdzPassword,
+} from "../_shared/maxadz-password.ts";
 
 var R = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, ""),
   U = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"),
@@ -227,7 +231,7 @@ async function I(n, e = !1) {
       if (r && typeof r.accessToken == "string")
         return (await N(t.id, r), String(r.accessToken));
     } catch {}
-  let s = await A(t.email, t.password ?? "");
+  let s = await A(t.email, await resolveMaxAdzPassword(t));
   return (await N(t.id, s), String(s.accessToken));
 }
 async function v(n, e) {
@@ -366,7 +370,7 @@ async function X(n) {
       await P("maxadz_accounts", {
         label: e,
         email: t,
-        password: s,
+        ...(await encryptedMaxAdzPasswordFields(s)),
         status: "active",
         is_active: !0,
         access_token: String(o.accessToken ?? ""),
@@ -447,7 +451,8 @@ async function W(n) {
     await P("maxadz_accounts", {
       label: e,
       email: t,
-      password: "",
+      password_encrypted: "",
+      password_fingerprint: "",
       access_token: s,
       refresh_token: r,
       token_expires_at: g,

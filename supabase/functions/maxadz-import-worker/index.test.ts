@@ -2,20 +2,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createImportHandler } from './index.ts';
+import { encryptMaxAdzPassword } from '../_shared/maxadz-password.ts';
 const ticket = 'a'.repeat(64);
 const sourcePassword = 'synthetic-secret-not-a-real-password';
 const sourceEmail = 'owner+fixture@example.test';
+const TEST_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+const sourceEncrypted = await encryptMaxAdzPassword(sourcePassword, TEST_KEY);
 function setup(options: Record<string, unknown> = {}) {
   const calls: { url: string; init: RequestInit; body: Record<string, unknown> | null }[] = [], delays: number[] = [];
   const json = (data: unknown, status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
   const handle = createImportHandler({
-    env: name => name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='SUPABASE_SERVICE_ROLE_KEY'?'synthetic-service-key':undefined,
+    env: name => name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='SUPABASE_SERVICE_ROLE_KEY'?'synthetic-service-key':name==='MAXADZ_PASSWORD_ENCRYPTION_KEY'?TEST_KEY:undefined,
     delay: async ms => { delays.push(ms); },
     fetch: (async (url: string | URL | Request, init: RequestInit = {}) => {
       const href=String(url), body=init.body?JSON.parse(String(init.body)):null; calls.push({url:href,init,body});
       if(href.endsWith('/rpc/maxadz_import_claim')) {
         if(options.claimFailure) return json({error:sourcePassword},500);
-        return json(options.noClaim?null:{job_id:'00000000-0000-4000-8000-000000000001',lease:'00000000-0000-4000-8000-000000000002',ordinal:1,email:sourceEmail,password:sourcePassword});
+        return json(options.noClaim?null:{job_id:'00000000-0000-4000-8000-000000000001',lease:'00000000-0000-4000-8000-000000000002',ordinal:1,email:sourceEmail,password_encrypted:sourceEncrypted});
       }
       if(href.endsWith('/auth/email/login')) {
         if(options.envelopeCode) return json({code:options.envelopeCode,msg:''});
@@ -39,7 +42,7 @@ function setup(options: Record<string, unknown> = {}) {
   return {run,calls,delays,result:()=>calls.find(c=>c.url.endsWith('/rpc/maxadz_import_complete'))?.body};
 }
 test('invalid tickets, methods and arbitrary job/credential payloads never make network calls',async()=>{
-  for(const data of [{},{ticket:'x'},{ticket,email:sourceEmail},{ticket,password:sourcePassword},{ticket,job_id:'arbitrary'},[]]){
+  for(const data of [{},{ticket:'x'},{ticket,email:sourceEmail},{ticket,password_encrypted:sourceEncrypted},{ticket,job_id:'arbitrary'},[]]){
     const f=setup(); assert.equal((await f.run(data)).status,400); assert.equal(f.calls.length,0);
   }
   const f=setup();assert.equal((await f.run({},'GET')).status,405);assert.equal(f.calls.length,0);
