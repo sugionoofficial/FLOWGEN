@@ -7,6 +7,7 @@ type IO = {
   delay: (milliseconds: number) => Promise<void>;
 };
 import { decryptMaxAdzPassword } from '../_shared/maxadz-password.ts';
+import { encryptedMaxAdzTokenFields } from '../_shared/maxadz-token.ts';
 
 type Claim = { job_id: string; lease: string; ordinal: number; email: string; password_encrypted: string };
 type ResultCode = 'auth_rejected' | 'challenge_required' | 'rate_limited' | 'upstream_error' | 'invalid_response' | 'network_error';
@@ -54,7 +55,7 @@ export function createImportHandler(io: IO): (req: Request) => Promise<Response>
       const keys = JSON.parse(io.env('SUPABASE_SECRET_KEYS') || '{}');
       key = keys.default || io.env('SUPABASE_SERVICE_ROLE_KEY') || '';
       if (typeof key !== 'string' || !key) throw new Error();
-      if (!io.env('MAXADZ_PASSWORD_ENCRYPTION_KEY')) throw new Error();
+      if (!io.env('MAXADZ_PASSWORD_ENCRYPTION_KEY') || !io.env('MAXADZ_TOKEN_ENCRYPTION_KEY')) throw new Error();
     } catch { return reply(503, { error: 'worker_configuration' }); }
     const rpc = async (name: string, args: object): Promise<unknown> => {
       const response = await io.fetch(base + '/rest/v1/rpc/' + name, {
@@ -116,7 +117,8 @@ export function createImportHandler(io: IO): (req: Request) => Promise<Response>
       const points = typeof balance.balance === 'number' ? balance.balance
         : typeof balance.balance === 'string' && /^[0-9]+$/.test(balance.balance) ? Number(balance.balance) : NaN;
       if (!Number.isSafeInteger(points) || points < 0 || points > 1000000000) throw new ImportFailure('invalid_response');
-      result.p_code = 'ok'; result.p_access = access; result.p_refresh = typeof refresh === 'string' ? refresh : '';
+      const tokenFields = await encryptedMaxAdzTokenFields(access, typeof refresh === 'string' ? refresh : '', io.env('MAXADZ_TOKEN_ENCRYPTION_KEY'));
+      result.p_code = 'ok'; result.p_access = tokenFields.access_token_encrypted; result.p_refresh = tokenFields.refresh_token_encrypted;
       result.p_expires = typeof login.expiresIn === 'number' && Number.isFinite(login.expiresIn) && login.expiresIn > 0
         ? Math.min(Math.floor(login.expiresIn), 604800) : 1200;
       result.p_balance = points;

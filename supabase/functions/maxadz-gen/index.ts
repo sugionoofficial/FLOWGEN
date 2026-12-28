@@ -4,6 +4,11 @@ import { generationParams } from "../_shared/maxadz-params.ts";
 
 import { assertAccountActive } from "../_shared/account-status.ts";
 import { resolveMaxAdzPassword } from "../_shared/maxadz-password.ts";
+import {
+  encryptedMaxAdzTokenFields,
+  resolveMaxAdzAccessToken,
+  resolveMaxAdzRefreshToken,
+} from "../_shared/maxadz-token.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
@@ -84,7 +89,8 @@ async function requireUser(req: Request): Promise<Caller | Response> {
 type MxAccount = {
   id: number; label: string; email: string; password?: string | null;
   password_encrypted?: string | null;
-  access_token: string | null; refresh_token: string | null;
+  access_token?: string | null; refresh_token?: string | null;
+  access_token_encrypted?: string | null; refresh_token_encrypted?: string | null;
   token_expires_at: string | null;
   points: number | null; status: string; is_active: boolean;
   last_error: string | null; use_count: number | null; last_used_at: string | null;
@@ -169,8 +175,10 @@ async function saveTokens(id: number, login: Record<string, unknown>): Promise<v
   // expiresIn = detik (OAuth standar); tanpa info → 20 menit, refresh saat 401.
   const ttlMs = expiresIn > 0 ? expiresIn * 1000 : 20 * 60 * 1000;
   await patch("maxadz_accounts", `id=eq.${id}`, {
-    access_token: String(login.accessToken ?? ""),
-    refresh_token: typeof login.refreshToken === "string" ? login.refreshToken : null,
+    ...(await encryptedMaxAdzTokenFields(
+      String(login.accessToken ?? ""),
+      typeof login.refreshToken === "string" ? login.refreshToken : null,
+    )),
     token_expires_at: new Date(Date.now() + ttlMs).toISOString(), updated_at: nowIso(),
   });
   // A token refresh is not evidence that an ambiguous submit was checked. Do
@@ -187,14 +195,16 @@ async function ensureToken(acc: MxAccount, forceRefresh = false): Promise<string
     `maxadz_accounts?select=*&id=eq.${acc.id}&limit=1`,
   ).then((r) => r?.[0] ?? acc);
 
-  if (!forceRefresh && fresh.access_token) {
+  const storedAccess = await resolveMaxAdzAccessToken(fresh);
+  const storedRefresh = await resolveMaxAdzRefreshToken(fresh);
+  if (!forceRefresh && storedAccess) {
     const exp = Date.parse(fresh.token_expires_at ?? "") || 0;
-    if (exp > Date.now() + 60_000) return fresh.access_token;
+    if (exp > Date.now() + 60_000) return storedAccess;
   }
-  if (fresh.refresh_token) {
+  if (storedRefresh) {
     try {
       const data = await mxCall("/auth/refresh", {
-        method: "POST", body: { refreshToken: fresh.refresh_token }, timeoutMs: 30_000,
+        method: "POST", body: { refreshToken: storedRefresh }, timeoutMs: 30_000,
       }) as Record<string, unknown>;
       if (data && typeof data.accessToken === "string") {
         await saveTokens(fresh.id, data);

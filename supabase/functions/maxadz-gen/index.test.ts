@@ -4,7 +4,10 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const env: Record<string, string> = { SUPABASE_URL: "https://database.test", SUPABASE_SERVICE_ROLE_KEY: "local-service-test", SUPABASE_ANON_KEY: "local-anon-test" };
+const TEST_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(11)));
+const env: Record<string, string> = { SUPABASE_URL: "https://database.test", SUPABASE_SERVICE_ROLE_KEY: "local-service-test", SUPABASE_ANON_KEY: "local-anon-test", MAXADZ_TOKEN_ENCRYPTION_KEY: TEST_KEY };
+const { encryptedMaxAdzTokenFields } = await import("../_shared/maxadz-token.ts");
+const ENC_TOKENS = await encryptedMaxAdzTokenFields("local-provider-test", "local-refresh-test", TEST_KEY);
 (globalThis as any).Deno = { env: { get: (key: string) => env[key] }, serve: () => {} };
 const entry = process.env.MAXADZ_GEN_BUNDLE ? pathToFileURL(process.env.MAXADZ_GEN_BUNDLE).href : "./index.ts";
 const { handle } = await import(entry);
@@ -38,7 +41,7 @@ beforeEach(() => {
         rpcCalls.push({ name: "claim", ...body });
         const id = claimIds.find(id => !body.p_excluded.includes(id));
         if (!id) return response(null);
-        return response({ account: { id, access_token: "local-provider-test", token_expires_at: new Date(Date.now()+600_000).toISOString() }, lease: "test-lease" });
+        return response({ account: { id, ...ENC_TOKENS, token_expires_at: new Date(Date.now()+600_000).toISOString() }, lease: "test-lease" });
       }
       if (url.pathname.startsWith("/rest/v1/rpc/maxadz_")) {
         rpcCalls.push({ name: url.pathname.split("/").pop(), ...body });
@@ -51,7 +54,7 @@ beforeEach(() => {
           if (filter === "eq.active" && accountStatus === "active") accountError = body.last_error ?? null;
           return new Response(null, { status: 204 });
         }
-        return response(accountMissing ? [] : [{ id: 1, access_token: "local-provider-test", refresh_token: "local-refresh-test", token_expires_at: new Date(Date.now() + (tokenExpired ? -600_000 : 600_000)).toISOString(), use_count: 0, status: accountStatus, last_error: accountError }]);
+        return response(accountMissing ? [] : [{ id: 1, ...ENC_TOKENS, token_expires_at: new Date(Date.now() + (tokenExpired ? -600_000 : 600_000)).toISOString(), use_count: 0, status: accountStatus, last_error: accountError }]);
       }
       if (url.pathname === "/rest/v1/maxadz_records") {
         if (init?.method === "POST" || init?.method === "PATCH") { stored.push(body); if (saveFails) return response({code:"42501",message:"permission denied for table maxadz_records"},403); return new Response(null, { status: 204 }); }

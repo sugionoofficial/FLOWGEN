@@ -12,7 +12,7 @@ function setup(options: Record<string, unknown> = {}) {
   const calls: { url: string; init: RequestInit; body: Record<string, unknown> | null }[] = [], delays: number[] = [];
   const json = (data: unknown, status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
   const handle = createImportHandler({
-    env: name => name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='SUPABASE_SERVICE_ROLE_KEY'?'synthetic-service-key':name==='MAXADZ_PASSWORD_ENCRYPTION_KEY'?TEST_KEY:undefined,
+    env: name => name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='SUPABASE_SERVICE_ROLE_KEY'?'synthetic-service-key':name==='MAXADZ_PASSWORD_ENCRYPTION_KEY'||name==='MAXADZ_TOKEN_ENCRYPTION_KEY'?TEST_KEY:undefined,
     delay: async ms => { delays.push(ms); },
     fetch: (async (url: string | URL | Request, init: RequestInit = {}) => {
       const href=String(url), body=init.body?JSON.parse(String(init.body)):null; calls.push({url:href,init,body});
@@ -58,7 +58,7 @@ test('only fixed login and live balance endpoints; safe body contains no credent
   assert.deepEqual(f.calls.map(c=>new URL(c.url).pathname),['/rest/v1/rpc/maxadz_import_claim','/api/auth/email/login','/api/points/balance','/rest/v1/rpc/maxadz_import_complete']);
   assert.deepEqual(f.calls[1].body,{email:sourceEmail,password:sourcePassword});
   for(const c of f.calls){ assert.equal(new URL(c.url).search,'');assert.equal(c.init.redirect,'error'); }
-  assert.deepEqual(f.delays,[2000]);assert.equal(f.result()?.p_balance,415);assert.equal(f.result()?.p_code,'ok');
+  assert.deepEqual(f.delays,[2000]);assert.equal(f.result()?.p_balance,415);assert.equal(f.result()?.p_code,'ok');assert.match(String(f.result()?.p_access),/^enc:v1:/);assert.match(String(f.result()?.p_refresh),/^enc:v1:/);assert.ok(!String(f.result()?.p_access).includes('synthetic-access'));
   assert.equal(f.calls[2].init.headers && new Headers(f.calls[2].init.headers).get('Authorization'),'Bearer synthetic-access');
 });
 for(const [status,code] of [[401,'auth_rejected'],[403,'challenge_required'],[429,'rate_limited'],[500,'upstream_error']] as const){

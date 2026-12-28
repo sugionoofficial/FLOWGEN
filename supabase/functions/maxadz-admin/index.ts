@@ -21,6 +21,11 @@ import {
   encryptedMaxAdzPasswordFields,
   resolveMaxAdzPassword,
 } from "../_shared/maxadz-password.ts";
+import {
+  encryptedMaxAdzTokenFields,
+  resolveMaxAdzAccessToken,
+  resolveMaxAdzRefreshToken,
+} from "../_shared/maxadz-token.ts";
 
 var R = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, ""),
   U = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"),
@@ -201,8 +206,10 @@ async function A(n, e) {
 async function N(n, e) {
   let t = typeof e.expiresIn == "number" ? e.expiresIn : 0;
   await h("maxadz_accounts", `id=eq.${n}`, {
-    access_token: String(e.accessToken ?? ""),
-    refresh_token: typeof e.refreshToken == "string" ? e.refreshToken : null,
+    ...(await encryptedMaxAdzTokenFields(
+      String(e.accessToken ?? ""),
+      typeof e.refreshToken == "string" ? e.refreshToken : null,
+    )),
     token_expires_at: new Date(
       Date.now() + (t > 0 ? t * 1e3 : 20 * 60 * 1e3),
     ).toISOString(),
@@ -215,17 +222,19 @@ async function I(n, e = !1) {
   let t = await d(`maxadz_accounts?select=*&id=eq.${n.id}&limit=1`).then(
     (r) => r?.[0] ?? n,
   );
+  let storedAccess = await resolveMaxAdzAccessToken(t),
+    storedRefresh = await resolveMaxAdzRefreshToken(t);
   if (
     !e &&
-    t.access_token &&
+    storedAccess &&
     (Date.parse(t.token_expires_at ?? "") || 0) > Date.now() + 6e4
   )
-    return t.access_token;
-  if (t.refresh_token)
+    return storedAccess;
+  if (storedRefresh)
     try {
       let r = await y("/auth/refresh", {
         method: "POST",
-        body: { refreshToken: t.refresh_token },
+        body: { refreshToken: storedRefresh },
         timeoutMs: 3e4,
       });
       if (r && typeof r.accessToken == "string")
@@ -373,9 +382,10 @@ async function X(n) {
         ...(await encryptedMaxAdzPasswordFields(s)),
         status: "active",
         is_active: !0,
-        access_token: String(o.accessToken ?? ""),
-        refresh_token:
+        ...(await encryptedMaxAdzTokenFields(
+          String(o.accessToken ?? ""),
           typeof o.refreshToken == "string" ? o.refreshToken : null,
+        )),
         token_expires_at: new Date(
           Date.now() + (u > 0 ? u * 1e3 : 20 * 60 * 1e3),
         ).toISOString(),
@@ -436,8 +446,7 @@ async function W(n) {
     return (
       await h("maxadz_accounts", `id=eq.${k}`, {
         label: e,
-        access_token: s,
-        refresh_token: r,
+        ...(await encryptedMaxAdzTokenFields(s, r)),
         token_expires_at: g,
         ...(l !== void 0 ? { points: l } : {}),
         status: "active",
@@ -453,8 +462,7 @@ async function W(n) {
       email: t,
       password_encrypted: "",
       password_fingerprint: "",
-      access_token: s,
-      refresh_token: r,
+      ...(await encryptedMaxAdzTokenFields(s, r)),
       token_expires_at: g,
       ...(l !== void 0 ? { points: l } : {}),
       status: "active",
