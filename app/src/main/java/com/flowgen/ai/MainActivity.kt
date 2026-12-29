@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.flowgen.ai.auth.AuthRepository
+import com.flowgen.ai.account.AppVersionHeartbeat
 import com.flowgen.ai.account.DashboardAccountStats
 import com.flowgen.ai.account.DashboardRepository
 import com.flowgen.ai.account.SubscriptionPlan
@@ -285,6 +286,12 @@ private fun FlowGenRoot(
         update = runCatching { UpdateChecker.check() }.getOrNull()
         lastUpdateCheck = System.currentTimeMillis()
         showUpdateDialog = update != null
+    }
+
+    // Heartbeat versi (sekali sehari) untuk mengukur adopsi rilis;
+    // mencakup restore sesi maupun login baru, gagal jaringan diabaikan.
+    LaunchedEffect(signedIn) {
+        if (signedIn) AppVersionHeartbeat.reportIfDue(appContext)
     }
 
     // While the app is open (foreground), re-check every 5 minutes and right

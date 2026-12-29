@@ -1,11 +1,11 @@
 {
-  "versionCode": 214,
-  "versionName": "0.5.101",
+  "versionCode": 215,
+  "versionName": "0.5.102",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Keamanan akun: aplikasi kini mendukung konfirmasi email saat pendaftaran — pendaftar baru mungkin diminta mengklik tautan konfirmasi di inbox sebelum login, dan tersedia tombol kirim ulang email konfirmasi. Password baru minimal 8 karakter. Pengguna lama tidak terpengaruh dan tetap bisa login seperti biasa.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.101/flowgen-0.5.101.apk",
-  "sha256": "c2ecdc2ba8ee449cba29ff552e1cfbec244c30d25e79431a331695cd3e424253",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.101",
+  "releaseNotes": "Pembaruan kecil: aplikasi kini melaporkan versi yang dipakai (sekali sehari, hanya nomor versi) agar admin bisa memastikan mayoritas pengguna sudah memakai versi terbaru sebelum konfirmasi email diaktifkan. Tidak ada perubahan fitur atau data pribadi yang dikirim.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.102/flowgen-0.5.102.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.102",
   "updatedAt": "2026-12-27T12:13:52Z"
 }
