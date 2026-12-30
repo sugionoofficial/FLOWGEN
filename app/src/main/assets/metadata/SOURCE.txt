@@ -13,3 +13,10 @@ src/auth/MetadataCheckPage.jsx BLEA.
 
 Untuk memperbarui: salin ulang file BLEA terbaru ke sini lalu perbarui
 commit & sha256 di atas.
+
+Catatan lokal FLOWGEN (30 Des 2026): mediaMetadata.js kini menyimpang dari
+salinan BLEA di atas — perbaikan pembersihan AIGC yang tertinggal (PNG
+sPLT/iCCP, JPEG APP14/ICC/data setelah EOI, WebP chunk tak dikenal/ICCP,
+GIF plain text, MP4 free/skip, WebM Title/TrackName/Attachments/Chapters,
+HEIC/AVIF ditolak agar tidak rusak). Jangan timpa dengan salinan BLEA
+tanpa membawa perbaikan ini.

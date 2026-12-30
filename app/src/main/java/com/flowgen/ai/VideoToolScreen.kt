@@ -341,7 +341,10 @@ internal fun trimVideoLossless(
                 bufSize = maxOf(bufSize, f.getInteger(MediaFormat.KEY_WIDTH) * f.getInteger(MediaFormat.KEY_HEIGHT) * 3 / 2)
             }
         }
-        check(trackMap.isNotEmpty()) { "Trek video tidak dapat ditulis ulang." }
+        check(formats.indices.any { i -> i in trackMap && formats[i].getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") }) {
+            "Trek video tidak dapat ditulis ulang tanpa encode ulang."
+        }
+        bufSize = bufSize.coerceIn(1 shl 20, 16 * 1024 * 1024)
         runCatching {
             val r = MediaMetadataRetriever()
             try {

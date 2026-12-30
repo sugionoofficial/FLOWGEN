@@ -15,7 +15,7 @@ const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 // Safe non-metadata PNG chunks to keep intact (image pixels, color, animation)
 const PNG_KEEP_CHUNKS = new Set([
   'IHDR', 'PLTE', 'IDAT', 'IEND',
-  'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'bKGD', 'hIST', 'pHYs', 'sPLT',
+  'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'bKGD', 'hIST', 'pHYs',
   'acTL', 'fcTL', 'fdAT', 'cICP', 'mDCv', 'cLLi',
 ]);
 
@@ -245,6 +245,21 @@ function sanitizeText(raw, maxLen = 600) {
   return `${cleaned.slice(0, maxLen - 1)}…`;
 }
 
+async function inflateRawBytes(compressed) {
+  if (!compressed || compressed.length === 0) return null;
+  if (typeof DecompressionStream !== 'function') return null;
+  for (const algo of ['deflate', 'deflate-raw']) {
+    try {
+      const ds = new DecompressionStream(algo);
+      const stream = new Blob([compressed]).stream().pipeThrough(ds);
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch {
+      // try next algorithm
+    }
+  }
+  return null;
+}
+
 async function inflateZlibBytes(compressed) {
   if (!compressed || compressed.length === 0) return '';
   if (typeof DecompressionStream !== 'function') return '';
@@ -277,6 +292,11 @@ export function detectMediaFormat(input, { fileName = '', mimeType = '' } = {}) 
   }
   if (b.length >= 12 && ascii(b, 4, 8) === 'ftyp') {
     const brand = ascii(b, 8, 12).trim().toLowerCase();
+    if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'mif2', 'avif', 'avis'].includes(brand)) {
+      // HEIF/AVIF image: the meta box is structural (iinf/iloc/iprp), so the
+      // MP4 cleaner would corrupt the file. Refuse instead of damaging it.
+      return { format: 'unsupported', mediaKind: 'image', mimeType: brand.startsWith('av') ? 'image/avif' : 'image/heic', ext: brand.startsWith('av') ? 'avif' : 'heic', label: brand.startsWith('av') ? 'AVIF' : 'HEIC/HEIF' };
+    }
     const isMov = brand === 'qt' || /\.mov$/i.test(fileName) || mimeType === 'video/quicktime';
     return {
       format: 'mp4',
@@ -297,6 +317,42 @@ export function detectMediaFormat(input, { fileName = '', mimeType = '' } = {}) 
     };
   }
   return { format: 'unsupported', mediaKind: mimeType.startsWith('video/') ? 'video' : 'image', mimeType: mimeType || 'application/octet-stream', ext: 'bin', label: 'Tidak dikenal' };
+}
+
+// Zero the descriptive ICC tags (desc/cprt) that can carry generator text,
+// keeping the color data itself. Returns a copy, or null if unparseable.
+function scrubIccProfile(profile) {
+  if (!profile || profile.length < 132) return null;
+  const out = profile.slice();
+  const count = readU32BE(out, 128);
+  if (count > 200 || 132 + count * 12 > out.length) return null;
+  for (let i = 0; i < count; i += 1) {
+    const entryOff = 132 + i * 12;
+    const sig = ascii(out, entryOff, entryOff + 4);
+    if (sig !== 'desc' && sig !== 'cprt') continue;
+    const dataOff = readU32BE(out, entryOff + 4);
+    const dataSize = readU32BE(out, entryOff + 8);
+    if (dataOff < out.length && dataSize > 0) {
+      out.fill(0, dataOff, Math.min(out.length, dataOff + dataSize));
+    }
+  }
+  return out;
+}
+
+async function deflateZlibBytes(raw) {
+  if (typeof CompressionStream !== 'function') return null;
+  try {
+    const cs = new CompressionStream('deflate');
+    const stream = new Blob([raw]).stream().pipeThrough(cs);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+function bytesContainAiSignal(bytes) {
+  const text = latin1Decoder.decode(bytes);
+  return matchAiSignals(text).length > 0;
 }
 
 function matchAiSignals(text) {
@@ -510,6 +566,10 @@ async function scanPng(bytes, entries) {
         forceAiTool: 'C2PA / Content Credentials',
         forceAiReason: `Chunk biner ${type} membawa manifest Content Credentials / C2PA.`,
       });
+    } else if (type === 'iCCP' || type === 'sPLT') {
+      const nul = data.indexOf(0);
+      const name = nul >= 0 ? latin1Decoder.decode(data.subarray(0, nul)) : type;
+      addEntry(entries, { group: 'PNG Metadata', key: type, value: name, location: `Chunk ${type}` });
     } else if (type === 'tIME' && data.length >= 7) {
       const y = readU16BE(data, 0);
       const m = data[2];
@@ -528,7 +588,7 @@ async function scanPng(bytes, entries) {
   }
 }
 
-function stripPng(bytes) {
+async function stripPng(bytes) {
   const parts = [bytes.subarray(0, 8)];
   let off = 8;
   let removed = 0;
@@ -537,7 +597,37 @@ function stripPng(bytes) {
     const type = ascii(bytes, off + 4, off + 8);
     const nextOff = off + 12 + len;
     if (nextOff > bytes.length) break;
-    if (PNG_KEEP_CHUNKS.has(type)) {
+    let keep = PNG_KEEP_CHUNKS.has(type);
+    if (keep && type === 'iCCP') {
+      // Profile name is plaintext; the compressed profile carries desc/cprt
+      // text. Scrub both, keep color data; drop only if AI markers remain.
+      const data = bytes.subarray(off + 8, off + 8 + len);
+      const nul = data.indexOf(0);
+      let replaced = false;
+      if (nul >= 0 && nul + 2 <= data.length) {
+        const raw = await inflateRawBytes(data.subarray(nul + 2));
+        const scrubbed = raw ? scrubIccProfile(raw) : null;
+        if (scrubbed && !bytesContainAiSignal(scrubbed)) {
+          const recompressed = await deflateZlibBytes(scrubbed);
+          if (recompressed) {
+            const payload = concatBytes([utf8Encoder.encode('ICC'), new Uint8Array([0, 0]), recompressed]);
+            const typeBytes = utf8Encoder.encode('iCCP');
+            const crc = crc32(concatBytes([typeBytes, payload]));
+            parts.push(concatBytes([writeU32BE(payload.length), typeBytes, payload, writeU32BE(crc)]));
+            removed += 1;
+            replaced = true;
+          }
+        }
+      }
+      if (!replaced) {
+        const name = nul >= 0 ? data.subarray(0, nul) : data;
+        keep = !bytesContainAiSignal(name) && !bytesContainAiSignal(data);
+      } else {
+        off = nextOff;
+        continue;
+      }
+    }
+    if (keep) {
       parts.push(bytes.subarray(off, nextOff));
     } else {
       removed += 1;
@@ -599,6 +689,10 @@ function scanJpeg(bytes, entries) {
       if (strings) addEntry(entries, { group: `JPEG APP${marker - 0xe0}`, key: `APP${marker - 0xe0}`, value: strings, location: `JPEG 0xFF${marker.toString(16).toUpperCase()}` });
     } else if (marker === 0xfe) {
       addEntry(entries, { group: 'JPEG Comment', key: 'COM', value: utf8Decoder.decode(data), location: 'JPEG COM (0xFFFE)' });
+    } else if (marker === 0xee && data.length > 12) {
+      addEntry(entries, { group: 'JPEG APP14', key: 'APP14', value: extractPrintableStrings(data, 4).join(' · '), location: 'JPEG APP14' });
+    } else if (marker === 0xe2 && data.length >= 12 && ascii(data, 0, 12) === 'ICC_PROFILE\x00' && bytesContainAiSignal(data)) {
+      addEntry(entries, { group: 'JPEG APP2', key: 'ICC_PROFILE', value: extractPrintableStrings(data, 4).join(' · '), location: 'JPEG APP2 · ICC' });
     }
 
     off += segLen;
@@ -622,8 +716,24 @@ function stripJpeg(bytes) {
     }
     const marker = bytes[off];
     off += 1;
-    if (marker === 0xd9 || marker === 0xda) {
-      parts.push(bytes.subarray(markerStart));
+    if (marker === 0xd9) {
+      parts.push(bytes.subarray(markerStart, off));
+      if (off < bytes.length) removed += 1; // trailing appended data
+      break;
+    }
+    if (marker === 0xda) {
+      // Entropy data: 0xFF is byte-stuffed (FF00) or a restart marker, so the
+      // first FFD9 is the real EOI. Anything after it is appended payload.
+      let eoi = -1;
+      for (let i = markerStart + 2; i + 1 < bytes.length; i += 1) {
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) { eoi = i; break; }
+      }
+      if (eoi >= 0) {
+        parts.push(bytes.subarray(markerStart, eoi + 2));
+        if (eoi + 2 < bytes.length) removed += 1;
+      } else {
+        parts.push(bytes.subarray(markerStart));
+      }
       break;
     }
     if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd8)) {
@@ -645,14 +755,39 @@ function stripJpeg(bytes) {
     // Strip EXIF/XMP (APP1), APP3..APP13 (including C2PA APP11 & IPTC APP13), and COM (0xFE).
     // Keep APP2 ICC_PROFILE so colors stay identical, and APP0 (JFIF) + APP14 (Adobe CMYK).
     const isIccApp2 = marker === 0xe2 && data.length >= 12 && ascii(data, 0, 12) === 'ICC_PROFILE\x00';
+    const isJfifApp0 = marker === 0xe0 && data.length >= 5 && ascii(data, 0, 5) === 'JFIF\x00';
+    const isJfxxApp0 = marker === 0xe0 && data.length >= 5 && ascii(data, 0, 5) === 'JFXX\x00';
+    // Standard Adobe APP14 is exactly 12 bytes ('Adobe' + version/flags/transform);
+    // anything longer can smuggle text. ICC kept only when free of AI markers.
     const shouldDrop =
       marker === 0xe1 ||
-      (marker === 0xe2 && !isIccApp2) ||
+      (marker === 0xe2 && (!isIccApp2 || bytesContainAiSignal(data))) ||
       (marker >= 0xe3 && marker <= 0xed) ||
+      (marker === 0xee && data.length > 12) ||
       marker === 0xef ||
-      marker === 0xfe;
+      marker === 0xfe ||
+      isJfxxApp0;
 
     if (shouldDrop) {
+      removed += 1;
+    } else if (isIccApp2) {
+      const profile = data.subarray(14);
+      const scrubbed = scrubIccProfile(profile);
+      if (scrubbed && !bytesContainAiSignal(scrubbed)) {
+        const seg = bytes.slice(markerStart, segEnd);
+        seg.set(scrubbed, 2 + 2 + 14);
+        parts.push(seg);
+        removed += 1;
+      } else {
+        parts.push(bytes.subarray(markerStart, segEnd));
+      }
+    } else if (isJfifApp0 && data.length > 14) {
+      // Strip the embedded JFIF thumbnail (may carry its own metadata/pixels).
+      const header = bytes.slice(markerStart, markerStart + 2 + 2 + 14);
+      header[2 + 2 + 12] = 0; // thumbnail width
+      header[2 + 2 + 13] = 0; // thumbnail height
+      header[2] = 0; header[3] = 16; // segment length = 14 + 2
+      parts.push(header);
       removed += 1;
     } else {
       parts.push(bytes.subarray(markerStart, segEnd));
@@ -678,6 +813,10 @@ function scanWebp(bytes, entries) {
       parseExifTiff(data.subarray(tiffStart), entries, 'WebP EXIF');
     } else if (fourcc === 'XMP ') {
       parseXmpPacket(utf8Decoder.decode(data), entries, 'WebP XMP');
+    } else if (fourcc === 'ICCP' && bytesContainAiSignal(data)) {
+      addEntry(entries, { group: 'WebP Metadata', key: 'ICCP', value: extractPrintableStrings(data, 4).join(' · '), location: 'Chunk ICCP' });
+    } else if (!['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF', 'ICCP'].includes(fourcc)) {
+      addEntry(entries, { group: 'WebP Metadata', key: fourcc, value: extractPrintableStrings(data, 4).join(' · ') || `${data.length} byte`, location: `Chunk ${fourcc}` });
     } else if (fourcc === 'C2PA' || fourcc === 'JUMB') {
       const strings = extractPrintableStrings(data, 4).join(' · ');
       addEntry(entries, {
@@ -701,8 +840,21 @@ function stripWebp(bytes) {
     const fourcc = ascii(bytes, off, off + 4);
     const size = readU32LE(bytes, off + 4);
     const totalEnd = Math.min(bytes.length, off + 8 + size + (size % 2));
-    if (fourcc === 'EXIF' || fourcc === 'XMP ' || fourcc === 'C2PA' || fourcc === 'JUMB') {
+    const webpKeep = ['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF'].includes(fourcc)
+      || (fourcc === 'ICCP' && !bytesContainAiSignal(bytes.subarray(off + 8, off + 8 + size)));
+    if (!webpKeep) {
       removed += 1;
+    } else if (fourcc === 'ICCP') {
+      const profile = bytes.subarray(off + 8, off + 8 + size);
+      const scrubbed = scrubIccProfile(profile);
+      if (scrubbed && !bytesContainAiSignal(scrubbed)) {
+        const chunkCopy = bytes.slice(off, totalEnd);
+        chunkCopy.set(scrubbed, 8);
+        parts.push(chunkCopy);
+        removed += 1;
+      } else {
+        parts.push(bytes.subarray(off, totalEnd));
+      }
     } else if (fourcc === 'VP8X' && size >= 10 && off + 18 <= bytes.length) {
       const vp8x = bytes.slice(off, totalEnd);
       // Clear XMP (bit 2 = 0x04) & EXIF (bit 3 = 0x08) flags in VP8X header byte 8
@@ -762,9 +914,10 @@ function scanGif(bytes, entries) {
     if (introducer === 0x3b) break;
     if (introducer === 0x21 && off + 2 <= bytes.length) {
       const label = bytes[off + 1];
-      if (label === 0xfe) {
-        const { data, nextOff } = readGifSubBlocks(bytes, off + 2);
-        addEntry(entries, { group: 'GIF Comment', key: 'Comment Extension', value: utf8Decoder.decode(data), location: 'GIF 0x21FE' });
+      if (label === 0xfe || label === 0x01) {
+        const headerSkip = label === 0x01 ? 1 + (bytes[off + 2] || 0) : 0;
+        const { data, nextOff } = readGifSubBlocks(bytes, off + 2 + headerSkip);
+        addEntry(entries, { group: 'GIF Comment', key: label === 0x01 ? 'Plain Text Extension' : 'Comment Extension', value: utf8Decoder.decode(data), location: label === 0x01 ? 'GIF 0x2101' : 'GIF 0x21FE' });
         off = nextOff;
         continue;
       }
@@ -808,8 +961,9 @@ function stripGif(bytes) {
     }
     if (introducer === 0x21 && off + 2 <= bytes.length) {
       const label = bytes[off + 1];
-      if (label === 0xfe) {
-        off = skipGifSubBlocks(bytes, off + 2);
+      if (label === 0xfe || label === 0x01) {
+        const headerSkip = label === 0x01 ? 1 + (bytes[off + 2] || 0) : 0;
+        off = skipGifSubBlocks(bytes, off + 2 + headerSkip);
         removed += 1;
         continue;
       }
@@ -1002,14 +1156,23 @@ function scanMp4Container(bytes, start, end, entries, trail = '') {
       continue;
     }
 
+    if (box.type === 'free' || box.type === 'skip' || (!trail && !MP4_TOP_KEEP.has(box.type) && box.type !== 'uuid')) {
+      const strings = extractPrintableStrings(bytes.subarray(box.payloadStart, box.payloadEnd), 4).join(' · ');
+      if (strings) addEntry(entries, { group: 'MP4/MOV Metadata', key: box.type, value: strings, location: path });
+      continue;
+    }
     if (MP4_CONTAINER_BOXES.has(box.type)) {
       scanMp4Container(bytes, box.payloadStart, box.payloadEnd, entries, path);
     }
   }
 }
 
-function shouldDropMp4Box(bytes, box) {
+const MP4_TOP_KEEP = new Set(['ftyp', 'styp', 'moov', 'mdat', 'moof', 'mfra', 'sidx', 'prft', 'emsg', 'senc', 'pssh']);
+
+function shouldDropMp4Box(bytes, box, trail = '') {
   if (MP4_META_BOXES.has(box.type)) return true;
+  if (box.type === 'free' || box.type === 'skip') return true;
+  if (!trail && !MP4_TOP_KEEP.has(box.type) && !MP4_CONTAINER_BOXES.has(box.type) && box.type !== 'uuid') return true;
   if (box.type === 'uuid' && box.payloadEnd - box.payloadStart >= 16) {
     const uuidHex = toHex(bytes.subarray(box.payloadStart, box.payloadStart + 16));
     if (uuidHex === UUID_XMP || uuidHex === UUID_C2PA) return true;
@@ -1023,7 +1186,7 @@ function rebuildMp4BoxTree(bytes, start, end, removedCounter, trail = '', { skip
   const boxes = parseMp4Boxes(bytes, start, end);
   const kept = [];
   for (const box of boxes) {
-    if (shouldDropMp4Box(bytes, box)) {
+    if (shouldDropMp4Box(bytes, box, trail)) {
       removedCounter.count += 1;
       continue;
     }
@@ -1045,6 +1208,29 @@ function rebuildMp4BoxTree(bytes, start, end, removedCounter, trail = '', { skip
         });
         continue;
       }
+    }
+    if (box.type === 'stsd' && trail.includes('stbl')) {
+      // Visual sample entries carry a 32-byte compressorname that encoders /
+      // generators stamp; zero it without touching codec config boxes.
+      const copy = bytes.slice(box.start, box.end);
+      const entryCount = box.payloadEnd - box.payloadStart >= 8 ? readU32BE(bytes, box.payloadStart + 4) : 0;
+      let entryOff = box.payloadStart + 8;
+      for (let i = 0; i < entryCount && entryOff + 8 <= box.payloadEnd; i += 1) {
+        const entrySize = readU32BE(bytes, entryOff);
+        if (entrySize < 8 || entryOff + entrySize > box.payloadEnd) break;
+        const nameOff = entryOff + 8 + 78; // VisualSampleEntry compressorname
+        if (nameOff + 32 <= entryOff + entrySize) {
+          const nameLen = Math.min(bytes[nameOff], 31);
+          const name = utf8Decoder.decode(bytes.subarray(nameOff + 1, nameOff + 1 + nameLen));
+          if (name && matchAiSignals(name).length > 0) {
+            copy.fill(0, nameOff - box.start, nameOff - box.start + 32);
+            removedCounter.count += 1;
+          }
+        }
+        entryOff += entrySize;
+      }
+      kept.push({ type: box.type, oldStart: box.start, oldEnd: box.end, bytes: copy });
+      continue;
     }
     if (MP4_CONTAINER_BOXES.has(box.type)) {
       const nextTrail = trail ? `${trail}/${box.type}` : box.type;
@@ -1207,7 +1393,7 @@ function collectEbmlMetadata(bytes, start, end, entries, scrubTargets) {
     const id = idInfo.id;
 
     // 0x18538067 = Segment, 0x1549A966 = Info, 0x1254C367 = Tags, 0x7373 = Tag, 0x67C8 = SimpleTag
-    if (id === 0x18538067 || id === 0x1549a966 || id === 0x7373 || id === 0x67c8) {
+    if (id === 0x18538067 || id === 0x1549a966 || id === 0x7373 || id === 0x67c8 || id === 0xae) {
       if (id === 0x18538067) {
         // Walk children inside Segment, skipping huge Cluster (0x1F43B675) binary payloads
         let segOff = dataStart;
@@ -1218,11 +1404,13 @@ function collectEbmlMetadata(bytes, start, end, entries, scrubTargets) {
           if (!cSz) break;
           const cDataStart = segOff + cId.len + cSz.len;
           const cEnd = cSz.val < 0 ? elemEnd : Math.min(elemEnd, cDataStart + cSz.val);
-          if (cId.id === 0x1549a966) {
+          if (cId.id === 0x1549a966 || cId.id === 0x1654ae6b) {
             collectEbmlMetadata(bytes, cDataStart, cEnd, entries, scrubTargets);
-          } else if (cId.id === 0x1254c367) {
-            scrubTargets.push({ start: segOff, end: cEnd, kind: 'Tags' });
-            collectEbmlMetadata(bytes, cDataStart, cEnd, entries, scrubTargets);
+          } else if (cId.id === 0x1254c367 || cId.id === 0x1941a469 || cId.id === 0x1043a770) {
+            const kind = cId.id === 0x1254c367 ? 'Tags' : (cId.id === 0x1941a469 ? 'Attachments' : 'Chapters');
+            scrubTargets.push({ start: segOff, end: cEnd, kind });
+            addEntry(entries, { group: 'WebM Metadata', key: kind, value: extractPrintableStrings(bytes.subarray(cDataStart, cEnd), 4).join(' · ') || `${cEnd - cDataStart} byte`, location: `WebM ${kind}` });
+            if (cId.id === 0x1254c367) collectEbmlMetadata(bytes, cDataStart, cEnd, entries, scrubTargets);
           }
           if (cEnd <= segOff) break;
           segOff = cEnd;
@@ -1230,8 +1418,8 @@ function collectEbmlMetadata(bytes, start, end, entries, scrubTargets) {
         break;
       }
       collectEbmlMetadata(bytes, dataStart, elemEnd, entries, scrubTargets);
-    } else if (id === 0x4d80 || id === 0x5741) {
-      const label = id === 0x4d80 ? 'MuxingApp' : 'WritingApp';
+    } else if (id === 0x4d80 || id === 0x5741 || id === 0x7ba9 || id === 0x536e || id === 0x4461) {
+      const label = id === 0x4d80 ? 'MuxingApp' : id === 0x5741 ? 'WritingApp' : id === 0x7ba9 ? 'Title' : id === 0x536e ? 'TrackName' : 'DateUTC';
       const val = utf8Decoder.decode(bytes.subarray(dataStart, elemEnd));
       if (sanitizeText(val)) {
         addEntry(entries, { group: 'WebM Info', key: label, value: val, location: `WebM ${label}` });
@@ -1400,7 +1588,7 @@ export async function stripMediaMetadata(input, { fileName = '', mimeType = '', 
   }
 
   let result;
-  if (before.format === 'png') result = stripPng(bytes);
+  if (before.format === 'png') result = await stripPng(bytes);
   else if (before.format === 'jpeg') result = stripJpeg(bytes);
   else if (before.format === 'webp') result = stripWebp(bytes);
   else if (before.format === 'gif') result = stripGif(bytes);

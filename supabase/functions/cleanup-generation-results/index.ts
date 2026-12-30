@@ -21,10 +21,9 @@ Deno.serve(async (req: Request) => {
     return Response.json({ error: "Supabase function secrets are unavailable" }, { status: 500 });
   }
   const providedToken = req.headers.get("x-flowgen-cleanup-token") ?? "";
-  const providedKey = req.headers.get("apikey") ?? "";
-  const authorized = cleanupToken
-    ? providedToken === cleanupToken
-    : providedKey === allowedCallerKey;
+  // Fail-closed: CLEANUP_TOKEN terpasang di produksi dan cron mengirimnya;
+  // publishable key publik tidak lagi cukup untuk memanggil cleanup.
+  const authorized = cleanupToken.length > 0 && providedToken === cleanupToken;
   if (!authorized) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }

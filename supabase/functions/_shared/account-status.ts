@@ -35,7 +35,7 @@ export async function assertAccountActive(
   try {
     const res = await fetch(
       `${supabaseUrl}/rest/v1/profiles?select=status&id=eq.${encodeURIComponent(userId)}&limit=1`,
-      { headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}` } },
+      { headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(5e3) },
     );
     if (!res.ok) return null;
     status = (await res.json().catch(() => null))?.[0]?.status;
