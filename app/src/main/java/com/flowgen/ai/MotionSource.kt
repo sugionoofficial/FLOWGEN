@@ -613,21 +613,21 @@ object MotionUrlSource {
             org.json.JSONArray(exclude.toList()).toString() + ");\n" +
             "} catch (e) { return ((window.FlowgenSnapany || window.FlowgenY2mate) ? 'ERROR|adapter: ' : 'WAIT|menunggu adapter: ') + e; } })();"
 
-    fun blobJs(href: String): String {
+    fun blobJs(href: String, token: String): String {
         val q = org.json.JSONObject.quote(href)
         return """
         (async function(href){
           try {
             const b = await (await fetch(href)).blob();
-            FlowGenMotionBridge.begin(b.type || '', b.size);
+            FlowGenMotionBridge.begin('$token', b.type || '', b.size);
             const CH = 384 * 1024;
             for (let o = 0; o < b.size; o += CH) {
               const buf = new Uint8Array(await b.slice(o, o + CH).arrayBuffer());
               let s = ''; for (let i = 0; i < buf.length; i += 8192) s += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
-              FlowGenMotionBridge.chunk(btoa(s));
+              FlowGenMotionBridge.chunk('$token', btoa(s));
             }
-            FlowGenMotionBridge.end();
-          } catch (e) { FlowGenMotionBridge.fail(String(e)); }
+            FlowGenMotionBridge.end('$token');
+          } catch (e) { FlowGenMotionBridge.fail('$token', String(e)); }
         })($q);
         """.trimIndent()
     }
@@ -682,7 +682,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     val lastConvError = remember { arrayOf("") }
     var webConv by remember { mutableStateOf<MotionWebConverter?>(null) }
     fun finishWith(file: File) {
-        if (finished) return
+        if (finished || disposed[0]) { file.delete(); return }
         // Format AV1/VP9 tidak bisa diputar di banyak HP ("Can't play this video") dan
         // ditolak Google Flow → ubah ke MP4 H.264 di HP; bila HP tak bisa mendekode,
         // coba kualitas lain di layanan.
@@ -858,8 +858,10 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     }
 
     // Transfer blob: dari JS ke file.
+    val bridgeToken = remember { java.util.UUID.randomUUID().toString() }
     val bridge = remember {
-        MotionBlobBridge(MotionUrlSource.outDir(context)) { event, file, msg ->
+        MotionBlobBridge(MotionUrlSource.outDir(context), bridgeToken) { event, file, msg ->
+            if (disposed[0]) return@MotionBlobBridge
             main.post {
                 when (event) {
                     MotionBlobBridge.BEGIN -> { downloading = true; status = msg }
@@ -940,7 +942,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                         if (tried.add(arg)) {
                             downloading = true
                             status = "Menyalin video dari halaman…"
-                            web.evaluateJavascript(MotionUrlSource.blobJs(arg), null)
+                            web.evaluateJavascript(MotionUrlSource.blobJs(arg, bridgeToken), null)
                         }
                     }
                     "ERROR" -> {
@@ -1418,40 +1420,68 @@ private fun MotionCutResult(cut: FlowMotion.Prepared) {
     }
 }
 
-/** Jembatan JS → file untuk video blob: (dipakai bila layanan membuat video di halaman). */
-class MotionBlobBridge(private val dir: File, private val onEvent: (Int, File?, String) -> Unit) {
-    companion object { const val BEGIN = 0; const val DONE = 1; const val FAIL = 2 }
+/** Jembatan JS → file untuk video blob: (dipakai bila layanan membuat video di halaman).
+ *  Hanya skrip blob milik sendiri yang tahu [token]; iframe/iklan tanpa token ditolak. */
+class MotionBlobBridge(
+    private val dir: File,
+    private val token: String,
+    private val onEvent: (Int, File?, String) -> Unit,
+) {
+    companion object {
+        const val BEGIN = 0; const val DONE = 1; const val FAIL = 2
+        private const val MAX_BYTES = 400L * 1024 * 1024
+    }
     private var out: FileOutputStream? = null
     private var file: File? = null
+    private var expected = -1L
+    private var written = 0L
+    private var failed = false
+
+    private fun abort(msg: String) {
+        runCatching { out?.close() }; out = null
+        file?.delete(); file = null
+        if (!failed) { failed = true; onEvent(FAIL, null, msg) }
+    }
 
     @JavascriptInterface
-    fun begin(type: String, size: Long) {
+    @Synchronized
+    fun begin(t: String, type: String, size: Long) {
+        if (t != token) return
+        if (size !in 1..MAX_BYTES) { abort("Video dari halaman terlalu besar (> 400 MB)."); return }
         runCatching { out?.close() }
         val f = File(dir, "src-" + System.currentTimeMillis() + ".mp4")
-        file = f
-        out = FileOutputStream(f)
+        file = f; expected = size; written = 0; failed = false
+        out = runCatching { FileOutputStream(f) }.getOrElse { abort("Tidak dapat menulis file unduhan."); return }
         onEvent(BEGIN, null, "Menyalin video dari halaman (" + (size / 1024 / 1024) + " MB)…")
     }
 
     @JavascriptInterface
-    fun chunk(b64: String) {
-        runCatching { out?.write(Base64.decode(b64, Base64.DEFAULT)) }
+    @Synchronized
+    fun chunk(t: String, b64: String) {
+        if (t != token || failed) return
+        val stream = out ?: return
+        if (b64.length > 1024 * 1024) { abort("Data dari halaman tidak valid."); return }
+        val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrElse { abort("Data dari halaman rusak."); return }
+        written += bytes.size
+        if (written > MAX_BYTES || (expected > 0 && written > expected)) { abort("Video dari halaman terlalu besar (> 400 MB)."); return }
+        runCatching { stream.write(bytes) }.onFailure { abort("Gagal menulis file unduhan (penyimpanan penuh?).") }
     }
 
     @JavascriptInterface
-    fun end() {
-        runCatching { out?.close() }
-        out = null
+    @Synchronized
+    fun end(t: String) {
+        if (t != token || failed) return
+        runCatching { out?.close() }; out = null
         val f = file ?: return
+        if (expected > 0 && written != expected) { f.delete(); onEvent(FAIL, null, "Unduhan dari halaman tidak lengkap — coba lagi."); return }
         if (MotionUrlSource.isVideoFile(f)) onEvent(DONE, f, "")
         else { f.delete(); onEvent(FAIL, null, "Data dari halaman bukan video — ketuk tombol unduh lain.") }
     }
 
     @JavascriptInterface
-    fun fail(msg: String) {
-        runCatching { out?.close() }
-        out = null
-        file?.delete()
-        onEvent(FAIL, null, "Gagal menyalin video: $msg")
+    @Synchronized
+    fun fail(t: String, msg: String) {
+        if (t != token) return
+        abort("Gagal menyalin video: $msg")
     }
 }

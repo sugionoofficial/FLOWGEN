@@ -339,6 +339,10 @@ fun MetadataToolScreen(
         progress = 0; progressLabel = ""
         scope.launch {
             val media = withContext(Dispatchers.IO) { queryPicked(context, uri) }
+            if (media.size < 0L) {
+                error = "Ukuran file tidak dapat dibaca. Pilih file dari penyimpanan lokal."
+                return@launch
+            }
             if (media.size == 0L) {
                 error = "File kosong tidak dapat dipindai."
                 return@launch

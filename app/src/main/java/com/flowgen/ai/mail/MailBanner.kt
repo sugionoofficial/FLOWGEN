@@ -192,7 +192,12 @@ class MailBanner private constructor(
 
     private fun openLink(url: String) {
         val handler = onLink
-        if (handler != null) {
+        // Link email hanya boleh dimuat di WebView sesi login bila host-nya
+        // provider resmi; selain itu buka di browser eksternal tanpa sesi.
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        val trusted = listOf("google.com", "openai.com", "chatgpt.com", "freebeat.ai", "maxadz.com")
+            .any { host == it || host.endsWith(".$it") }
+        if (handler != null && trusted) {
             runCatching { handler(url) }
             Toast.makeText(activity, "Membuka link verifikasi…", Toast.LENGTH_SHORT).show()
         } else {

@@ -149,8 +149,20 @@ object HistoryMediaLoader {
         }
         try {
             check(connection.responseCode in 200..299) { "HTTP " + connection.responseCode }
+            val maxBytes = 25L * 1024 * 1024
+            check(connection.contentLengthLong in -1..maxBytes) { "Gambar terlalu besar" }
             val out = ByteArrayOutputStream()
-            connection.inputStream.use { it.copyTo(out) }
+            connection.inputStream.use { input ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    check(total <= maxBytes) { "Gambar terlalu besar" }
+                    out.write(buf, 0, n)
+                }
+            }
             return out.toByteArray()
         } finally {
             connection.disconnect()

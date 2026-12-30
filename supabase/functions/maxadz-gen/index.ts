@@ -267,10 +267,10 @@ async function persistSubmitted(record: Record<string, unknown>): Promise<boolea
   }).then(() => true).catch(() => false);
 }
 
-async function persistStatus(recordId: string, status: number, data: Record<string, unknown>): Promise<void> {
+async function persistStatus(callerId: string, recordId: string, status: number, data: Record<string, unknown>): Promise<void> {
   const pick = pickFrom(data);
   const text = (v: unknown) => typeof v === "string" && v.trim() ? v.trim().slice(0, 2000) : null;
-  await patch("maxadz_records", `record_id=eq.${encodeURIComponent(recordId)}`, {
+  await patch("maxadz_records", `record_id=eq.${encodeURIComponent(recordId)}&user_id=eq.${callerId}`, {
     status: Number.isFinite(status) ? status : 0,
     result_url: text(pick("resultUrl", "result_url", "videoUrl")),
     cover_url: text(pick("coverUrl", "cover_url", "thumbnailUrl")),
@@ -394,26 +394,24 @@ async function submitWithAccount(caller: Caller, body: Record<string, unknown>, 
 
 async function userStatus(caller: Caller, body: Record<string, unknown>): Promise<unknown> {
   const recordId = requireStr(body.record_id, "record_id", 64);
-  const wantedId = Number(body.account_id);
-  let acc: MxAccount;
-  if (Number.isFinite(wantedId) && wantedId > 0) {
-    const rows = await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${wantedId}&limit=1`);
-    acc = rows?.[0];
-    if (!acc) {
-      const records = await restJson<Array<Record<string, unknown>>>(`maxadz_records?select=*&record_id=eq.${encodeURIComponent(recordId)}&user_id=eq.${encodeURIComponent(caller.id)}&status=in.(1,2)&limit=1`);
-      const saved = records?.[0];
-      if (saved) return { record: { ...saved, id: saved.record_id, type: saved.mode } };
-      throw new HttpError("Akun MaxAdz pemilik record ini tidak ditemukan.", 404);
-    }
-  } else {
-    acc = await pickAccount();
+  // Kepemilikan dari record lokal caller; account_id body tidak dipercaya.
+  const records = await restJson<Array<Record<string, unknown>>>(
+    `maxadz_records?select=*&record_id=eq.${encodeURIComponent(recordId)}&user_id=eq.${caller.id}`);
+  const saved = records?.[0];
+  if (!saved) throw new HttpError("Tidak ada.", 404);
+  const accountId = +saved.account_id;
+  const acc = accountId > 0
+    ? (await restJson<MxAccount[]>(`maxadz_accounts?select=*&id=eq.${accountId}`))?.[0] : undefined;
+  if (!acc) {
+    if (+saved.status === 1 || +saved.status === 2) return { record: { ...saved, id: saved.record_id, type: saved.mode } };
+    throw new HttpError("Akun pemilik record tidak ditemukan.", 404);
   }
   const data = await withToken(acc, (token) => mxCall(`/creation/${encodeURIComponent(recordId)}`, { token }));
   const r = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
   const pick = pickFrom(r);
   const statusRaw = pick("status");
   const status = typeof statusRaw === "number" ? statusRaw : Number(statusRaw ?? -1);
-  await persistStatus(recordId, status, r);
+  await persistStatus(caller.id, recordId, status, r);
   return { record: {
     id: String(pick("id", "recordId") ?? recordId), account_id: acc.id,
     type: typeof r.type === "number" ? r.type : 2, status: Number.isFinite(status) ? status : 0,

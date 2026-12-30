@@ -148,11 +148,12 @@ test("too many references do not create a provider request", async () => {
 });
 
 test("record status and history routes still work", async () => {
-  const result = await call({ action: "status", record_id: "local-record-test", account_id: 1 });
+  savedRecords = [{ record_id: "local-record-test", account_id: 1, status: 0, mode: 2 }];
+  const result = await call({ action: "status", record_id: "local-record-test", account_id: 999 });
   assert.equal(result.status, 200);
   assert.equal((await result.json()).record.duration, 10);
   assert.equal(stored[0].status, 1);
-  assert.deepEqual(await (await call({ action: "records" })).json(), { records: [] });
+  assert.deepEqual(await (await call({ action: "records" })).json(), { records: savedRecords });
 });
 
 const generate = () => call({ action: "submit", ...params, prompt: "local test" });
@@ -209,6 +210,7 @@ test("terminal history survives account deletion and is scoped to caller",async(
 });
 test("token refresh on a held account preserves quarantine while polling by account ID",async()=>{
   accountStatus="submit_unknown"; accountError="quarantine warning"; tokenExpired=true;
+  savedRecords=[{record_id:"local-record-test",account_id:1,mode:2,status:0}];
   const result=await call({action:"status",record_id:"local-record-test",account_id:1});
   assert.equal(result.status,200);
   assert.equal(accountStatus,"submit_unknown"); assert.equal(accountError,"quarantine warning");
@@ -220,4 +222,12 @@ test("empty claim pool is actionable and does not submit",async()=>{
   const result=await generate();
   assert.equal(result.status,503); assert.match((await result.json()).error,/Admin Center/);
   assert.equal(submits.length,0);
+});
+
+test("status of another user's record is not exposed via shared account", async () => {
+  savedRecords = [];
+  const before = providerCalls.length;
+  const result = await call({ action: "status", record_id: "local-record-test", account_id: 1 });
+  assert.equal(result.status, 404);
+  assert.equal(providerCalls.length, before);
 });

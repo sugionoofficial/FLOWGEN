@@ -187,8 +187,6 @@ async function B(e, t) {
     token_expires_at: new Date(
       Date.now() + (n > 0 ? n * 1e3 : 20 * 60 * 1e3),
     ).toISOString(),
-    status: "active",
-    last_error: null,
     updated_at: h(),
   });
 }
@@ -334,7 +332,15 @@ async function W() {
     { balance: (typeof t == "object" && t !== null ? t : {}).balance ?? 0 }
   );
 }
-async function X(e) {
+async function X(caller, e) {
+  // Riwayat hanya record milik caller; pool bersama tidak mengekspos
+  // prompt/hasil pengguna lain.
+  let own = new Set(
+    ((await k(
+      `maxadz_records?select=record_id&user_id=eq.${encodeURIComponent(caller.id)}&order=created_at.desc&limit=200`,
+    )) ?? []).map((r) => String(r.record_id)),
+  );
+  if (!own.size) return { records: [], total: 0, pages: 1 };
   let t = Math.min(100, Math.max(1, Number(e.page_size ?? 20) || 20)),
     n = {
       pageNum: Math.max(1, Number(e.page_num ?? 1) || 1),
@@ -351,6 +357,7 @@ async function X(e) {
         ),
         c = Array.isArray(i?.records) ? i.records : [];
       for (let l of c) {
+        if (!own.has(String(l?.id ?? l?.recordId ?? ""))) continue;
         let p = typeof l == "object" && l !== null ? l : {},
           s = U(p),
           m = s("status");
@@ -578,7 +585,7 @@ Deno.serve((e) =>
     {
       options: () => Y(),
       points: () => W(),
-      list: (t, n) => X(n),
+      list: (t, n) => X(t, n),
       upload: (t, n) => V(n),
       video_info: (t, n) => Q(n),
       video_frames: (t, n) => Z(n),
