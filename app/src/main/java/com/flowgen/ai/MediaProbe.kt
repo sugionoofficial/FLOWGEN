@@ -36,6 +36,8 @@ internal data class EvClip(
 ) {
     /** Durasi klip di hasil akhir. */
     val outMs: Long get() = if (isImage) imageMs else ((endMs - startMs).coerceAtLeast(1L) / speed).toLong()
+}
+
 internal fun evDisplayName(context: Context, uri: Uri, fallback: String): String = runCatching {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
@@ -104,5 +106,4 @@ internal fun evThumb(context: Context, clip: EvClip, maxDim: Int = 160): Bitmap?
     }
 }.getOrNull()
 
-/** Ukuran output (genap) dari rasio + sisi pendek. */
 internal fun evIsCancel(e: Throwable): Boolean = e is CancellationException
