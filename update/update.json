@@ -5,7 +5,7 @@
   "minSupportedVersionCode": 1,
   "releaseNotes": "Fitur Mail pindah dari Admin Center ke tab Alat, sekarang bisa dipakai semua pengguna. Isi akun Gmail & App Password milikmu sendiri di tab Data; tersimpan terenkripsi di HP ini.",
   "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.105/flowgen-0.5.105.apk",
-  "sha256": "",
+  "sha256": "9d9123d6ceba12ee9daff6712d47ee5e4ead4aca3d290f2c477fffd10f0cf1ac",
   "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.105",
-  "updatedAt": "2027-01-01T08:16:27Z"
+  "updatedAt": "2027-01-01T10:22:11Z"
 }
