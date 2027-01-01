@@ -1515,7 +1515,7 @@ function stripWebm(bytes, { asParts = false } = {}) {
   return { cleanedBytes: out, cleanedSize: out.length, removedChunks: removed };
 }
 
-function buildScanReportFromEntries(detected, fileSize, entries) {
+function buildScanReportFromEntries(detected, fileSize, entries, detail = []) {
   const toolSet = new Set();
   const reasonSet = new Set();
   for (const entry of entries) {
@@ -1539,7 +1539,356 @@ function buildScanReportFromEntries(detected, fileSize, entries) {
     totalEntries: entries.length,
     aiEntriesCount,
     removable: entries.length > 0,
+    detail,
   };
+}
+
+// ---- Detail metadata teknis (bukan penanda AIGC) ----
+// Baris {group,label,value} Bahasa Indonesia untuk panel "Detail Metadata"
+// agar hasil scan file bersih tidak terlihat kosong. Nilai yang tidak
+// terbaca ditandai "tidak ada", tidak pernah dikarang.
+function detailRow(rows, group, label, value) {
+  rows.push({ group, label, value: value === '' || value == null ? 'tidak ada' : String(value) });
+}
+function fmtDurationSec(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  return `${sec.toFixed(2).replace('.', ',')} detik`;
+}
+function fmtBitrate(bps) {
+  if (!Number.isFinite(bps) || bps <= 0) return '';
+  return bps >= 1000000
+    ? `±${(bps / 1000000).toFixed(2).replace('.', ',')} Mbps`
+    : `±${Math.round(bps / 1000)} kbps`;
+}
+function macEpochDate(sec) {
+  if (!sec) return '';
+  const ms = (sec - 2082844800) * 1000; // epoch Mac 1904 -> Unix
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().replace('.000Z', 'Z');
+}
+function mp4Language(packed) {
+  if (!packed) return '';
+  const chars = [10, 5, 0].map((s) => String.fromCharCode(((packed >> s) & 0x1f) + 0x60));
+  const lang = chars.join('');
+  return lang === 'und' ? 'und (tidak ditentukan)' : lang;
+}
+const MP4_CODEC_LABELS = {
+  avc1: 'H.264 / AVC (avc1)', avc3: 'H.264 / AVC (avc3)', hvc1: 'H.265 / HEVC (hvc1)',
+  hev1: 'H.265 / HEVC (hev1)', mp4v: 'MPEG-4 Visual (mp4v)', vp09: 'VP9 (vp09)',
+  av01: 'AV1 (av01)', mp4a: 'AAC (mp4a)', '.mp3': 'MP3', opus: 'Opus', alac: 'ALAC',
+  'sowt': 'PCM', 'twos': 'PCM', 'in24': 'PCM 24-bit', 'in32': 'PCM 32-bit',
+};
+
+function mp4MetaTags(bytes, metaBox) {
+  // meta (version/flags 4 byte) -> hdlr + keys + ilst (gaya Android mdta)
+  // atau ilst klasik iTunes (mean/name/data, ©too, ©day, dst).
+  const tags = [];
+  // meta standar punya header version/flags 4 byte; muxer Android menulis
+  // meta tanpa header itu (hdlr langsung). Coba keduanya.
+  let children = parseMp4Boxes(bytes, metaBox.payloadStart, metaBox.payloadEnd);
+  if (!children.some((c) => ['hdlr', 'keys', 'ilst'].includes(c.type))) {
+    children = parseMp4Boxes(bytes, metaBox.payloadStart + 4, metaBox.payloadEnd);
+  }
+  const keysBox = children.find((c) => c.type === 'keys');
+  const ilstBox = children.find((c) => c.type === 'ilst');
+  if (!ilstBox) return tags;
+  const keyNames = [];
+  if (keysBox) {
+    let off = keysBox.payloadStart + 8; // version/flags + entry_count
+    while (off + 8 <= keysBox.payloadEnd) {
+      const size = readU32BE(bytes, off);
+      if (size < 8 || off + size > keysBox.payloadEnd) break;
+      keyNames.push(utf8Decoder.decode(bytes.subarray(off + 8, off + size)));
+      off += size;
+    }
+  }
+  for (const atom of parseMp4Boxes(bytes, ilstBox.payloadStart, ilstBox.payloadEnd)) {
+    const subs = parseMp4Boxes(bytes, atom.payloadStart, atom.payloadEnd);
+    const meanBox = subs.find((c) => c.type === 'mean');
+    const nameBox = subs.find((c) => c.type === 'name');
+    const dataBox = subs.find((c) => c.type === 'data');
+    let label = atom.type;
+    const idx = readU32BE(bytes, atom.start + 4);
+    if (keyNames.length && idx >= 1 && idx <= keyNames.length) label = keyNames[idx - 1];
+    else if (meanBox && nameBox) {
+      label = `${utf8Decoder.decode(bytes.subarray(meanBox.payloadStart + 4, meanBox.payloadEnd))}:`
+        + utf8Decoder.decode(bytes.subarray(nameBox.payloadStart + 4, nameBox.payloadEnd));
+    }
+    let value = '';
+    if (dataBox && dataBox.payloadEnd - dataBox.payloadStart > 8) {
+      const dataType = readU32BE(bytes, dataBox.payloadStart);
+      const raw = bytes.subarray(dataBox.payloadStart + 8, dataBox.payloadEnd);
+      if (dataType === 21 || dataType === 22) { // integer
+        let n = 0;
+        for (const b of raw) n = n * 256 + b;
+        value = String(n);
+      } else {
+        value = sanitizeText(utf8Decoder.decode(raw), 200);
+        if (!value && raw.length <= 8) { // nilai numerik (mis. com.video.file.type=0)
+          let n = 0;
+          for (const b of raw) n = n * 256 + b;
+          value = String(n);
+        }
+      }
+    }
+    tags.push({ label, value });
+  }
+  return tags;
+}
+
+function buildMp4Detail(bytes, detected, fileName, rows) {
+  const top = parseMp4Boxes(bytes, 0, bytes.length);
+  const ftyp = top.find((b) => b.type === 'ftyp' || b.type === 'styp');
+  detailRow(rows, 'Container', 'Brand utama', ftyp ? ascii(bytes, ftyp.payloadStart, ftyp.payloadStart + 4).trim() : '');
+  detailRow(rows, 'Container', 'Versi minor', ftyp ? readU32BE(bytes, ftyp.payloadStart + 4) : '');
+  const brands = [];
+  if (ftyp) {
+    for (let o = ftyp.payloadStart + 8; o + 4 <= ftyp.payloadEnd; o += 4) brands.push(ascii(bytes, o, o + 4).trim());
+  }
+  detailRow(rows, 'Container', 'Brand kompatibel', brands.filter(Boolean).join(', '));
+  detailRow(rows, 'Container', 'Box utama', top.map((b) => b.type).join(', '));
+
+  const moov = top.find((b) => b.type === 'moov');
+  const moovChildren = moov ? parseMp4Boxes(bytes, moov.payloadStart, moov.payloadEnd) : [];
+  const mvhd = moovChildren.find((b) => b.type === 'mvhd');
+  let movieDuration = 0;
+  if (mvhd) {
+    const v = bytes[mvhd.payloadStart];
+    const creation = v === 1 ? readU32BE(bytes, mvhd.payloadStart + 8) : readU32BE(bytes, mvhd.payloadStart + 4);
+    const timescale = readU32BE(bytes, mvhd.payloadStart + (v === 1 ? 20 : 12));
+    const duration = readU32BE(bytes, mvhd.payloadStart + (v === 1 ? 28 : 16));
+    movieDuration = timescale ? duration / timescale : 0;
+    detailRow(rows, 'Container', 'Durasi', fmtDurationSec(movieDuration));
+    detailRow(rows, 'Container', 'Bitrate total', movieDuration ? fmtBitrate((bytes.length * 8) / movieDuration) : '');
+    detailRow(rows, 'Container', 'Waktu dibuat (mvhd)', macEpochDate(creation));
+  }
+
+  const tags = [];
+  for (const child of moovChildren) {
+    if (child.type === 'meta') tags.push(...mp4MetaTags(bytes, child));
+    if (child.type === 'udta') {
+      for (const sub of parseMp4Boxes(bytes, child.payloadStart, child.payloadEnd)) {
+        if (sub.type === 'meta') tags.push(...mp4MetaTags(bytes, sub));
+        else if (sub.type.startsWith('©') || sub.type === 'loci') {
+          tags.push({
+            label: sub.type,
+            value: sanitizeText(utf8Decoder.decode(bytes.subarray(sub.payloadStart, sub.payloadEnd)), 200),
+          });
+        }
+      }
+    }
+  }
+  if (tags.length) {
+    for (const t of tags) detailRow(rows, 'Tag container', t.label, t.value);
+  } else {
+    detailRow(rows, 'Tag container', 'Tag meta/udta', '');
+  }
+  const hasGps = tags.some((t) => /xyz|loci|location|gps/i.test(t.label));
+  detailRow(rows, 'Tag container', 'GPS / lokasi', hasGps ? 'ada (lihat tag di atas)' : '');
+  const encoder = tags.find((t) => /©too|encoder|software/i.test(t.label));
+  detailRow(rows, 'Tag container', 'Encoder / software', encoder ? encoder.value : '');
+
+  const traks = moovChildren.filter((b) => b.type === 'trak');
+  traks.forEach((trak, i) => {
+    const trakChildren = parseMp4Boxes(bytes, trak.payloadStart, trak.payloadEnd);
+    const tkhd = trakChildren.find((b) => b.type === 'tkhd');
+    const mdia = trakChildren.find((b) => b.type === 'mdia');
+    const mdiaChildren = mdia ? parseMp4Boxes(bytes, mdia.payloadStart, mdia.payloadEnd) : [];
+    const mdhd = mdiaChildren.find((b) => b.type === 'mdhd');
+    const hdlr = mdiaChildren.find((b) => b.type === 'hdlr');
+    const handlerType = hdlr ? ascii(bytes, hdlr.payloadStart + 8, hdlr.payloadStart + 12) : '';
+    const kind = handlerType === 'vide' ? 'Video' : handlerType === 'soun' ? 'Audio' : (handlerType || 'Trek');
+    const group = `Trek ${i + 1} · ${kind}`;
+    const handlerName = hdlr
+      ? sanitizeText(utf8Decoder.decode(bytes.subarray(hdlr.payloadStart + 24, hdlr.payloadEnd)).replace(/\0+$/g, ''), 80)
+      : '';
+    detailRow(rows, group, 'Handler', handlerName || handlerType);
+
+    let timescale = 0;
+    let trackDuration = 0;
+    if (mdhd) {
+      const v = bytes[mdhd.payloadStart];
+      const creation = v === 1 ? readU32BE(bytes, mdhd.payloadStart + 8) : readU32BE(bytes, mdhd.payloadStart + 4);
+      timescale = readU32BE(bytes, mdhd.payloadStart + (v === 1 ? 20 : 12));
+      const duration = readU32BE(bytes, mdhd.payloadStart + (v === 1 ? 28 : 16));
+      trackDuration = timescale ? duration / timescale : 0;
+      const langOff = mdhd.payloadStart + (v === 1 ? 32 : 20);
+      detailRow(rows, group, 'Durasi trek', fmtDurationSec(trackDuration));
+      detailRow(rows, group, 'Bahasa', mp4Language(readU16BE(bytes, langOff)));
+      detailRow(rows, group, 'Waktu dibuat (mdhd)', macEpochDate(creation));
+    }
+
+    const minf = mdiaChildren.find((b) => b.type === 'minf');
+    const stbl = minf ? parseMp4Boxes(bytes, minf.payloadStart, minf.payloadEnd).find((b) => b.type === 'stbl') : null;
+    const stblChildren = stbl ? parseMp4Boxes(bytes, stbl.payloadStart, stbl.payloadEnd) : [];
+    const stsd = stblChildren.find((b) => b.type === 'stsd');
+    if (stsd && stsd.payloadEnd - stsd.payloadStart > 16) {
+      const entryStart = stsd.payloadStart + 8;
+      const codec = ascii(bytes, entryStart + 4, entryStart + 8);
+      detailRow(rows, group, 'Codec', MP4_CODEC_LABELS[codec] || codec);
+      if (kind === 'Video') {
+        const w = readU16BE(bytes, entryStart + 32);
+        const h = readU16BE(bytes, entryStart + 34);
+        let tkW = 0;
+        let tkH = 0;
+        if (tkhd) {
+          tkW = readU32BE(bytes, tkhd.payloadEnd - 8) / 65536;
+          tkH = readU32BE(bytes, tkhd.payloadEnd - 4) / 65536;
+        }
+        detailRow(rows, group, 'Resolusi', (tkW && tkH) ? `${tkW}×${tkH}` : (w && h ? `${w}×${h}` : ''));
+        const compressor = sanitizeText(
+          utf8Decoder.decode(bytes.subarray(entryStart + 83, entryStart + 83 + Math.min(31, bytes[entryStart + 82] || 0))), 60);
+        if (compressor) detailRow(rows, group, 'Compressor name', compressor);
+      }
+      if (kind === 'Audio') {
+        let channels = readU16BE(bytes, entryStart + 24);
+        let sampleRate = readU32BE(bytes, entryStart + 32) / 65536;
+        // HE-AAC: sample rate tersimpan adalah rate inti; SBR menggandakannya
+        // dan Parametric Stereo membuat inti mono menjadi stereo (esds ASC
+        // objectType 29 = HE-AAC v2, 5 = HE-AAC v1).
+        const entryEnd = entryStart + readU32BE(bytes, entryStart);
+        const esdsAt = ascii(bytes, entryStart, Math.min(entryEnd, bytes.length)).indexOf('esds');
+        if (codec === 'mp4a' && esdsAt > 0) {
+          const esdsStart = entryStart + esdsAt + 4;
+          for (let o = esdsStart; o + 2 < entryEnd; o += 1) {
+            if (bytes[o] === 0x05 && bytes[o + 1] >= 2 && bytes[o + 1] <= 8) {
+              const objectType = bytes[o + 2] >> 3;
+              if (objectType === 29 || objectType === 5) {
+                sampleRate *= 2;
+                if (objectType === 29 && channels === 1) channels = 2;
+                detailRow(rows, group, 'Profil audio', objectType === 29 ? 'HE-AAC v2 (SBR + Parametric Stereo)' : 'HE-AAC (SBR)');
+              }
+              break;
+            }
+          }
+        }
+        detailRow(rows, group, 'Channel', channels ? `${channels}${channels === 2 ? ' (stereo)' : channels === 1 ? ' (mono)' : ''}` : '');
+        detailRow(rows, group, 'Sample rate', sampleRate ? `${Math.round(sampleRate)} Hz` : '');
+      }
+    }
+
+    const stsz = stblChildren.find((b) => b.type === 'stsz');
+    if (stsz) {
+      const sampleSize = readU32BE(bytes, stsz.payloadStart + 4);
+      const count = readU32BE(bytes, stsz.payloadStart + 8);
+      let trackBytes = sampleSize * count;
+      if (!sampleSize) {
+        trackBytes = 0;
+        for (let s = 0; s < count && stsz.payloadStart + 12 + s * 4 + 4 <= stsz.payloadEnd; s += 1) {
+          trackBytes += readU32BE(bytes, stsz.payloadStart + 12 + s * 4);
+        }
+      }
+      detailRow(rows, group, kind === 'Video' ? 'Jumlah frame' : 'Jumlah sample', count || '');
+      if (trackDuration) detailRow(rows, group, 'Bitrate trek', fmtBitrate((trackBytes * 8) / trackDuration));
+    }
+    const stts = stblChildren.find((b) => b.type === 'stts');
+    if (stts && kind === 'Video' && timescale) {
+      const entryCount = readU32BE(bytes, stts.payloadStart + 4);
+      let samples = 0;
+      let totalDelta = 0;
+      for (let e = 0; e < entryCount; e += 1) {
+        const off = stts.payloadStart + 8 + e * 8;
+        if (off + 8 > stts.payloadEnd) break;
+        samples += readU32BE(bytes, off);
+        totalDelta += readU32BE(bytes, off) * readU32BE(bytes, off + 4);
+      }
+      if (samples && totalDelta) {
+        const fps = (samples * timescale) / totalDelta;
+        detailRow(rows, group, 'Frame rate', `${(Math.abs(fps - Math.round(fps)) < 0.1 ? Math.round(fps) : fps.toFixed(2).replace('.', ','))} fps`);
+      }
+    }
+  });
+  if (!traks.length) detailRow(rows, 'Trek', 'Trek media', '');
+}
+
+function buildImageDetail(bytes, detected, rows) {
+  if (detected.format === 'png') {
+    const chunks = [];
+    let off = 8;
+    while (off + 8 <= bytes.length) {
+      const size = readU32BE(bytes, off);
+      const type = ascii(bytes, off + 4, off + 8);
+      chunks.push(type);
+      if (type === 'IHDR' && off + 8 + 13 <= bytes.length) {
+        detailRow(rows, 'Gambar', 'Dimensi', `${readU32BE(bytes, off + 8)}×${readU32BE(bytes, off + 12)}`);
+        detailRow(rows, 'Gambar', 'Bit depth', bytes[off + 16]);
+        const colorTypes = { 0: 'grayscale', 2: 'RGB', 3: 'palette', 4: 'grayscale+alpha', 6: 'RGBA' };
+        detailRow(rows, 'Gambar', 'Tipe warna', colorTypes[bytes[off + 17]] || bytes[off + 17]);
+      }
+      if (size < 0 || off + 12 + size > bytes.length + 12) break;
+      off += 12 + size;
+      if (type === 'IEND') break;
+    }
+    detailRow(rows, 'Gambar', 'Chunk', chunks.join(', '));
+  } else if (detected.format === 'jpeg') {
+    const segments = [];
+    let off = 2;
+    while (off + 4 <= bytes.length) {
+      if (bytes[off] !== 0xff) break;
+      const marker = bytes[off + 1];
+      if (marker === 0xda) { segments.push('SOS'); break; }
+      const size = readU16BE(bytes, off + 2);
+      const names = { 0xe0: 'APP0', 0xe1: 'APP1', 0xe2: 'APP2', 0xed: 'APP13', 0xee: 'APP14', 0xdb: 'DQT', 0xc4: 'DHT', 0xdd: 'DRI', 0xfe: 'COM' };
+      segments.push(names[marker] || `FF${marker.toString(16).toUpperCase().padStart(2, '0')}`);
+      if ((marker >= 0xc0 && marker <= 0xcf) && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        detailRow(rows, 'Gambar', 'Dimensi', `${readU16BE(bytes, off + 7)}×${readU16BE(bytes, off + 5)}`);
+        detailRow(rows, 'Gambar', 'Bit depth', bytes[off + 4]);
+        detailRow(rows, 'Gambar', 'Komponen warna', bytes[off + 9]);
+        detailRow(rows, 'Gambar', 'Encoding', marker === 0xc2 ? 'progressive' : 'baseline');
+      }
+      if (size < 2) break;
+      off += 2 + size;
+    }
+    detailRow(rows, 'Gambar', 'Segment', segments.join(', '));
+  } else if (detected.format === 'webp') {
+    const chunks = [];
+    let off = 12;
+    while (off + 8 <= bytes.length) {
+      const type = ascii(bytes, off, off + 4);
+      const size = readU32LE(bytes, off + 4);
+      chunks.push(type.trim());
+      if (type === 'VP8X' && off + 18 <= bytes.length) {
+        const w = 1 + (bytes[off + 12] | (bytes[off + 13] << 8) | (bytes[off + 14] << 16));
+        const h = 1 + (bytes[off + 15] | (bytes[off + 16] << 8) | (bytes[off + 17] << 16));
+        detailRow(rows, 'Gambar', 'Dimensi', `${w}×${h}`);
+        detailRow(rows, 'Gambar', 'Mode', 'extended (VP8X)');
+      } else if (type === 'VP8L' && off + 13 <= bytes.length) {
+        const bits = readU32LE(bytes, off + 9);
+        detailRow(rows, 'Gambar', 'Dimensi', `${(bits & 0x3fff) + 1}×${((bits >> 14) & 0x3fff) + 1}`);
+        detailRow(rows, 'Gambar', 'Mode', 'lossless (VP8L)');
+      } else if (type === 'VP8 ' && off + 18 <= bytes.length) {
+        detailRow(rows, 'Gambar', 'Dimensi', `${readU16LE(bytes, off + 14) & 0x3fff}×${readU16LE(bytes, off + 16) & 0x3fff}`);
+        detailRow(rows, 'Gambar', 'Mode', 'lossy (VP8)');
+      }
+      if (size < 0) break;
+      off += 8 + size + (size % 2);
+    }
+    detailRow(rows, 'Gambar', 'Chunk', chunks.join(', '));
+  } else if (detected.format === 'gif') {
+    detailRow(rows, 'Gambar', 'Versi', ascii(bytes, 0, 6));
+    if (bytes.length >= 10) detailRow(rows, 'Gambar', 'Dimensi', `${readU16LE(bytes, 6)}×${readU16LE(bytes, 8)}`);
+  }
+}
+
+function buildFileDetail(bytes, detected, fileName, entries) {
+  const rows = [];
+  detailRow(rows, 'File', 'Nama file', sanitizeText(fileName || '', 120));
+  detailRow(rows, 'File', 'Ukuran', `${bytes.length.toLocaleString('id-ID')} byte (${formatBytesCompact(bytes.length)})`);
+  detailRow(rows, 'File', 'Format', detected.label);
+  detailRow(rows, 'File', 'MIME', detected.mimeType);
+  try {
+    if (detected.format === 'mp4') buildMp4Detail(bytes, detected, fileName, rows);
+    else if (detected.mediaKind === 'image') buildImageDetail(bytes, detected, rows);
+    else detailRow(rows, 'Container', 'Detail trek', 'tidak dibaca untuk format ini');
+  } catch (_) {
+    detailRow(rows, 'Container', 'Detail teknis', 'tidak terbaca (struktur file tidak standar)');
+  }
+  const aiCount = entries.filter((e) => e.isAi).length;
+  detailRow(rows, 'Penanda AIGC', 'Penanda AI ditemukan',
+    aiCount ? `${aiCount} penanda (lihat daftar di bawah)` : 'tidak ada');
+  detailRow(rows, 'Penanda AIGC', 'Tag metadata terverifikasi',
+    entries.length ? `${entries.length} tag` : 'tidak ada');
+  return rows;
 }
 
 // ---- Public APIs ----
@@ -1577,7 +1926,7 @@ export async function scanMediaMetadata(input, { fileName = '', mimeType = '' } 
     collectEbmlMetadata(bytes, 0, bytes.length, entries, scrubTargets);
   }
 
-  return buildScanReportFromEntries(detected, bytes.length, entries);
+  return buildScanReportFromEntries(detected, bytes.length, entries, buildFileDetail(bytes, detected, fileName, entries));
 }
 
 export async function stripMediaMetadata(input, { fileName = '', mimeType = '', asParts = false } = {}) {
@@ -1639,6 +1988,13 @@ export function compactScanSummary(scan) {
     detectedTools: Array.isArray(scan.detectedTools) ? scan.detectedTools.slice(0, 16) : [],
     aiSignals: Array.isArray(scan.aiSignals) ? scan.aiSignals.slice(0, 16) : [],
     totalEntries: Number(scan.totalEntries || 0),
+    detail: Array.isArray(scan.detail)
+      ? scan.detail.slice(0, 80).map((row) => ({
+        group: String(row.group || '').slice(0, 60),
+        label: String(row.label || '').slice(0, 80),
+        value: String(row.value || '').slice(0, 300),
+      }))
+      : [],
     aiEntriesCount: Number(scan.aiEntriesCount || 0),
     ...(scan.aiEngine ? { aiEngine: scan.aiEngine } : {}),
     ...(scan.confidence ? { confidence: String(scan.confidence).slice(0, 32) } : {}),
@@ -1742,6 +2098,7 @@ export function mergeAiScanFindings(binaryScan = {}, aiParsed = {}, aiMeta = {})
     mimeType: binaryScan?.mimeType || '',
     ext: binaryScan?.ext || '',
     fileSize: Number(binaryScan?.fileSize || 0),
+    detail: Array.isArray(binaryScan?.detail) ? binaryScan.detail : [],
     aiDetected,
     detectedTools: Array.from(toolSet),
     aiSignals: Array.from(reasonSet),
