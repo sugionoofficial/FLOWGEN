@@ -36,7 +36,7 @@ class HistoryPlaybackInstrumentedTest {
         val ended = CountDownLatch(1)
         var failure: String? = null
         try {
-            ClipMediaRangeInstrumentedTest().createTimelineVideo(source)
+            createTimelineVideoFixture(source)
             val bytes = source.readBytes()
             thread(isDaemon = true, name = "history-local-video") {
                 while (!server.isClosed) {

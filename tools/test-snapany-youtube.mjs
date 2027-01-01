@@ -290,7 +290,7 @@ test('MotionSource unblocks window.open results and resolves YouTube via server 
 });
 
 test('all shared import callers route YouTube through the adapter dialog', () => {
-  for (const file of ['AudioToolScreen.kt', 'VideoToolScreen.kt', 'ClipToolScreen.kt']) {
+  for (const file of ['AudioToolScreen.kt', 'VideoToolScreen.kt']) {
     assert.match(readFileSync(new URL('../app/src/main/java/com/flowgen/ai/' + file, import.meta.url), 'utf8'), /VideoUrlImportRow\(/);
   }
   assert.match(readFileSync(new URL('../app/src/main/java/com/flowgen/ai/GoogleFlowGenerateScreen.kt', import.meta.url), 'utf8'), /MotionUrlDownloadDialog\(/);

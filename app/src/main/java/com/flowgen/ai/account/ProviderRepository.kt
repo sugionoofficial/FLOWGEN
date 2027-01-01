@@ -122,15 +122,6 @@ object ProviderRepository {
         callFunction("metadata-scan", body, timeoutMs = 150_000)
     }
 
-    /** Alat Clip → mesin discovery klip di edge function `clip-discover`. Mengembalikan JSON mentah. */
-    suspend fun clipDiscover(body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        callFunction("clip-discover", body, timeoutMs = 120_000)
-    }
-
-    suspend fun clipTranscribe(body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        callFunction("clip-transcribe", body, timeoutMs = 120_000)
-    }
-
     // ---- helpers ----
 
     private fun parseProvider(res: JSONObject): AiProviderInfo {
