@@ -1,11 +1,11 @@
 {
-  "versionCode": 217,
-  "versionName": "0.5.104",
+  "versionCode": 218,
+  "versionName": "0.5.105",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tools Edit Video dan Clip Otomatis AI dihapus dari aplikasi. Tools lain (Metadata, Video, Audio, Upscale) tetap tersedia seperti biasa.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.104/flowgen-0.5.104.apk",
-  "sha256": "ff2499479813642c3db81eaccf3f0bf7dc66b1eeab7e49bdd932b9cea317db15",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.104",
+  "releaseNotes": "Fitur Mail pindah dari Admin Center ke tab Alat, sekarang bisa dipakai semua pengguna. Isi akun Gmail & App Password milikmu sendiri di tab Data; tersimpan terenkripsi di HP ini.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.105/flowgen-0.5.105.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.105",
   "updatedAt": "2027-01-01T08:16:27Z"
 }
