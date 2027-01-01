@@ -16,7 +16,7 @@ data class ArenaFieldSpec(
 /**
  * Definisi tampilan + perilaku satu agent di Arena Workspace.
  *
- * @param toolId id alat tujuan di tab Tools ("metadata", "clip", "video", …);
+ * @param toolId id alat tujuan di tab Tools ("metadata", "video", …);
  *   "generate" berarti layar Generate. Null = hasil hanya bisa disalin.
  */
 data class ArenaSpec(
@@ -135,7 +135,7 @@ fun arenaSpec(code: String): ArenaSpec = when (code) {
     "clip" -> ArenaSpec(
         code = code,
         tagline = "Hook & subtitle dari transkrip",
-        intro = "Tempel transkrip bertimestamp dari alat Clip. Agent memilih segmen dengan hook terkuat dan memperbaiki subtitle.",
+        intro = "Tempel transkrip bertimestamp. Agent memilih segmen dengan hook terkuat dan memperbaiki subtitle.",
         primaryAction = "PILIH SEGMEN",
         fields = listOf(
             ArenaFieldSpec(
@@ -147,8 +147,6 @@ fun arenaSpec(code: String): ArenaSpec = when (code) {
             ArenaFieldSpec("durasi", "Durasi target", "15 · 30 · 45 detik", presets = listOf("15 dtk", "30 dtk", "45 dtk")),
             ArenaFieldSpec("platform", "Platform", "TikTok · Reels · Shorts", required = false, presets = listOf("TikTok", "Reels", "Shorts"))
         ),
-        toolId = "clip",
-        toolLabel = "BUKA CLIP",
         accent = 0xFFB44BFF
     )
 

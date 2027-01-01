@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ManageSearch
-import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
@@ -1462,21 +1461,12 @@ private fun ToolsScreen(
         VideoToolScreen(padding = padding, onBack = { openTool = null })
         return
     }
-    if (openTool == "edit") {
-        EditVideoScreen(padding = padding, onBack = { openTool = null })
-        return
-    }
     if (openTool == "audio") {
         AudioToolScreen(padding = padding, onBack = { openTool = null })
         return
     }
     if (openTool == "upscale") {
         UpscaleToolScreen(padding = padding, onBack = { openTool = null })
-        return
-    }
-    if (openTool == "clip") {
-        BackHandler { openTool = null }
-        ClipToolScreen(padding = padding, onBack = { openTool = null })
         return
     }
     Column(
@@ -1554,56 +1544,6 @@ private fun ToolsScreen(
                     Text("Ambil Audio dari Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Upload video atau tempel link TikTok / Facebook / YouTube, pilih bagian, simpan audio MP3, M4A (kualitas asli) atau WAV.",
-                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
-                    )
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
-            }
-        }
-        // Edit Video: gabungkan video/foto + efek, kecepatan, volume, putar mundur.
-        Surface(
-            onClick = { openTool = "edit" },
-            color = Panel,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.MovieFilter, null, tint = Accent, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Edit Video", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Gabungkan video & foto, filter efek, atur kecepatan, perbesar volume, putar mundur, teks, musik latar.",
-                        color = Muted, fontSize = 10.sp, lineHeight = 13.sp
-                    )
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
-            }
-        }
-        // Clip: analisis hook, saran potongan, caption, dan subtitle dengan AI.
-        Surface(
-            onClick = { openTool = "clip" },
-            color = Panel,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.AutoAwesome, null, tint = Accent, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Clip Otomatis AI", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "TikTok / Facebook / YouTube → cari hook, potong klip, buat caption dan subtitle visual SRT/VTT siap salin.",
                         color = Muted, fontSize = 10.sp, lineHeight = 13.sp
                     )
                 }
