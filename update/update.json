@@ -1,11 +1,11 @@
 {
-  "versionCode": 218,
-  "versionName": "0.5.105",
+  "versionCode": 219,
+  "versionName": "0.5.106",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Fitur Mail pindah dari Admin Center ke tab Alat, sekarang bisa dipakai semua pengguna. Isi akun Gmail & App Password milikmu sendiri di tab Data; tersimpan terenkripsi di HP ini.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.105/flowgen-0.5.105.apk",
-  "sha256": "9d9123d6ceba12ee9daff6712d47ee5e4ead4aca3d290f2c477fffd10f0cf1ac",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.105",
+  "releaseNotes": "Skill Character Sheet 10 Sudut dihapus dari tab Skill. Skill Bulk Flow dan fitur lain tetap tersedia seperti biasa.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.106/flowgen-0.5.106.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.106",
   "updatedAt": "2027-01-01T10:22:11Z"
 }
