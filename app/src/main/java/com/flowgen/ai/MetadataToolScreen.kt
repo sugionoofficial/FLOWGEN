@@ -125,6 +125,8 @@ private data class MetaEntry(
     val willRemove: Boolean?
 )
 
+private data class MetaDetailRow(val group: String, val label: String, val value: String)
+
 private data class MetaScan(
     val mediaKind: String,
     val mimeType: String,
@@ -143,7 +145,8 @@ private data class MetaScan(
     val aiSkipped: Boolean,
     val visualAssessment: String,
     val aiSummary: String,
-    val framesAnalyzed: Int
+    val framesAnalyzed: Int,
+    val detail: List<MetaDetailRow>
 )
 
 private data class MetaClean(
@@ -184,6 +187,13 @@ private fun parseScan(o: JSONObject): MetaScan {
             )
         }
     }
+    val detailJson = o.optJSONArray("detail") ?: JSONArray()
+    val detail = buildList {
+        for (i in 0 until detailJson.length()) {
+            val r = detailJson.optJSONObject(i) ?: continue
+            add(MetaDetailRow(r.str("group"), r.str("label"), r.str("value")))
+        }
+    }
     val engine = o.optJSONObject("aiEngine")
     return MetaScan(
         mediaKind = o.str("mediaKind").ifBlank { "image" },
@@ -203,7 +213,8 @@ private fun parseScan(o: JSONObject): MetaScan {
         aiSkipped = o.optBoolean("aiSkipped"),
         visualAssessment = o.str("visualAssessment"),
         aiSummary = o.str("aiSummary"),
-        framesAnalyzed = o.optInt("framesAnalyzed")
+        framesAnalyzed = o.optInt("framesAnalyzed"),
+        detail = detail
     )
 }
 
@@ -822,6 +833,33 @@ private fun MetaReportCard(scan: MetaScan?, clean: MetaClean?, phase: MetaPhase,
                     "Pemindai container tidak menemukan metadata AI, nama model, C2PA, EXIF, maupun tag tersembunyi."
                 else "AI dan pemindai container tidak menemukan metadata AI, nama model, C2PA, EXIF, maupun tag tersembunyi."
             )
+        }
+
+        if (scan.detail.isNotEmpty()) {
+            Text("Detail Metadata", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Detail teknis file di bawah ini bukan penanda AIGC; penanda AI (bila ada) ditandai terpisah pada hasil scan di atas dan daftar tag di bawah.",
+                color = MetaMuted, fontSize = 9.sp, lineHeight = 12.sp
+            )
+            scan.detail.groupBy { it.group }.forEach { (group, rows) ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MetaPanelAlt)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (group.isNotBlank()) Text(group, color = MetaAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    rows.forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(row.label, color = MetaMuted, fontSize = 9.sp, modifier = Modifier.weight(0.42f))
+                            Text(
+                                row.value.ifBlank { "tidak ada" },
+                                color = if (row.value == "tidak ada" || row.value.isBlank()) MetaMuted else Color.White,
+                                fontSize = 9.sp, modifier = Modifier.weight(0.58f)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         val removableEntries = scan.entries.filter { it.willRemove != false }
