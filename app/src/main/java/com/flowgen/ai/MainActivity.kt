@@ -1374,8 +1374,7 @@ private fun FlowGenApp(
                         maxBulkAccounts = subscription?.maxBulkAccounts,
                         hasActiveSubscription = true,
                         premiumUnlocked = premiumUnlocked,
-                        onRequireSubscription = { },
-                        onStartGoogleFlowGeneration = onStartGoogleFlowGeneration
+                        onRequireSubscription = { }
                     )
                     Tab.Akun -> AccountHubScreen(padding, onOpenGoogleFlow)
                     Tab.Bantuan -> PlaceholderScreen(padding, "Bantuan", "Pusat bantuan dan panduan penggunaan FLOWGEN. Fitur ini sedang dalam tahap pengembangan.")

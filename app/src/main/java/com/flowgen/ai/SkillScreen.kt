@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PersonPin
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,21 +55,9 @@ fun SkillScreen(
     maxBulkAccounts: Int? = null,
     hasActiveSubscription: Boolean = true,
     premiumUnlocked: Boolean = true,
-    onRequireSubscription: () -> Unit = {},
-    onStartGoogleFlowGeneration: (String, String) -> Unit = { _, _ -> }
+    onRequireSubscription: () -> Unit = {}
 ) {
     var openBulk by rememberSaveable { mutableStateOf(false) }
-    var openSheet by rememberSaveable { mutableStateOf(false) }
-    if (openSheet) {
-        CharacterSheetScreen(
-            padding = padding,
-            onStartGoogleFlowGeneration = onStartGoogleFlowGeneration,
-            hasActiveSubscription = hasActiveSubscription,
-            onRequireSubscription = onRequireSubscription,
-            onBack = { openSheet = false }
-        )
-        return
-    }
     val context = LocalContext.current
 
     // Bulk Flow Studio dirender sebagai halaman penuh tersendiri — BUKAN di dalam
@@ -128,14 +115,6 @@ fun SkillScreen(
                 onClick = { openBulk = true }
             )
         }
-        SkillTile(
-            title = "CHARACTER SHEET 10 SUDUT",
-            subtitle = if (premiumUnlocked) "Google Flow • realistis / anime / sketsa" else "Khusus pelanggan paket",
-            icon = Icons.Default.PersonPin,
-            locked = !premiumUnlocked,
-            onClick = { openSheet = true }
-        )
-
         Text(
             "Skill lain akan tersedia dan tampil sejajar di sini.",
             color = SkillMuted, fontSize = 10.sp
