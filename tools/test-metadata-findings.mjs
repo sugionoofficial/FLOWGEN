@@ -193,3 +193,49 @@ test('heic/avif are refused instead of corrupted by the mp4 cleaner', async () =
   ]);
   await assert.rejects(() => stripMediaMetadata(bytes, { fileName: 'x.heic', mimeType: 'image/heic' }), /belum didukung/);
 });
+
+// --- Detail metadata panel: file bersih tetap menampilkan detail teknis ---
+test('mp4 detail: android meta tags, brands and AIGC absence are reported', async () => {
+  const box = (t, data) => Buffer.concat([u32be(data.length + 8), Buffer.from(t, 'latin1'), data]);
+  const mvhd = box('mvhd', Buffer.concat([
+    Buffer.alloc(4), u32be(3786820551), u32be(3786820551), u32be(1000), u32be(30210), Buffer.alloc(80),
+  ]));
+  const keyEntry = (name) => Buffer.concat([u32be(name.length + 8), Buffer.from('mdta'), Buffer.from(name)]);
+  const keys = box('keys', Buffer.concat([Buffer.alloc(4), u32be(2),
+    keyEntry('com.android.version'), keyEntry('com.video.file.type')]));
+  const dataAtom = (type, val) => box('data', Buffer.concat([u32be(type), u32be(0), val]));
+  const ilst = box('ilst', Buffer.concat([
+    box('\x00\x00\x00\x01', dataAtom(1, Buffer.from('16'))),
+    box('\x00\x00\x00\x02', dataAtom(67, Buffer.alloc(8))),
+  ]));
+  const hdlr = box('hdlr', Buffer.concat([Buffer.alloc(4), u32be(0), Buffer.from('mdta'), Buffer.alloc(12)]));
+  // meta gaya muxer Android: tanpa header version/flags
+  const meta = box('meta', Buffer.concat([hdlr, keys, ilst]));
+  const bytes = Buffer.concat([
+    box('ftyp', Buffer.from('mp42\0\0\0\0isommp42', 'latin1')),
+    box('mdat', Buffer.alloc(16)),
+    box('moov', Buffer.concat([mvhd, meta])),
+  ]);
+  const scan = await scanMediaMetadata(bytes, { fileName: 'video.mp4', mimeType: 'video/mp4' });
+  const rows = Object.fromEntries(scan.detail.map((r) => [r.label, r.value]));
+  assert.equal(rows['Brand utama'], 'mp42');
+  assert.equal(rows['Brand kompatibel'], 'isom, mp42');
+  assert.equal(rows['Durasi'], '30,21 detik');
+  assert.equal(rows['com.android.version'], '16');
+  assert.equal(rows['com.video.file.type'], '0');
+  assert.equal(rows['GPS / lokasi'], 'tidak ada');
+  assert.equal(rows['Penanda AI ditemukan'], 'tidak ada');
+  assert.equal(scan.aiDetected, false);
+  // detail bertahan melewati compact + merge (jalur engine/Kotlin)
+  const { compactScanSummary } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const merged = buildBinaryOnlyScan(compactScanSummary(scan), 'offline');
+  assert.ok(merged.detail.some((r) => r.label === 'com.android.version' && r.value === '16'));
+});
+
+test('png detail: dimensions and chunks are reported for a clean file', async () => {
+  const scan = await scanMediaMetadata(png, { fileName: 'x.png', mimeType: 'image/png' });
+  const rows = Object.fromEntries(scan.detail.map((r) => [r.label, r.value]));
+  assert.equal(rows['Dimensi'], '1×1');
+  assert.match(rows['Chunk'], /IHDR/);
+  assert.equal(rows['Penanda AI ditemukan'], 'tidak ada');
+});
