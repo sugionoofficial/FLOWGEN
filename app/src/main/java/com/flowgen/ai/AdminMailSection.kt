@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -124,7 +126,7 @@ private fun fmtDate(ms: Long): String =
     if (ms <= 0) "" else SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")).format(Date(ms))
 
 /**
- * Admin Center → Mail. Port "GENERATE MAIL by Sugiono Official" (Tempmail-MCP)
+ * Tools → Mail. Port "GENERATE MAIL by Sugiono Official" (Tempmail-MCP)
  * ke APK — tanpa server Python:
  *  - Generate : alias Tag+ (user+tag@gmail.com) atau SimpleLogin (acak), lalu
  *               menunggu pesan masuk & menampilkan KODE verifikasi.
@@ -134,7 +136,7 @@ private fun fmtDate(ms: Long): String =
  *               di perangkat ini.
  */
 @Composable
-internal fun AdminMailSection() {
+internal fun MailToolScreen(padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
     var config by remember { mutableStateOf(MailVault.load(context)) }
     var aliases by remember { mutableStateOf(MailVault.aliases(context)) }
@@ -151,7 +153,18 @@ internal fun AdminMailSection() {
         config = c
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(9.dp)).clickable { onBack() }.padding(vertical = 4.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.ArrowBack, "Kembali", tint = MailCyan, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Kembali ke Alat", color = MailCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
         MailHeader(config)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MailTab.entries.forEach { t ->
