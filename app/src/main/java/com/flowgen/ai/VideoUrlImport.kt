@@ -42,6 +42,8 @@ fun VideoUrlImportRow(
     enabled: Boolean,
     accent: Color,
     muted: Color,
+    // Tool Ambil Audio: hasil audio saja (link musik/sound TikTok → MP3) diterima.
+    allowAudioOnly: Boolean = false,
     onDownloaded: (Uri, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -90,6 +92,7 @@ fun VideoUrlImportRow(
             url = u,
             // Browser layanan hanya terlihat untuk Admin/Owner dengan mode layar Google Flow ON.
             showBrowser = FlowGenSession.isStaff && FlowInspectSettings.flowScreenVisible(context),
+            allowAudioOnly = allowAudioOnly,
             onDone = { uri, name ->
                 downloading = null
                 url = ""

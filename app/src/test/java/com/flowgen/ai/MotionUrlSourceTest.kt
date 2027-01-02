@@ -2,6 +2,7 @@ package com.flowgen.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,5 +86,56 @@ class MotionUrlSourceTest {
         // Host lain tetap bisa diunduh sebagai link langsung, teks tanpa URL tidak.
         assertEquals(MotionUrlSource.Service.DIRECT, MotionUrlSource.detect("https://cdn.example.com/video.mp4"))
         assertTrue(MotionUrlSource.detect("bukan sebuah link") == null)
+    }
+
+    @Test
+    fun ssstikVideoResultGivesVideoAndMusicLinks() {
+        // Bentuk hasil ssstik.io untuk link video TikTok biasa.
+        val html = """
+            <div class="result_viewer">
+              <a href="https://tikcdn.io/ssstik/7106594312292453675?st=abc&amp;e=1798907290" class="dl-button">Without watermark</a>
+              <a href="javascript:void(0)">App</a>
+              <a href="https://tikcdn.io/ssstik/m/aHR0cHM6Ly9leGFtcGxl" class="dl-button music">Download MP3</a>
+            </div>
+        """.trimIndent()
+        val r = MotionUrlSource.parseSsstikResult(html)
+        assertEquals("https://tikcdn.io/ssstik/7106594312292453675?st=abc&e=1798907290", r.videoUrl)
+        assertEquals("https://tikcdn.io/ssstik/m/aHR0cHM6Ly9leGFtcGxl", r.audioUrl)
+        assertNull(r.error)
+    }
+
+    @Test
+    fun ssstikMusicResultGivesAudioOnly() {
+        // Link musik/sound TikTok: ssstik hanya memberi tombol Download MP3.
+        // Inilah yang dulu gagal: otomasi WebView menyaring label mp3/musik.
+        val html = """
+            <div class="result u-shadow--black" id="mainpicture"><div class="result_overlay">
+              <a href="https://tikcdn.io/ssstik/m/aHR0cHM6Ly9zZjE2LW11c2lj" class="dl-button download_link music">Download MP3</a>
+              <a href="https://sf16-music.tiktokcdn-eu.com/obj/ies-music/7106594319712242475.mp3" class="dl-button music_direct">Download MP3 [2]</a>
+            </div></div>
+        """.trimIndent()
+        val r = MotionUrlSource.parseSsstikResult(html)
+        assertNull(r.videoUrl)
+        assertEquals("https://tikcdn.io/ssstik/m/aHR0cHM6Ly9zZjE2LW11c2lj", r.audioUrl)
+        assertNull(r.error)
+    }
+
+    @Test
+    fun ssstikErrorResultGivesClearIndonesianError() {
+        val html = "<div><p>Hmm... Your link seems valid, but... It seems your link has " +
+            "multiple videos on page or none at all. Error code: 3001</p></div>"
+        val r = MotionUrlSource.parseSsstikResult(html)
+        assertNull(r.videoUrl)
+        assertNull(r.audioUrl)
+        assertTrue(r.error!!.contains("tidak berisi satu video/musik"))
+    }
+
+    @Test
+    fun tiktokMusicLinksAreDetected() {
+        assertTrue(MotionUrlSource.isTiktokMusicLink("https://www.tiktok.com/music/original-sound-7106594280055130923"))
+        assertTrue(MotionUrlSource.isTiktokMusicLink("https://m.tiktok.com/music/sound-123"))
+        assertTrue(!MotionUrlSource.isTiktokMusicLink("https://www.tiktok.com/@user/video/7106594312292453675"))
+        assertTrue(!MotionUrlSource.isTiktokMusicLink("https://example.com/music/sound-123"))
+        assertEquals(MotionUrlSource.Service.TIKTOK, MotionUrlSource.detect("https://www.tiktok.com/music/original-sound-123"))
     }
 }
