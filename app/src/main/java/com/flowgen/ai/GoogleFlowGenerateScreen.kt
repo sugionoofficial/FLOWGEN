@@ -789,7 +789,12 @@ private fun GoogleFlowGenerateContent(
                                 val src = motionUri ?: return@cut
                                 if (motionPreparing) return@cut
                                 val st = motionStartMs
-                                val len = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                                // Panjang potongan selalu tepat durasi generate (10 dtk).
+                                val len = videoDuration * 1000L
+                                if (motionLengthMs in 1L until len) {
+                                    android.widget.Toast.makeText(context, "Video sumber kurang dari " + videoDuration + " detik — Motion Control butuh potongan tepat " + videoDuration + " detik. Pilih video yang lebih panjang.", android.widget.Toast.LENGTH_LONG).show()
+                                    return@cut
+                                }
                                 motionPreparing = true
                                 motionCutProgress = 0f
                                 scope.launch {
@@ -1164,13 +1169,18 @@ private fun GoogleFlowGenerateContent(
                         val directive = FlowMotion.motionDirective(imgIdx.indices.map { "@image${it + 1}" }, location)
                         // Timeline per detik (beat user, opsional) + sinkronisasi durasi klip —
                         // membuat Flow mengikuti gerakan referensi detik demi detik.
-                        val clipSec = ((if (motionLengthMs > 0L) motionLengthMs else videoDuration * 1000L) / 1000L)
-                            .toInt().coerceAtLeast(1)
+                        val clipSec = videoDuration
                         val timeline = FlowMotion.timelinePrompt(clipSec, motionBeats.lines())
                         val finalPrompt = (prompt.trim() + " " + timeline + " " + directive).trim()
                         val keepAudio = motionKeepAudio
                         val cutStart = motionStartMs
-                        val cutLen = if (motionLengthMs > 0L) motionLengthMs.coerceAtMost(videoDuration * 1000L) else videoDuration * 1000L
+                        // Panjang potongan selalu tepat durasi generate (10 dtk),
+                        // tidak mengikuti geseran slider yang bisa menyusut.
+                        val cutLen = videoDuration * 1000L
+                        if (motionLengthMs in 1L until cutLen) {
+                            android.widget.Toast.makeText(context, "Video sumber kurang dari " + videoDuration + " detik — Motion Control butuh potongan tepat " + videoDuration + " detik. Pilih video yang lebih panjang.", android.widget.Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
                         // Pakai potongan dari tombol POTONG VIDEO bila rentangnya sama; selain itu potong otomatis.
                         val ready = motionCut?.takeIf {
                             it.source == source && kotlin.math.abs(it.requestedStartMs - cutStart) < 50L &&

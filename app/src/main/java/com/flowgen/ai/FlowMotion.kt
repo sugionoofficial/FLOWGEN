@@ -59,6 +59,50 @@ object FlowMotion {
         val exact: Boolean = true
     )
 
+    /** Jendela potongan dengan panjang TERKUNCI persis [lengthMs] (ms utuh). */
+    data class TrimWindow(val startMs: Long, val endMs: Long) {
+        val lengthMs: Long get() = endMs - startMs
+    }
+
+    /**
+     * Jendela potongan sepanjang tepat [windowMs] mulai sedekat mungkin dengan
+     * [requestedStartMs]: start di-clamp ke [0, durasi-jendela] sehingga panjang
+     * tidak pernah menyusut di tepi. Null bila video sumber lebih pendek dari
+     * jendela (potongan kurang dari yang diminta Flow tidak boleh dikirim).
+     */
+    fun trimWindow(durationMs: Long, windowMs: Long, requestedStartMs: Long): TrimWindow? {
+        if (windowMs <= 0L || durationMs < windowMs) return null
+        val start = requestedStartMs.coerceIn(0L, durationMs - windowMs)
+        return TrimWindow(start, start + windowMs)
+    }
+
+    /**
+     * Geseran slider rentang → jendela terkunci. Handle awal digeser = jendela
+     * berpindah mengikuti awal baru; handle akhir digeser = jendela berpindah
+     * mengikuti akhir baru; badan jendela digeser = berpindah apa adanya.
+     * Panjang selalu tepat [windowMs] di posisi mana pun — tidak bisa jadi
+     * 9 detik karena handle ditarik masuk atau mentok tepi.
+     */
+    fun dragTrimWindow(
+        durationMs: Long,
+        windowMs: Long,
+        currentStartMs: Long,
+        proposedStartMs: Double,
+        proposedEndMs: Double
+    ): TrimWindow? {
+        val current = trimWindow(durationMs, windowMs, currentStartMs) ?: return null
+        val pStart = kotlin.math.round(proposedStartMs).toLong()
+        val pEnd = kotlin.math.round(proposedEndMs).toLong()
+        val movedStart = kotlin.math.abs(pStart - current.startMs)
+        val movedEnd = kotlin.math.abs(pEnd - current.endMs)
+        val requested = if (movedEnd > movedStart) pEnd - windowMs else pStart
+        return trimWindow(durationMs, windowMs, requested)
+    }
+
+    /** Hasil potongan cukup panjang untuk Flow (toleransi ±1 frame di ujung). */
+    fun isClipLongEnough(actualMs: Long, requiredMs: Long, toleranceMs: Long = 50L): Boolean =
+        actualMs >= requiredMs - toleranceMs
+
     private fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
 
     /** Hapus file motion lama (> 2 hari) agar penyimpanan tidak menumpuk. */
@@ -73,7 +117,9 @@ object FlowMotion {
         val audioTrack: Int,
         val webm: Boolean,
         /** Waktu keyframe video terdekat SEBELUM/di awal potongan. */
-        val keyframeUs: Long
+        val keyframeUs: Long,
+        /** Durasi video sumber (ms, 0 bila tidak terbaca). */
+        val sourceDurationMs: Long
     )
 
     private fun probe(context: Context, source: Uri, startUs: Long): Probe {
@@ -88,7 +134,9 @@ object FlowMotion {
             ex.selectTrack(videoTrack)
             ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val key = ex.sampleTime.takeIf { it >= 0 } ?: 0L
-            return Probe(formats, videoTrack, audioTrack, mime.contains("vp8") || mime.contains("vp9"), key)
+            val sourceDurationMs = formats.filter { it.containsKey(MediaFormat.KEY_DURATION) }
+                .maxOfOrNull { it.getLong(MediaFormat.KEY_DURATION) / 1000L } ?: 0L
+            return Probe(formats, videoTrack, audioTrack, mime.contains("vp8") || mime.contains("vp9"), key, sourceDurationMs)
         } finally {
             runCatching { ex.release() }
         }
@@ -186,11 +234,25 @@ object FlowMotion {
         cleanup(context)
         val id = taskId.filter { it.isLetterOrDigit() }.take(8).ifBlank { System.currentTimeMillis().toString().takeLast(8) }
             .let { it + "-" + System.currentTimeMillis().toString().takeLast(5) }
-        val safeStartMs = startMs.coerceAtLeast(0L)
         val safeLengthMs = lengthMs.coerceAtLeast(1000L)
+        val p = probe(context, source, startMs.coerceAtLeast(0L) * 1000L)
+        // Sumber lebih pendek dari potongan yang diminta → jangan kirim
+        // potongan kurang (Flow menolak, mis. 9 detik untuk jendela 10 detik).
+        check(p.sourceDurationMs <= 0L || p.sourceDurationMs >= safeLengthMs) {
+            "Video sumber hanya " + "%.1f".format(p.sourceDurationMs / 1000f) +
+                " detik — Motion Control butuh potongan tepat " + (safeLengthMs / 1000L) +
+                " detik. Pilih video minimal " + (safeLengthMs / 1000L) + " detik."
+        }
+        // Start di-clamp agar jendela [start, start+length] selalu utuh di dalam video.
+        val safeStartMs = if (p.sourceDurationMs >= safeLengthMs) {
+            startMs.coerceIn(0L, p.sourceDurationMs - safeLengthMs)
+        } else startMs.coerceAtLeast(0L)
         val startUs = safeStartMs * 1000L
         val lengthUs = safeLengthMs * 1000L
-        val p = probe(context, source, startUs)
+        // Penjaga ujung: potong sedikit lebih panjang agar durasi file hasil
+        // tidak jatuh di bawah yang diminta karena timestamp frame terakhir
+        // (sampel terakhir 10 dtk @30fps ber-pts 9,967 dtk).
+        val cutLengthUs = (safeLengthMs + 150L) * 1000L
         val rotation = rotationOf(context, source)
         val onKeyframe = kotlin.math.abs(p.keyframeUs - startUs) <= 150_000L
 
@@ -205,7 +267,7 @@ object FlowMotion {
             val (written, first) = copyFrom(
                 context, source, p.videoTrack, p.formats[p.videoTrack], f,
                 if (p.webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-                startUs, lengthUs, rotation
+                startUs, cutLengthUs, rotation
             )
             check(written > 0) { "Video referensi gerakan tidak dapat dibaca pada rentang yang dipilih." }
             return f to first.coerceAtLeast(0L)
@@ -217,7 +279,7 @@ object FlowMotion {
         } else {
             val f = File(dir(context), "motion-$id.mp4")
             val cut = try {
-                transcodeClip(context, source, safeStartMs, safeStartMs + safeLengthMs, f, onProgress)
+                transcodeClip(context, source, safeStartMs, safeStartMs + safeLengthMs + 150L, f, onProgress)
                 true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -251,6 +313,12 @@ object FlowMotion {
                 r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             } finally { r.release() }
         }.getOrDefault(0L)
+        // Verifikasi akhir: file yang dikirim ke Flow tidak boleh kurang dari
+        // durasi yang diminta (toleransi 1 frame) — Flow menolak potongan 9 dtk.
+        check(durationMs <= 0L || isClipLongEnough(durationMs, safeLengthMs)) {
+            "Potongan hanya " + "%.1f".format(durationMs / 1000f) + " detik, kurang dari " +
+                (safeLengthMs / 1000L) + " detik yang diminta Flow. Geser potongan atau pilih video lain."
+        }
         val uri = FileProvider.getUriForFile(context, AUTHORITY, videoOut)
         Prepared(
             videoUri = uri, videoName = videoName, audioPath = audioPath, durationMs = durationMs,
@@ -439,13 +507,14 @@ object FlowMotion {
      *   tercampur dibuang supaya tidak dobel).
      *
      * Tanpa baris → hanya kalimat sinkronisasi durasi. Semua teks Inggris,
-     * netral kebijakan (tanpa kata person/face/identity/voice/lip sync).
+     * deskripsi mekanis gerakan (termasuk bibir/mulut, bukan hanya badan).
      */
     fun timelinePrompt(clipSeconds: Int, beats: List<String>): String {
         val dur = clipSeconds.coerceAtLeast(1)
         val lines = beats.map { it.trim() }.filter { it.isNotEmpty() }
         val sync = "Stay in perfect sync with @video1: every second of the $dur-second output " +
-            "must mirror the same second of @video1 from start to finish."
+            "must mirror the same second of @video1 from start to finish, including the exact mouth and lip " +
+            "movement in each frame."
         if (lines.isEmpty()) return sync
         val range = Regex("""^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*s?\s*[:.-]?\s+(.+)$""")
         val parsed = lines.map { l -> range.find(l)?.let { m ->
@@ -471,18 +540,25 @@ object FlowMotion {
         else String.format(java.util.Locale.US, "%.1f", v)
 
     /**
-     * Prompt Motion berkualitas (bahasa Inggris, netral kebijakan — tanpa kata
-     * person/face/identity/voice/lip sync). Gerakan & kamera SELALU dari @video1;
-     * lokasi/latar dari @video1 atau dari foto karakter sesuai [location].
+     * Prompt Motion berkualitas (bahasa Inggris, deskripsi mekanis). Gerakan
+     * badan, gerakan bibir/mulut & kamera SELALU dari @video1; identitas,
+     * outfit dan (sesuai [location]) latar dikunci dari foto karakter/@video1.
      */
     fun motionDirective(imageTags: List<String>, location: Location = Location.VIDEO): String {
         val motion = "Replicate the exact body movement, gestures, pose changes, rhythm and timing of @video1, " +
             "including its camera movement, camera angle, framing and perspective, frame by frame."
+        // Bukan hanya badan: bibir/mulut harus sama persis dengan referensi.
+        val mouth = "Reproduce the mouth movement of @video1 exactly, frame by frame: the same opening and " +
+            "closing of the mouth, the same lip shape and lip contact, the same jaw movement, the same visible " +
+            "teeth and tongue, and the same articulation timing when speaking or singing, locked to the same " +
+            "frames as in @video1. Add no extra mouth movement; when the mouth is closed or still in @video1, " +
+            "keep it closed and still in exactly those frames. Transfer only the mouth movement — never change " +
+            "the character's appearance."
         val quality = "Smooth, fluid and natural motion with realistic weight and physics, consistent details in every frame, " +
-            "sharp focus, high detail, realistic textures, natural lighting with soft shadows, cinematic 4K quality, " +
+            "sharp focus, high detail, realistic textures, natural lighting with soft shadows, " +
             "stable shot, no flicker, no warping, no distortion, no extra limbs, no text or watermark."
         if (imageTags.isEmpty()) {
-            return "$motion Keep the same subject, outfit, setting, background and lighting as @video1. $quality"
+            return "$motion $mouth Keep the same subject, outfit, setting, background and lighting as @video1. $quality"
         }
         val subjects = imageTags.joinToString(" and ")
         val subjectLine = "The main character is exactly $subjects: keep the same appearance, hairstyle, outfit, colors, " +
@@ -497,18 +573,20 @@ object FlowMotion {
                     "do not use any scenery or background from @video1 — take only the movement and camera motion from @video1. " +
                     "The character moves naturally within the ${imageTags.first()} scene with consistent perspective and shadows."
         }
-        return "Animate $subjects. $motion $subjectLine $place $quality"
+        return "Animate $subjects. $motion $mouth $subjectLine $place $quality"
     }
 
     /** Prompt cadangan paling aman bila Flow menolak prompt pengguna (dicoba otomatis 1x). */
     fun safePrompt(imageTags: List<String>, location: Location = Location.VIDEO): String {
         val base = if (imageTags.isEmpty()) "Follow the exact movement, timing and camera motion of @video1."
         else imageTags.joinToString(" and ") + " moves with the exact same movement, timing and camera motion as in @video1."
+        val mouth = " The mouth and lips must match @video1 exactly in every frame: same opening and closing, " +
+            "lip shape, jaw movement, visible teeth and tongue, and articulation timing, with no added mouth movement."
         val place = when {
             imageTags.isEmpty() -> ""
             location == Location.VIDEO -> " Use the background and setting of @video1."
             else -> " Keep the background and setting of ${imageTags.first()}."
         }
-        return "$base$place Smooth natural motion, high detail, cinematic lighting."
+        return "$base$mouth$place Smooth natural motion, high detail, natural lighting."
     }
 }
