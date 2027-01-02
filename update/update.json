@@ -1,11 +1,11 @@
 {
-  "versionCode": 220,
-  "versionName": "0.5.107",
+  "versionCode": 221,
+  "versionName": "0.5.108",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Tool Metadata kini menampilkan Detail Metadata lengkap (format, durasi, codec, resolusi, frame rate, tag container seperti com.android.version) selain laporan penanda AIGC, jadi hasil scan file bersih tidak terlihat kosong. Skill Character Sheet 10 Sudut juga dihapus dari tab Skill.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.107/flowgen-0.5.107.apk",
-  "sha256": "3d058ca9ca3467a54795bd34e6a17b7e363db328f277f37bdbc4f4cb1f1cc5ab",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.107",
+  "releaseNotes": "Potongan video gerakan Generate Flow kini terkunci tepat 10 detik di posisi mana pun saat digeser, jadi tidak lagi menyusut jadi 9 detik yang ditolak Flow; video sumber di bawah 10 detik ditolak dengan pesan jelas. Prompt Motion Control juga diperbaiki: gerakan bibir/mulut harus sama persis dengan video referensi (buka-tutup mulut, bentuk bibir, rahang, gigi/lidah, timing artikulasi), bukan hanya gerakan badan.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.108/flowgen-0.5.108.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.108",
   "updatedAt": "2027-01-01T14:44:13Z"
 }

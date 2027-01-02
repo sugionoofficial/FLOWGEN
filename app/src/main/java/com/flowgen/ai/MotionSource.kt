@@ -1143,8 +1143,11 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
 }
 
 /**
- * Pemotong video gerakan: pratinjau + rentang mulai–selesai. Panjang potongan
- * dibatasi [maxLengthMs] (durasi generate). Memanggil [onChange] (startMs, lengthMs).
+ * Pemotong video gerakan: pratinjau + jendela potongan berpanjang TERKUNCI
+ * tepat [maxLengthMs] (durasi generate, mis. 10 detik). Menggeser handle
+ * awal/akhir atau badan jendela hanya memindahkan posisi — panjang tidak
+ * pernah berubah, jadi potongan tidak bisa menyusut jadi 9 detik yang
+ * ditolak Flow. Memanggil [onChange] (startMs, lengthMs).
  */
 @Composable
 fun MotionTrimPanel(
@@ -1229,15 +1232,31 @@ private fun MotionTrimEditor(
         info.onSuccess { (d, bmp: Bitmap?) ->
             durationMs = d
             thumb = bmp?.asImageBitmap()
-            start = 0f
-            end = minOf(d, maxLengthMs).toFloat()
-            onChange(0L, minOf(d, maxLengthMs).coerceAtLeast(1000L))
+            val w = FlowMotion.trimWindow(d, maxLengthMs, 0L)
+            if (w != null) {
+                start = w.startMs.toFloat(); end = w.endMs.toFloat()
+                onChange(w.startMs, w.lengthMs)
+            } else {
+                // Sumber lebih pendek dari jendela: tampilkan utuh + peringatan,
+                // onChange melaporkan durasi asli agar generate menolak dengan jelas.
+                start = 0f; end = d.toFloat()
+                onChange(0L, d)
+            }
         }.onFailure { error = "Video tidak dapat dibaca: " + (it.message ?: "") }
     }
-    // Durasi generate berubah → panjang potongan disesuaikan.
+    // Durasi generate berubah → jendela dikunci ulang ke panjang baru.
     LaunchedEffect(maxLengthMs, durationMs) {
         if (durationMs <= 0L) return@LaunchedEffect
-        if (end - start > maxLengthMs) { end = (start + maxLengthMs).coerceAtMost(durationMs.toFloat()); onChange(start.toLong(), (end - start).toLong()) }
+        val w = FlowMotion.trimWindow(durationMs, maxLengthMs, start.toLong())
+        if (w != null) {
+            if (w.startMs.toFloat() != start || w.endMs.toFloat() != end) {
+                start = w.startMs.toFloat(); end = w.endMs.toFloat()
+                onChange(w.startMs, w.lengthMs)
+            }
+        } else {
+            start = 0f; end = durationMs.toFloat()
+            onChange(0L, durationMs)
+        }
     }
     // Pratinjau berhenti di akhir potongan.
     LaunchedEffect(playing) {
@@ -1285,17 +1304,18 @@ private fun MotionTrimEditor(
         RangeSlider(
             value = start..end,
             onValueChange = { r ->
-                var s = r.start
-                var e = r.endInclusive
-                // Panjang potongan maks = durasi generate; geser ujung lainnya.
-                if (e - s > maxLengthMs) { if (s != start) e = s + maxLengthMs else s = e - maxLengthMs }
-                if (e - s < 1000f) { if (s != start) s = (e - 1000f).coerceAtLeast(0f) else e = (s + 1000f).coerceAtMost(durationMs.toFloat()) }
-                start = s.coerceIn(0f, durationMs.toFloat()); end = e.coerceIn(0f, durationMs.toFloat())
+                // Jendela terkunci tepat maxLengthMs: geseran apa pun hanya
+                // memindahkan posisi, panjang tidak pernah berubah.
+                val w = FlowMotion.dragTrimWindow(
+                    durationMs, maxLengthMs, start.toLong(),
+                    r.start.toDouble(), r.endInclusive.toDouble()
+                )
+                if (w != null) { start = w.startMs.toFloat(); end = w.endMs.toFloat() }
                 if (playing) { runCatching { videoView?.pause() }; playing = false }
                 thumb = null
             },
             onValueChangeFinished = {
-                onChange(start.toLong(), (end - start).toLong().coerceAtLeast(1000L))
+                onChange(start.toLong(), (end - start).toLong())
                 runCatching { videoView?.seekTo(start.toInt()) }
             },
             valueRange = 0f..durationMs.toFloat(),
@@ -1304,7 +1324,7 @@ private fun MotionTrimEditor(
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Mulai " + fmtSec(start.toLong()) + " • Selesai " + fmtSec(end.toLong()) + " • " + "%.1f".format((end - start) / 1000f) + " dtk (maks " + (maxLengthMs / 1000) + " dtk) • total " + fmtSec(durationMs),
+                "Mulai " + fmtSec(start.toLong()) + " • Selesai " + fmtSec(end.toLong()) + " • " + "%.1f".format((end - start) / 1000f) + " dtk (terkunci " + (maxLengthMs / 1000) + " dtk) • total " + fmtSec(durationMs),
                 color = Color(0xFF8A8A94), fontSize = 8.sp, modifier = Modifier.weight(1f)
             )
             TextButton(
@@ -1316,15 +1336,22 @@ private fun MotionTrimEditor(
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)
             ) { Text(if (playing) "JEDA" else "PUTAR POTONGAN", color = Color(0xFF39FF88), fontSize = 8.sp, fontWeight = FontWeight.Bold) }
         }
+        if (durationMs < maxLengthMs) {
+            Text(
+                "Video sumber hanya " + "%.1f".format(durationMs / 1000f) + " detik — Motion Control butuh potongan tepat " +
+                    (maxLengthMs / 1000) + " detik. Pilih video minimal " + (maxLengthMs / 1000) + " detik.",
+                color = Color(0xFFFF7779), fontSize = 8.sp
+            )
+        }
         if (onCut != null) {
             // Potongan yang sudah dibuat masih sesuai rentang slider?
             val curStart = start.toLong()
-            val curLen = (end - start).toLong().coerceAtLeast(1000L)
+            val curLen = (end - start).toLong()
             val valid = cut != null && cut.source == uri &&
                 kotlin.math.abs(cut.requestedStartMs - curStart) < 50L && kotlin.math.abs(cut.requestedLengthMs - curLen) < 50L
             androidx.compose.material3.Button(
                 onClick = { if (playing) { runCatching { videoView?.pause() }; playing = false }; onCut() },
-                enabled = !cutting,
+                enabled = !cutting && durationMs >= maxLengthMs,
                 modifier = Modifier.fillMaxWidth().height(30.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
