@@ -197,7 +197,7 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
             }
             Text("Ambil audio dari video", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Upload video atau tempel link TikTok / Facebook / YouTube, pilih bagiannya, lalu simpan audionya (MP3 / M4A / WAV).",
+                "Upload video atau tempel link TikTok (video/musik) / Facebook / YouTube, pilih bagiannya, lalu simpan audionya (MP3 / M4A / WAV).",
                 color = AtMuted, fontSize = 10.sp, lineHeight = 13.sp
             )
 
@@ -213,7 +213,7 @@ fun AudioToolScreen(padding: PaddingValues, onBack: () -> Unit) {
                 Spacer(Modifier.size(6.dp))
                 Text(if (current == null) "UPLOAD VIDEO" else "GANTI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            VideoUrlImportRow(enabled = !busy && !loading, accent = AtAccent, muted = AtMuted) { uri, _ -> load(uri) }
+            VideoUrlImportRow(enabled = !busy && !loading, accent = AtAccent, muted = AtMuted, allowAudioOnly = true) { uri, _ -> load(uri) }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = AtAccent)
             loadError?.let { Text(it, color = Color(0xFFFF7779), fontSize = 10.sp) }
 

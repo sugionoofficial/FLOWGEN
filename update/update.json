@@ -1,11 +1,11 @@
 {
-  "versionCode": 221,
-  "versionName": "0.5.108",
+  "versionCode": 222,
+  "versionName": "0.5.109",
   "forceUpdate": true,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Potongan video gerakan Generate Flow kini terkunci tepat 10 detik di posisi mana pun saat digeser, jadi tidak lagi menyusut jadi 9 detik yang ditolak Flow; video sumber di bawah 10 detik ditolak dengan pesan jelas. Prompt Motion Control juga diperbaiki: gerakan bibir/mulut harus sama persis dengan video referensi (buka-tutup mulut, bentuk bibir, rahang, gigi/lidah, timing artikulasi), bukan hanya gerakan badan.",
-  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.108/flowgen-0.5.108.apk",
-  "sha256": "0320896a909334675fd7a22ba5492336cba1aebe7ca14e4ffb6dda9611a64168",
-  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.108",
-  "updatedAt": "2027-01-02T06:55:08Z"
+  "releaseNotes": "Tool Ambil Audio kini bisa memakai link musik/sound TikTok: sebelumnya link musik gagal diunduh karena hasilnya hanya MP3 dan tersaring, sekarang audionya langsung diambil dan bisa dipotong/disimpan seperti biasa. Link video TikTok juga diambil lewat jalur langsung yang lebih andal (link pendek vt/vm.tiktok.com didukung), dan link privat/sudah dihapus memberi pesan yang jelas.",
+  "apkUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/download/v0.5.109/flowgen-0.5.109.apk",
+  "sha256": "",
+  "releaseUrl": "https://github.com/sugionoofficial/FLOWGEN/releases/tag/v0.5.109",
+  "updatedAt": "2027-01-01T14:44:13Z"
 }

@@ -189,6 +189,126 @@ object MotionUrlSource {
         }
     }
 
+    /** Hasil resolusi TikTok: link video tanpa watermark dan/atau link MP3 musiknya. */
+    data class TiktokResolved(val videoUrl: String?, val audioUrl: String?, val error: String? = null)
+
+    /** Link musik/sound TikTok (…/music/…) hanya berisi audio, tidak ada videonya. */
+    fun isTiktokMusicLink(url: String): Boolean {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = parsed.host?.lowercase().orEmpty()
+        if (host != "tiktok.com" && !host.endsWith(".tiktok.com")) return false
+        return parsed.path.orEmpty().contains("/music/")
+    }
+
+    /** Link hasil yang isinya audio saja (MP3 musik ssstik / file .mp3). */
+    fun looksLikeAudioLink(url: String): Boolean =
+        url.contains("/ssstik/m/") || Regex("\\.mp3(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)
+
+    /**
+     * Parse halaman hasil ssstik.io. Link video biasa memberi tombol
+     * "Without watermark" (tikcdn.io/ssstik/<id>) + "Download MP3";
+     * link musik/sound HANYA memberi "Download MP3" — otomasi WebView lama
+     * menyaring label mp3/audio/musik sehingga link musik tidak pernah
+     * terunduh dan berakhir timeout. Parser ini mengambil keduanya.
+     */
+    fun parseSsstikResult(html: String): TiktokResolved {
+        var video: String? = null
+        var audio: String? = null
+        val anchorRe = Regex("<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        for (m in anchorRe.findAll(html)) {
+            val href = m.groupValues[1].replace("&amp;", "&").trim()
+            if (!href.startsWith("http")) continue
+            val label = m.groupValues[2].replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().lowercase()
+            val isVideo = label.contains("without watermark") || label.contains("tanpa watermark") ||
+                Regex("tikcdn\\.io/ssstik/\\d+").containsMatchIn(href)
+            val isAudio = label.contains("mp3") || looksLikeAudioLink(href)
+            if (isVideo && video == null) video = href
+            else if (isAudio && audio == null) audio = href
+        }
+        if (video != null || audio != null) return TiktokResolved(video, audio)
+        val text = html.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        val error = when {
+            Regex("private|pribadi", RegexOption.IGNORE_CASE).containsMatchIn(text) ->
+                "Video TikTok ini bersifat privat, jadi tidak bisa diambil. Pakai link video/musik yang publik."
+            Regex("multiple videos|none at all|error code", RegexOption.IGNORE_CASE).containsMatchIn(text) ->
+                "Link TikTok ini tidak berisi satu video/musik yang bisa diambil (mungkin sudah dihapus atau link-nya salah). Periksa lagi link-nya lalu coba lagi."
+            else -> "Layanan TikTok tidak memberi hasil untuk link ini. Pastikan video/musik bersifat publik lalu coba lagi."
+        }
+        return TiktokResolved(null, null, error)
+    }
+
+    /**
+     * Resolusi TikTok langsung lewat HTTP ke ssstik.io (tanpa WebView):
+     * ambil token halaman (s_furl/s_tt), POST link, parse hasilnya.
+     * Link pendek vt/vm.tiktok.com diikuti redirect-nya dulu ke link kanonik.
+     * Melempar Exception bila jaringan/layanan gagal — pemanggil memakai
+     * jalur WebView sebagai cadangan.
+     */
+    fun resolveTiktokMedia(target: String): TiktokResolved {
+        var url = target
+        // Link pendek share (vt./vm.tiktok.com) → ikuti redirect ke /video/ atau /music/.
+        val host0 = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (host0.startsWith("vt.") || host0.startsWith("vm.")) {
+            repeat(5) {
+                val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    setRequestProperty("User-Agent", DESKTOP_UA)
+                }
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrBlank()) return@repeat
+                url = URL(URL(url), loc).toString()
+                if (url.contains("/video/") || url.contains("/music/") || url.contains("/photo/")) return@repeat
+            }
+        }
+        // 1) Halaman ssstik: token endpoint (s_furl) + token form (s_tt) + cookie.
+        val page = (URL("https://ssstik.io/").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("User-Agent", DESKTOP_UA)
+            setRequestProperty("Accept", "text/html")
+        }
+        if (page.responseCode !in 200..299) { page.disconnect(); error("ssstik.io mengembalikan HTTP ${page.responseCode}.") }
+        val cookies = page.headerFields["Set-Cookie"].orEmpty()
+            .map { it.substringBefore(';') }.filter { it.contains('=') }.joinToString("; ")
+        val pageHtml = page.inputStream.bufferedReader().use { it.readText() }
+        page.disconnect()
+        val furl = Regex("s_furl\\s*=\\s*'([^']+)'").find(pageHtml)?.groupValues?.getOrNull(1)?.ifBlank { null } ?: "abc"
+        val tt = Regex("s_tt\\s*=\\s*'([^']*)'").find(pageHtml)?.groupValues?.getOrNull(1).orEmpty()
+        // 2) POST link TikTok seperti form htmx di halaman.
+        val post = (URL("https://ssstik.io/$furl?url=dl").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("User-Agent", DESKTOP_UA)
+            setRequestProperty("Referer", "https://ssstik.io/")
+            setRequestProperty("HX-Request", "true")
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+        }
+        val body = "id=" + java.net.URLEncoder.encode(url, "UTF-8") +
+            "&locale=en&tt=" + java.net.URLEncoder.encode(tt, "UTF-8")
+        post.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = post.responseCode
+        val html = (if (code in 200..299) post.inputStream else post.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        post.disconnect()
+        if (code !in 200..299) error("ssstik.io mengembalikan HTTP $code.")
+        return parseSsstikResult(html)
+    }
+
+    /** Pastikan file benar-benar audio (punya trek audio, tanpa trek video pun boleh). */
+    fun isAudioFile(file: File): Boolean = runCatching {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+        } finally { ex.release() }
+    }.getOrDefault(false)
+
     /** Sidik halaman untuk pesan galat: membantu diagnosis bila hasil tidak muncul. */
     fun pageFingerprintJs(): String = """
         (function(){
@@ -257,7 +377,7 @@ object MotionUrlSource {
      * Unduh [url] langsung (ikut redirect, cookie & user-agent WebView). Melempar error
      * bila bukan video. [onProgress] 0..1 (−1 bila ukuran tidak diketahui).
      */
-    fun downloadDirect(context: Context, url: String, referer: String, userAgent: String, onProgress: (Float) -> Unit): File {
+    fun downloadDirect(context: Context, url: String, referer: String, userAgent: String, audioOnly: Boolean = false, onProgress: (Float) -> Unit): File {
         var current = url
         var conn: HttpURLConnection? = null
         for (hop in 0 until 6) {
@@ -267,7 +387,7 @@ object MotionUrlSource {
                 readTimeout = 120_000
                 setRequestProperty("User-Agent", userAgent)
                 if (referer.isNotBlank()) setRequestProperty("Referer", referer)
-                setRequestProperty("Accept", "video/*,*/*;q=0.8")
+                setRequestProperty("Accept", if (audioOnly) "audio/*,*/*;q=0.8" else "video/*,*/*;q=0.8")
                 CookieManager.getInstance().getCookie(current)?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie", it) }
             }
             val code = c.responseCode
@@ -288,11 +408,11 @@ object MotionUrlSource {
         val type = c.contentType.orEmpty().lowercase()
         if (type.startsWith("text/html") || type.startsWith("application/json")) {
             c.disconnect()
-            error("Link ini bukan file video (" + type.substringBefore(';') + ").")
+            error("Link ini bukan file " + (if (audioOnly) "audio" else "video") + " (" + type.substringBefore(';') + ").")
         }
         val total = c.contentLengthLong
         if (total > MAX_BYTES) { c.disconnect(); error("Video terlalu besar (> 400 MB).") }
-        val out = File(outDir(context), "src-" + System.currentTimeMillis() + ".mp4")
+        val out = File(outDir(context), "src-" + System.currentTimeMillis() + (if (audioOnly) ".mp3" else ".mp4"))
         try {
             c.inputStream.use { input ->
                 FileOutputStream(out).use { o ->
@@ -313,7 +433,8 @@ object MotionUrlSource {
         } finally {
             c.disconnect()
         }
-        if (!isVideoFile(out)) { out.delete(); error("File yang diunduh bukan video yang bisa dibaca.") }
+        val valid = if (audioOnly) isAudioFile(out) else isVideoFile(out)
+        if (!valid) { out.delete(); error("File yang diunduh bukan " + (if (audioOnly) "audio" else "video") + " yang bisa dibaca.") }
         return out
     }
 
@@ -323,11 +444,15 @@ object MotionUrlSource {
      * Otomasi halaman layanan (dijalankan berulang). Hasil:
      * WAIT|… • SUBMITTED • LINK|url • BLOB|url • CLICKED|label • INFO|teks
      */
-    fun automationJs(target: String, exclude: Collection<String> = emptyList(), preferProgressive: Boolean = false, wantOtherQuality: Boolean = false): String {
+    fun automationJs(target: String, exclude: Collection<String> = emptyList(), preferProgressive: Boolean = false, wantOtherQuality: Boolean = false, allowAudio: Boolean = false): String {
         val q = org.json.JSONObject.quote(target)
         val exc = org.json.JSONArray(exclude.toList()).toString()
         val prog = if (preferProgressive) "true" else "false"
         val want = if (wantOtherQuality) "true" else "false"
+        // Tool Ambil Audio menerima hasil MP3 (link musik TikTok hanya memberi MP3):
+        // label mp3/audio/musik tidak disaring di mode itu.
+        val badPattern = if (allowAudio) "photo|foto|image|gambar|jpg|png|app ?store|google play|telegram|\\bapk\\b|another|lainnya|other video|unduh lagi|download another|kembali|back"
+            else "mp3|audio|music|musik|sound|photo|foto|image|gambar|jpg|png|app ?store|google play|telegram|\\bapk\\b|another|lainnya|other video|unduh lagi|download another|kembali|back"
         return """
         (function(target){
           // Link yang sudah dicoba (mis. kualitas AV1/VP9 yang ditolak) dilewati.
@@ -345,7 +470,7 @@ object MotionUrlSource {
             W.__mgBase = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
             W.__mgBaseBtns = new Set(Array.from(document.querySelectorAll('button,[role="button"]'))); W.__mgBaseRows = new Set(Array.from(document.querySelectorAll('tr, li, .row, [class*="quality"], [class*="item"]')));
           }
-          const bad = /mp3|audio|music|musik|sound|photo|foto|image|gambar|jpg|png|app ?store|google play|telegram|\bapk\b|another|lainnya|other video|unduh lagi|download another|kembali|back/;
+          const bad = /$badPattern/;
           // ---- Pilihan kualitas (mis. FvidGo "Unduh | 480p ▾") ----
           // Mis. "720p", "720p (HD)", "360p (Cepat)", "480p60".
           const qRe = /^(\d{3,4}p(\d{2})?( ?\([^()]{1,16}\))?( ?(hd|sd|hq))?|hd|sd|full ?hd)$/;
@@ -645,7 +770,7 @@ private fun fmtSec(ms: Long): String {
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
+fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, allowAudioOnly: Boolean = false, onDone: (Uri, String) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val target = remember(url) { MotionUrlSource.normalizeTarget(MotionUrlSource.extractUrl(url)) }
     val service = remember(target) { MotionUrlSource.detect(target) }
@@ -683,6 +808,25 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
     var webConv by remember { mutableStateOf<MotionWebConverter?>(null) }
     fun finishWith(file: File) {
         if (finished || disposed[0]) { file.delete(); return }
+        // Hasil audio saja (link musik/sound TikTok → MP3): hanya untuk tool Ambil Audio.
+        if (!MotionUrlSource.isVideoFile(file) && MotionUrlSource.isAudioFile(file)) {
+            downloading = false
+            progress = -2f
+            if (!allowAudioOnly) {
+                file.delete()
+                failed = "Link ini link musik/sound TikTok (audio saja, tidak ada videonya). " +
+                    "Untuk mengambil audionya pakai Tools → Ambil Audio, atau tempel link video TikTok."
+                return
+            }
+            finished = true
+            fallback[0]?.let { if (it != file) it.delete() }
+            fallback[0] = null
+            val name = "audio-" + (service?.name?.lowercase() ?: "url") + "-" + System.currentTimeMillis().toString().takeLast(6) + ".mp3"
+            val dest = File(MotionUrlSource.outDir(context), name)
+            if (!file.renameTo(dest)) { file.copyTo(dest, overwrite = true); file.delete() }
+            main.post { onDone(MotionUrlSource.uriFor(context, dest), name) }
+            return
+        }
         // Format AV1/VP9 tidak bisa diputar di banyak HP ("Can't play this video") dan
         // ditolak Google Flow → ubah ke MP4 H.264 di HP; bila HP tak bisa mendekode,
         // coba kualitas lain di layanan.
@@ -733,14 +877,14 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
 
     // Unduh link hasil secara native (dengan cookie halaman layanan).
     val tried = remember { mutableSetOf<String>() }
-    fun startDownload(link: String, referer: String) {
+    fun startDownload(link: String, referer: String, audioOnly: Boolean = false) {
         if (downloading || finished) return
         downloading = true
-        status = "Mengunduh video…"
+        status = if (audioOnly) "Mengunduh audio…" else "Mengunduh video…"
         progress = 0f
         Thread({
-            runCatching { MotionUrlSource.downloadDirect(context, link, referer, ua) { p -> main.post { progress = p } } }
-                .onSuccess { f -> main.post { status = "Video terunduh — memeriksa format…"; finishWith(f) } }
+            runCatching { MotionUrlSource.downloadDirect(context, link, referer, ua, audioOnly) { p -> main.post { progress = p } } }
+                .onSuccess { f -> main.post { status = (if (audioOnly) "Audio" else "Video") + " terunduh — memeriksa format…"; finishWith(f) } }
                 .onFailure { e ->
                     main.post {
                         downloading = false
@@ -899,6 +1043,38 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                 status = "Server tidak memberi hasil — memakai layanan web…"
             }
         }
+        // 2) Resolusi TikTok langsung (ssstik.io via HTTP, tanpa WebView) — link
+        // musik/sound hanya memberi MP3 dan otomasi WebView menyaring label itu,
+        // jadi jalur ini yang membuatnya bisa diunduh. Gagal → cadangan WebView.
+        if (service == MotionUrlSource.Service.TIKTOK) {
+            status = "Mengambil tautan dari TikTok…"
+            val resolved = runCatching {
+                withContext(Dispatchers.IO) { MotionUrlSource.resolveTiktokMedia(target) }
+            }.getOrNull()
+            val tiktokVideo = resolved?.videoUrl
+            val tiktokAudio = resolved?.audioUrl
+            when {
+                tiktokVideo != null -> {
+                    if (tried.add(tiktokVideo)) startDownload(tiktokVideo, "https://ssstik.io/")
+                    while (!finished && failed == null && downloading) delay(500)
+                    if (finished || failed != null) return@LaunchedEffect
+                    status = "Unduhan langsung tidak valid — memakai halaman layanan…"
+                }
+                tiktokAudio != null -> {
+                    if (!allowAudioOnly) {
+                        failed = "Link ini link musik/sound TikTok (audio saja, tidak ada videonya). " +
+                            "Untuk mengambil audionya pakai Tools → Ambil Audio, atau tempel link video TikTok."
+                        return@LaunchedEffect
+                    }
+                    if (tried.add(tiktokAudio)) startDownload(tiktokAudio, "https://ssstik.io/", audioOnly = true)
+                    while (!finished && failed == null && downloading) delay(500)
+                    if (finished || failed != null) return@LaunchedEffect
+                    status = "Unduhan audio langsung tidak valid — memakai halaman layanan…"
+                }
+                resolved?.error != null -> { failed = resolved.error; return@LaunchedEffect }
+                else -> status = "Jalur langsung tidak memberi hasil — memakai halaman layanan…"
+            }
+        }
         var polls = 0
         var loadedAt = 0L
         var emptyReplies = 0
@@ -926,7 +1102,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
             if (service == MotionUrlSource.Service.YOUTUBE && stage == 0 && polls >= 75) { switchToBackup(web); continue }
             val automation = if (service == MotionUrlSource.Service.YOUTUBE)
                 MotionUrlSource.youtubeAutomationJs(if (stage == 0) youtubeHelper else youtubeFallbackHelper, target, tried)
-            else MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK, rejectedAt > 0L)
+            else MotionUrlSource.automationJs(target, tried, service == MotionUrlSource.Service.FACEBOOK, rejectedAt > 0L, allowAudioOnly)
             web.evaluateJavascript(automation) { raw ->
                 val r = runCatching { org.json.JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull().orEmpty()
                 val code = r.substringBefore('|')
@@ -937,7 +1113,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                     failed = "Skrip unduhan tidak merespons. Coba lagi atau pilih file video dari galeri."
                 }
                 when (code) {
-                    "LINK" -> { if (tried.add(arg)) { rejectedAt = 0L; startDownload(arg, web.url.orEmpty()) } }
+                    "LINK" -> { if (tried.add(arg)) { rejectedAt = 0L; startDownload(arg, web.url.orEmpty(), allowAudioOnly && MotionUrlSource.looksLikeAudioLink(arg)) } }
                     "BLOB" -> {
                         if (tried.add(arg)) {
                             downloading = true
@@ -1024,7 +1200,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                         if (youtubeFamily || host == serviceHost || host == base || host.endsWith(".$base")) return false
                         // Link file video (CDN) → unduh native; domain lain (iklan) diblokir.
                         if (Regex("\\.mp4|video|cdn|download|/dl|tikcdn|snapcdn|fbcdn|token", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
-                            if (tried.add(u)) startDownload(u, view.url.orEmpty())
+                            if (tried.add(u)) startDownload(u, view.url.orEmpty(), allowAudioOnly && MotionUrlSource.looksLikeAudioLink(u))
                         } else {
                             if (showBrowser) status = "Halaman lain/iklan diblokir: $host"
                         }
@@ -1032,7 +1208,7 @@ fun MotionUrlDownloadDialog(url: String, showBrowser: Boolean, onDone: (Uri, Str
                     }
                 }
                 setDownloadListener { dl, _, _, _, _ ->
-                    if (!dl.startsWith("blob:") && tried.add(dl)) startDownload(dl, webRef[0]?.url.orEmpty())
+                    if (!dl.startsWith("blob:") && tried.add(dl)) startDownload(dl, webRef[0]?.url.orEmpty(), allowAudioOnly && MotionUrlSource.looksLikeAudioLink(dl))
                 }
                 webRef[0] = this
                 loadUrl(servicePageUrl)
